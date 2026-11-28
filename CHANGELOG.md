@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.37.1](https://github.com/rknightion/.github/compare/v1.37.0...v1.37.1) (2026-11-28)
+
+
+### Build & CI
+
+* dogfood the changes fast path in this repository's ci ([#434](https://github.com/rknightion/.github/issues/434)) ([ad50b94](https://github.com/rknightion/.github/commit/ad50b94243dd8d22780e22a0349313c6e84a7f64))
+
 ## [1.37.0](https://github.com/rknightion/.github/compare/v1.36.0...v1.37.0) (2026-11-28)
 
 
