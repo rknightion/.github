@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.37.0](https://github.com/rknightion/.github/compare/v1.36.0...v1.37.0) (2026-11-28)
+
+
+### Features
+
+* **changes:** classify pull requests for CI fast paths ([#426](https://github.com/rknightion/.github/issues/426)) ([562853c](https://github.com/rknightion/.github/commit/562853cf200edc745c319b1d74fdf3b10fe74983))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to ae7ead1 ([#431](https://github.com/rknightion/.github/issues/431)) ([41b04fd](https://github.com/rknightion/.github/commit/41b04fdac45c953c177ab916779a04c65c820d2f))
+
 ## [1.36.0](https://github.com/rknightion/.github/compare/v1.35.4...v1.36.0) (2026-11-28)
 
 
