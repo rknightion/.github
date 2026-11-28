@@ -43,6 +43,11 @@ tested at all. The `codeql` reusable runs from `codeql-self.yml` on push to main
 a pull request, so it is not in `ci-success`. `ci-success` is the single required status check. CodeQL's query policy is
 embedded in the pinned reusable; do not restore a mutable cross-repository `config-file: ...@main` reference.
 
+`ci.yml` also dogfoods the `changes` classifier by `./` path (`docs/changes/README.md`): a pin(self)
+pull request that only moves hub reusable workflow pins, or a release pull request, skips the `just`
+job; actionlint, zizmor, privacy-sweep and `ci-success` always run, and `ci-success` fails when
+`changes` gave no verdict.
+
 zizmor fails a pull request on any finding: the `ci.yml` call passes `enforce: true`. The local `just lint`
 recipe still passes `--no-exit-codes`; treat its output as findings to fix, not as a pass.
 
