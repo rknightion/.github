@@ -67,7 +67,8 @@ Every added line is checked against:
   when present, and of every `--patterns FILE`. The finding names the file and line, for example
   `pattern:identifier-patterns.txt:23`.
 - **email**: an email address. Allowed: `example.com`, `example.org`, `example.net` and their subdomains,
-  any host under the reserved names `.example`, `.test`, `.invalid` and `.localhost` (RFC 2606, RFC 6761), GitHub noreply
+  any host under `.example`, a host under the reserved names `.test`, `.invalid` and `.localhost` (RFC 2606, RFC 6761) when the
+  host clearly ends there, GitHub noreply
   addresses, and image asset names such as `icon@2x.png`.
 - **address**: a public IPv4 address. Always allowed: `0.0.0.0/8`, loopback, the RFC 5737 documentation
   ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), `192.0.0.0/24`, `198.18.0.0/15`, and
@@ -80,8 +81,10 @@ A dotted quad that reads as a version is not an address: one inside a longer dot
 (`==`, `>=`, `<=`, `~=`, `!=`, `^`, `~`), or one after the word `version`, `ver`, `release` or `build`.
 
 Content that starts with the gzip magic bytes is decompressed (every member, at most 256 MiB) and swept with decompressed
-line numbers. In a diff sweep a gzip file that gains any line is swept whole. Gzip that cannot be read, or that is over the
-cap, exits 2.
+line numbers. In a diff sweep a gzip file that gains any line is swept whole. Its header bytes
+(file name, comment, extra) are swept with line 1. Gzip that cannot be read, or that is over a cap (256 MiB, 1,000,000 lines,
+1000 members), exits 2. Gzip inside gzip is not opened, and a change that only deletes rows adds nothing to sweep, so gzip
+uncovered by one is not seen.
 
 The default patterns cover credential shapes (GitHub, GitLab, AWS, Google, Slack, Stripe, npm, PyPI,
 Tailscale and model provider tokens, JSON web tokens, PEM private key headers, passwords in URLs) and

@@ -459,13 +459,41 @@ class SweepTest(unittest.TestCase):
         self.assertEqual(code, 1, out + err)
         self.assertIn("0:notes.txt:2:9: email", out)
 
-    def test_reserved_label_inside_a_longer_host_is_found(self):
-        for tail in (".xn--p1ai", "_y.com", ".1com", chr(0xE9) + ".com"):
-            self.repo.write("mail.txt", "mail a" + AT + "corp.test" + tail + "\n")
-            self.assertEqual(self.repo.sweep("--files", "mail.txt")[0], 1, tail)
-        for tail in (".", ", next", ")", ""):
+    def test_reserved_label_counts_only_before_a_known_end(self):
+        goes_on = [".xn--p1ai", "_y.com", ".1com", chr(0xE9) + ".com", "e" + chr(0x301) + ".com", chr(0x200D) + ".com", chr(0xAD) + ".com",
+                   chr(0x3002) + "com", chr(0xFF0E) + "com", chr(92) + ".corp-mail.io", "[.]corp-mail.io", "%2ecorp-mail.io",
+                   "&#46;corp-mail.io", "&period;com", "." * 9 + "com", chr(0x7F) + ".corp-mail.io", AT + "mail.corp-mail.io"]
+        for label in ("test", "invalid", "localhost"):
+            for tail in goes_on:
+                self.repo.write("mail.txt", ("mail a" + AT + "corp." + label + tail + "\n").encode())
+                self.assertEqual(self.repo.sweep("--files", "mail.txt")[0], 1, (label, tail))
+            self.repo.write("mail.txt", b"mail a" + AT.encode() + b"corp." + label.encode() + b"\xe9.com\n")
+            self.assertEqual(self.repo.sweep("--files", "mail.txt")[0], 1, "latin-1")
+        ends = ["", ".", ", next", ")", '"', "'", chr(96), "<br>", ">", ";", ":5432/db", "/path", chr(92) + 'n"', "]", "}", "|", "*", "!", "?x=1", ". Next", "." + chr(9) + "x"]
+        for tail in ends:
             self.repo.write("mail.txt", "mail a" + AT + "corp.test" + tail + "\n")
             self.assertEqual(self.repo.sweep("--files", "mail.txt")[0], 0, tail)
+
+    def nul_row(self):
+        return b"clean line\n" * 80 + ("x" + EMAIL + " y").encode("utf-16-le") + b"\n"
+
+    def test_gzip_payload_row_holding_nuls_gets_both_views(self):
+        for blob in (gzip.compress(self.nul_row(), compresslevel=0, mtime=0), gzip.compress(self.nul_row(), mtime=0)):
+            self.repo.write("n.gz", blob)
+            self.repo.git("add", "-A")
+            for result in (self.repo.sweep("--files", "n.gz"), self.repo.sweep("--staged")):
+                self.assertEqual(result[0], 1, result)
+                self.assertIn("n.gz:81:", result[1])
+        self.repo.write("plain.txt", self.nul_row())
+        self.assertEqual(self.repo.sweep("--files", "plain.txt")[0], 1)
+
+    def test_gzip_raw_header_bytes_are_swept(self):
+        fixed = bytearray(self.gz_fields("clean\n"))
+        fixed[4:10] = b"a" + AT.encode() + b"b.io"
+        split = self.gz_fields("clean\n", name=b"someone", comment=AT.encode() + b"corp-mail.io")
+        for blob in (bytes(fixed), split):
+            self.repo.write("h.gz", blob)
+            self.assertEqual(self.repo.sweep("--files", "h.gz")[0], 1)
 
     def test_gzip_with_too_many_lines_or_members_cannot_sweep(self):
         loader = importlib.machinery.SourceFileLoader("sweep_caps", str(SWEEP))
