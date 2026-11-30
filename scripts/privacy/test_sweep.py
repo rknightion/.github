@@ -6,6 +6,9 @@ Identifiers are assembled at run time so this file never holds one the sweep wou
 PRIVACY_SWEEP_SCRIPT points the suite at another copy of the sweep (used to show a test red).
 """
 import codecs
+import gzip
+import importlib.machinery
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -327,6 +330,90 @@ class SweepTest(unittest.TestCase):
         code, out, err = self.repo.sweep("--base", base)
         self.assertEqual((code, out.strip()), (1, F + "notes.txt:4:402: email"), err)
         self.assertNotIn(EMAIL, out + err)
+
+    def test_reserved_names_are_allowed(self):
+        for host in ("host.test", "host.invalid", "host.localhost", "a.b.test"):
+            self.repo.write("reserved.txt", "mail a" + AT + host + "\n")
+            self.repo.commit("reserved " + host)
+            self.assertEqual(self.branch_sweep()[0], 0, host)
+
+    def test_a_name_that_only_starts_like_a_reserved_one_is_found(self):
+        self.repo.write("reserved.txt", "mail a" + AT + "host.testing\n")
+        self.repo.commit("not reserved")
+        self.assert_finding(self.branch_sweep(), "reserved.txt", "email", "a" + AT + "host.testing")
+
+    def gz(self, text):
+        return gzip.compress(text.encode(), mtime=0)
+
+    def test_gzip_files_mode_is_decompressed_and_swept(self):
+        self.repo.write("snap.sql.gz", self.gz("first\ncontact " + EMAIL + "\n"))
+        self.repo.commit("gz")
+        code, out, err = self.repo.sweep("--files", "snap.sql.gz")
+        self.assertEqual((code, out.strip()), (1, F + "snap.sql.gz:2:9: email"), err)
+        self.assertNotIn(EMAIL, out + err)
+
+    def test_gzip_of_clean_text_passes(self):
+        self.repo.write("snap.sql.gz", self.gz("create table t (id int);\n" * 200))
+        self.repo.commit("clean gz")
+        for result in (self.branch_sweep(), self.repo.sweep("--files", "snap.sql.gz")):
+            self.assertEqual(result[0], 0, result)
+
+    def test_gzip_is_judged_by_content_not_by_file_name(self):
+        self.repo.write("plain.gz", "contact " + EMAIL + "\n")
+        self.repo.commit("text named gz")
+        self.assertEqual(self.repo.sweep("--files", "plain.gz")[0], 1)
+
+    def test_gzip_with_a_later_member_is_swept(self):
+        self.repo.write("two.gz", self.gz("clean\n") + self.gz("contact " + EMAIL + "\n"))
+        self.repo.commit("two members")
+        self.assertEqual(self.repo.sweep("--files", "two.gz")[0], 1)
+
+    def test_truncated_gzip_cannot_sweep(self):
+        whole = self.gz("a long line of text " * 500)
+        self.repo.write("cut.gz", whole[: len(whole) // 2])
+        self.repo.commit("cut")
+        for result in (self.branch_sweep(), self.repo.sweep("--files", "cut.gz")):
+            self.assertEqual(result[0], 2, result)
+            self.assertIn("not readable gzip", result[2])
+
+    def test_gzip_followed_by_garbage_cannot_sweep(self):
+        self.repo.write("junk.gz", self.gz("clean\n") + b"garbage")
+        self.repo.commit("junk")
+        self.assertEqual(self.repo.sweep("--files", "junk.gz")[0], 2)
+
+    def test_gzip_over_the_cap_cannot_sweep(self):
+        loader = importlib.machinery.SourceFileLoader("sweep_under_test", str(SWEEP))
+        spec = importlib.util.spec_from_loader(loader.name, loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        setattr(module, "GZIP_CAP", 100)
+        with self.assertRaises(module.CannotSweep):
+            module.line_views(self.gz("x" * 101), "big.gz")
+        module.line_views(self.gz("x" * 100), "fits.gz")
+
+    def test_diff_gzip_hunk_without_header_is_swept_whole(self):
+        # The second version shares its first bytes, so the diff can leave the header and the new line out.
+        body = "create table t (id int);\n" * 400
+        self.repo.write("snap.sql.gz", self.gz(body))
+        self.repo.commit("gz base")
+        base = self.repo.git("rev-parse", "HEAD").strip()
+        self.repo.write("snap.sql.gz", self.gz(body + "contact " + EMAIL + "\n"))
+        self.repo.commit("append a line")
+        code, out, err = self.repo.sweep("--base", base)
+        self.assertEqual(code, 1, out + err)
+        self.assertEqual(out.strip(), F + "snap.sql.gz:401:9: email")
+        self.assertNotIn(EMAIL, out + err)
+
+    def test_diff_gzip_staged_is_swept_whole(self):
+        self.repo.write("snap.sql.gz", self.gz("contact " + EMAIL + "\n"))
+        self.repo.git("add", "-A")
+        code, out, err = self.repo.sweep("--staged")
+        self.assertEqual(code, 1, out + err)
+
+    def test_diff_of_a_submodule_pointer_still_sweeps(self):
+        self.repo.git("update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + ",sub")
+        self.repo.git("commit", "-q", "-m", "pointer")
+        self.assertEqual(self.branch_sweep()[0], 0)
 
     def test_nul_next_to_a_letter_does_not_hide_an_address(self):
         # Stripping NULs glues A to the address (A8.8.4.4, a version-like token); a NUL read as a

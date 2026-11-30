@@ -67,7 +67,8 @@ Every added line is checked against:
   when present, and of every `--patterns FILE`. The finding names the file and line, for example
   `pattern:identifier-patterns.txt:23`.
 - **email**: an email address. Allowed: `example.com`, `example.org`, `example.net` and their subdomains,
-  any host under `.example`, GitHub noreply addresses, and image asset names such as `icon@2x.png`.
+  any host under the reserved names `.example`, `.test`, `.invalid` and `.localhost` (RFC 2606, RFC 6761), GitHub noreply
+  addresses, and image asset names such as `icon@2x.png`.
 - **address**: a public IPv4 address. Always allowed: `0.0.0.0/8`, loopback, the RFC 5737 documentation
   ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`), `192.0.0.0/24`, `198.18.0.0/15`, and
   multicast and reserved space. Allowed unless `--strict-addresses`: RFC 1918 ranges, link-local
@@ -77,6 +78,10 @@ Every added line is checked against:
 A dotted quad that reads as a version is not an address: one inside a longer dotted number
 (`1.2.3.4.5`), one directly after a letter or digit (`v1.2.3.4`), one directly after a version operator
 (`==`, `>=`, `<=`, `~=`, `!=`, `^`, `~`), or one after the word `version`, `ver`, `release` or `build`.
+
+Content that starts with the gzip magic bytes is decompressed (every member, at most 256 MiB) and swept with decompressed
+line numbers. In a diff sweep a gzip file that gains any line is swept whole. Gzip that cannot be read, or that is over the
+cap, exits 2.
 
 The default patterns cover credential shapes (GitHub, GitLab, AWS, Google, Slack, Stripe, npm, PyPI,
 Tailscale and model provider tokens, JSON web tokens, PEM private key headers, passwords in URLs) and
