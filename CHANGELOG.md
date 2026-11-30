@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.38.0](https://github.com/rknightion/.github/compare/v1.37.1...v1.38.0) (2026-11-30)
+
+
+### Features
+
+* **privacy:** allow reserved test domains and sweep inside gzip ([#441](https://github.com/rknightion/.github/issues/441)) ([64dce39](https://github.com/rknightion/.github/commit/64dce3943464feba5af1891ac4a5360c6b3370ec))
+
 ## [1.37.1](https://github.com/rknightion/.github/compare/v1.37.0...v1.37.1) (2026-11-28)
 
 
