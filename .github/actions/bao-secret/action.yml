@@ -65,6 +65,16 @@ inputs:
       not have. GitHub-hosted runners must leave this true.
     required: false
     default: "true"
+  assert-denial:
+    description: >-
+      Opt in to checking that the same OpenBao session is denied a GET of the
+      reserved synthetic sibling _bao-denial-fixture in the same KV v2 mount
+      and directory as path. Reserve that name for synthetic data only. The
+      normal read must then succeed with the same session. Use a plain HTTPS
+      host and slash-separated mount/path segments of letters, digits,
+      underscores or hyphens (one segment for the mount).
+    required: false
+    default: "false"
 
 outputs:
   keys:
@@ -141,12 +151,35 @@ runs:
         BAO_ROLE: ${{ inputs.role }}
         KV_MOUNT: ${{ inputs.mount }}
         KV_PATH: ${{ inputs.path }}
+        ASSERT_DENIAL: ${{ inputs.assert-denial }}
       # writes only KEY<<delimiter blocks the generator built from keys validated as [A-Z_][A-Z0-9_]*, excluding GITHUB_/RUNNER_/ACTIONS_/NODE_OPTIONS, with a random delimiter
       run: | # zizmor: ignore[github-env]
+        set +x
         set -euo pipefail
         # BAO_RESOLVE is expanded unquoted below so it splits into two words. A
         # bracketed IPv6 pin is also a glob pattern: no pathname expansion here.
         set -f
+        fixture_path=
+        case ${ASSERT_DENIAL:-false} in
+          true)
+            # Only a literal sibling is allowed, never a caller-supplied probe
+            # URL, traversal, query or second copy of the allowed read.
+            LC_ALL=C
+            if ! [[ "$BAO_ADDR" =~ ^https://[A-Za-z0-9.-]+$ &&
+                    "$KV_MOUNT" =~ ^[A-Za-z0-9_-]+$ &&
+                    "$KV_PATH" =~ ^[A-Za-z0-9_-]+(/[A-Za-z0-9_-]+)*$ &&
+                    "${KV_PATH##*/}" != _bao-denial-fixture ]]; then
+              echo '::error::assert-denial needs a plain HTTPS host, KV mount and non-fixture KV path'
+              exit 1
+            fi
+            fixture_path=_bao-denial-fixture
+            if [[ "$KV_PATH" == */* ]]; then
+              fixture_path="${KV_PATH%/*}/$fixture_path"
+            fi
+            ;;
+          false) ;;
+          *) echo '::error::assert-denial must be true or false'; exit 1 ;;
+        esac
         umask 077
         tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
         export BAO_SUMMARY="$tmp/summary"
@@ -159,12 +192,16 @@ runs:
         # rejects the flag outright (`option --fail-with-body: is unknown`),
         # which then surfaces as an unrelated-looking JSON decode error on empty
         # input. Capturing the status code with -w is portable to every curl.
-        req() { # req <outfile> <what> <curl args...>
+        req() { # req <outfile> <what> <curl args...>; leaves status in http_code
           local out=$1 what=$2; shift 2
-          local code
-          code=$(curl -sS -o "$out" -w '%{http_code}' "$@")
-          if [ "$code" -ge 400 ]; then
-            echo "::error::${what} returned HTTP ${code}"
+          # Ignore .curlrc: it could enable tracing or redirects for a request
+          # that carries credentials.
+          if ! http_code=$(curl -q -s -o "$out" -w '%{http_code}' "$@" 2>/dev/null); then
+            echo "::error::${what} did not complete"
+            return 1
+          fi
+          if [ "$http_code" -ge 400 ]; then
+            echo "::error::${what} returned HTTP ${http_code}"
             return 1
           fi
         }
@@ -180,9 +217,16 @@ runs:
             if (not isinstance(value, str) or not value
                     or any(ord(c) <= 32 or ord(c) > 126 for c in value)):
                 raise ValueError()
+            if len(sys.argv) == 4:
+                # A private curl config keeps the session token out of stdout
+                # and argv without requiring curl's newer -H @file syntax.
+                # For printable ASCII, JSON quoting escapes just " and \\.
+                with open(sys.argv[3], 'w') as config:
+                    config.write('header = ' + json.dumps('X-Vault-Token: ' + value) + '\n')
+            else:
+                print(value)
         except (OSError, ValueError, KeyError, TypeError):
             raise SystemExit('secret reader received an invalid token response')
-        print(value)
         PYTOKEN
         }
 
@@ -197,14 +241,46 @@ runs:
         req "$tmp/auth.json" "auth/gha/login" \
           ${BAO_RESOLVE} -X POST "${BAO_ADDR}/v1/auth/gha/login" \
           -H 'Content-Type: application/json' --data-binary @"$tmp/login.json"
-        bao_token=$(read_token "$tmp/auth.json" auth.client_token)
-        echo "::add-mask::${bao_token}"
+        read_token "$tmp/auth.json" auth.client_token "$tmp/session.curl"
+
+        if [[ -n "$fixture_path" ]]; then
+          if ! denial_code=$(curl -q -s -o "$tmp/denial.json" -w '%{http_code}' \
+            --max-time 10 --max-filesize 4096 ${BAO_RESOLVE} \
+            --config "$tmp/session.curl" "${BAO_ADDR}/v1/${KV_MOUNT}/data/${fixture_path}" 2>/dev/null); then
+            echo '::error::OpenBao denial request did not complete'
+            exit 1
+          fi
+          if [[ "$denial_code" != 403 ]]; then
+            echo '::error::OpenBao denial request did not return HTTP 403'
+            exit 1
+          fi
+          python3 - "$tmp/denial.json" <<'PYDENIAL'
+        import json, sys
+        try:
+            with open(sys.argv[1], 'rb') as response:
+                body = response.read(4097)
+            if len(body) > 4096 or json.loads(body, object_pairs_hook=list) not in (
+                [('errors', ['permission denied'])],
+                [('errors', ['1 error occurred:\n\t* permission denied\n\n'])],
+            ):
+                raise ValueError()
+        except (OSError, ValueError, RecursionError):
+            raise SystemExit('::error::OpenBao denial response was not a policy denial')
+        PYDENIAL
+        fi
 
         # KV v2 reads go through <mount>/data/<path>; the CLI hides that but the
         # HTTP API does not, and omitting it is the classic KV v2 mistake.
+        # The ordinary read is also the positive control. OpenBao can return
+        # the same 403 for an invalid token, so prove this very token still
+        # works AFTER the denial, without logging in again or adding a read.
         req "$BAO_KV_FILE" "the KV read" ${BAO_RESOLVE} \
-          -H "X-Vault-Token: ${bao_token}" \
+          --config "$tmp/session.curl" \
           "${BAO_ADDR}/v1/${KV_MOUNT}/data/${KV_PATH}"
+        if [[ -n "$fixture_path" && "$http_code" != 200 ]]; then
+          echo '::error::OpenBao did not confirm the session on the allowed KV read'
+          exit 1
+        fi
 
         # Export each value as a masked env var. Values never become step
         # outputs: step outputs persist in the workflow's object graph and are
@@ -291,3 +367,6 @@ runs:
         cat "$BAO_ENV_EXPORTS" >> "$GITHUB_ENV"
         cat "$BAO_KEYS_OUTPUT" >> "$GITHUB_OUTPUT"
         cat "$BAO_SUMMARY"        # key NAMES only, no values
+        if [[ -n "$fixture_path" ]]; then
+          echo 'authenticated OpenBao policy denial confirmed'
+        fi
