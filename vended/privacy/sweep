@@ -61,7 +61,7 @@ byte is swept in both views.
 
 Content starting with the gzip magic is decompressed (all members, at most 256 MiB) and swept, with
 decompressed line numbers; in a diff sweep a gzip blob that gains any line is swept whole. Gzip that cannot be
-read, or is over the cap, exits 2.
+read, or is over a cap (bytes, lines or members), exits 2. Its header fields are swept with line 1.
 
 Exit 0 clean, 1 findings, 2 cannot sweep (the reason is printed; nothing counts as clean).
 Python 3.12 or newer, standard library only.
@@ -131,15 +131,38 @@ def printable(path):
 
 
 GZIP_MAGIC = b"\x1f\x8b"
-GZIP_CAP = 256 * 1024 * 1024
+GZIP_CAP = 256 * 1024 * 1024  # decompressed bytes
+GZIP_LINES = 1_000_000  # decompressed lines
+GZIP_MEMBERS = 1000
+
+
+def gzip_fields(data, label):
+    """Return the FEXTRA, FNAME and FCOMMENT bytes of the gzip member data starts with."""
+    try:
+        flags, at, fields = data[3], 10, []
+        if flags & 4:
+            size = int.from_bytes(data[at:at + 2], "little")
+            fields.append(data[at + 2:at + 2 + size])
+            at += 2 + size
+        for bit in (8, 16):
+            if flags & bit:
+                end = data.index(b"\0", at)
+                fields.append(data[at:end])
+                at = end + 1
+        return fields
+    except (IndexError, ValueError):
+        raise CannotSweep(f"{label} is not readable gzip") from None
 
 
 def gunzip(data, label):
-    """Return the decompressed bytes of every member of gzip data, at most GZIP_CAP of them."""
-    out, size = [], 0
+    """Return (the decompressed bytes of every member of gzip data, its header fields), within the caps."""
+    out, fields, size, members = [], [], 0, 0
     while data:
+        members += 1
         if not data.startswith(GZIP_MAGIC):
             raise CannotSweep(f"{label} is not readable gzip")
+        if members > GZIP_MEMBERS:
+            raise CannotSweep(f"{label} is not readable gzip: more than {GZIP_MEMBERS} members")
         member = zlib.decompressobj(wbits=31)
         try:
             chunk = member.decompress(data, GZIP_CAP - size + 1)
@@ -150,9 +173,13 @@ def gunzip(data, label):
             raise CannotSweep(f"{label} is not readable gzip: it decompresses to more than {GZIP_CAP} bytes")
         if not member.eof:
             raise CannotSweep(f"{label} is not readable gzip")
+        fields += gzip_fields(data, label)
         out.append(chunk)
         data = member.unused_data.lstrip(b"\0")  # zero padding between and after members is allowed
-    return b"".join(out)
+    payload = b"".join(out)
+    if payload.count(b"\n") >= GZIP_LINES:
+        raise CannotSweep(f"{label} is not readable gzip: more than {GZIP_LINES} lines")
+    return payload, fields
 
 
 def nul_heavy(data):
@@ -171,10 +198,20 @@ def nul_views(raw):
 def line_views(data, label):
     """Return the lines of file bytes for sweeping, each a tuple of the texts that line is swept as.
 
-    Gzip content is swept decompressed, with decompressed line numbers; gzip inside gzip is not opened again.
+    Gzip content is swept decompressed, with decompressed line numbers, and its header fields (file name,
+    comment, extra) with line 1; gzip inside gzip is not opened again.
     """
     if data.startswith(GZIP_MAGIC):
-        data = gunzip(data, label)
+        payload, fields = gunzip(data, label)
+        views = text_views(payload, label)
+        if fields:
+            views[0] += nul_views(b"\n".join(fields))
+        return views
+    return text_views(data, label)
+
+
+def text_views(data, label):
+    """line_views for content that is not gzip, or that came out of one."""
     for bom, codec in _BOMS:
         if data.startswith(bom):
             try:
@@ -241,12 +278,18 @@ def load_allow(path):
     return entries
 
 
-def email_allowed(address):
+_HOST_GOES_ON = re.compile(r"[.-]*\w")
+
+
+def email_allowed(address, after=""):
+    """after is the text behind the address: a reserved label counts only when the host really ends there."""
     domain = address.rsplit("@", 1)[1].lower()
     if domain in _DOC_DOMAINS or domain.endswith(tuple("." + d for d in _DOC_DOMAINS)):
         return True
     if domain.rsplit(".", 1)[-1] in _RESERVED_TLDS:
-        return True
+        # The address rule stops at a last label of ASCII letters, so a host such as x.test.xn--... is seen cut
+        # short. A letter, digit or underscore, after dots or hyphens or at once, means it continues.
+        return not _HOST_GOES_ON.match(after)
     if domain == "users.noreply.github.com" or address.lower() == "noreply@github.com":
         return True
     return bool(_ASSET_HOST.fullmatch(domain))
@@ -282,7 +325,7 @@ def findings(text, rules, allow=(), strict=False):
 def matches(text, rules, allow=(), strict=False):
     """Return sorted (column, rule, matched text) for one line of text."""
     raw = [(m.start(), m.end(), name) for name, pattern in rules for m in pattern.finditer(text)]
-    raw += [(m.start(), m.end(), "email") for m in EMAIL.finditer(text) if not email_allowed(m.group(0))]
+    raw += [(m.start(), m.end(), "email") for m in EMAIL.finditer(text) if not email_allowed(m.group(0), text[m.end():m.end() + 8])]
     raw += [(m.start(), m.end(), "address") for m in QUAD.finditer(text)
             if address_reported(m.group(0), strict) and not versionish(text, m.start(), m.end())]
     if allow and raw:
@@ -397,44 +440,86 @@ def added_names(diff_args):
     return [name.decode("utf-8", "replace") for name in out.split(b"\0") if name]
 
 
-def added_lines(diff_args, blob_prefix):
+class Blobs:
+    """Blob contents by object id, from one git process. Ids come from the diff, so no path can name another blob."""
+
+    def __init__(self):
+        self.process = None
+
+    def get(self, oid):
+        """The bytes of a blob, or None for anything else (a submodule commit, an id git does not hold)."""
+        if not oid.strip("0"):
+            return None
+        if self.process is None:
+            try:
+                self.process = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE,
+                                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+            except OSError as failed:
+                raise CannotSweep(f"git could not run ({type(failed).__name__})") from None
+        self.process.stdin.write(oid.encode() + b"\n")
+        self.process.stdin.flush()
+        header = self.process.stdout.readline().split()
+        if len(header) != 3:
+            if len(header) == 2 and header[1] == b"missing":
+                return None
+            raise CannotSweep("git cat-file gave an answer this sweep cannot read")
+        size = int(header[2])
+        data = self.process.stdout.read(size + 1)
+        if len(data) != size + 1:
+            raise CannotSweep("git cat-file ended early")
+        return data[:size] if header[1] == b"blob" else None
+
+    def close(self):
+        if self.process is not None:
+            self.process.stdin.close()
+            self.process.stdout.close()
+            self.process.wait()
+
+
+def added_lines(diff_args):
     """Yield (path, line number, texts) for every line the diff adds; texts are the views it is swept as.
 
     --text makes git print the lines of a file it would call binary (a NUL byte, or a -diff or binary
     attribute the change itself can set) instead of a "Binary files differ" line. Added lines are
     decoded as UTF-8. When any added line of a file holds a NUL byte or starts with a byte order mark,
-    the decision is made on the file's whole blob at blob_prefix + path, never on the added bytes
+    the decision is made on the file's whole blob (by the id the diff names), never on the added bytes
     alone: an edit to a UTF-16 file can add rows that are mostly NUL-free. A blob with a byte order
     mark or NUL-heavy content is swept whole through line_views, which raises CannotSweep for content
     it cannot read as text; otherwise each added line holding a NUL is swept in both NUL views.
-    A blob that starts with the gzip magic is also swept whole: its first hunk need not hold the header.
+    A blob that starts with the gzip magic is also swept whole: its added rows need not hold the header.
+    A change that only deletes rows adds nothing to sweep, so gzip uncovered by one is not seen here.
     """
-    per_path = {}
-    for path, number, raw in _added_raw(diff_args):
-        per_path.setdefault(path, []).append((number, raw))
-    for path, rows in per_path.items():
-        head = git("cat-file", "blob", blob_prefix + path, check=False)  # a submodule has no blob
-        zipped = head.returncode == 0 and head.stdout.startswith(GZIP_MAGIC)
-        if zipped or any(b"\0" in raw for _, raw in rows) or needs_whole_decode(b"\n".join(raw for _, raw in rows)):
-            blob = head.stdout if zipped else git("cat-file", "blob", blob_prefix + path).stdout
-            if needs_whole_decode(blob):
-                for number, views in enumerate(line_views(blob, path), 1):
-                    yield path, number, views
-                continue
-        for number, raw in rows:
-            yield path, number, nul_views(raw) if b"\0" in raw else (raw.decode("utf-8", "replace"),)
+    per_blob = {}
+    for path, number, raw, oid in _added_raw(diff_args):
+        per_blob.setdefault((path, oid), []).append((number, raw))
+    blobs = Blobs()
+    try:
+        for (path, oid), rows in per_blob.items():
+            blob = blobs.get(oid)
+            joined = b"\n".join(raw for _, raw in rows)
+            if (blob is not None and blob.startswith(GZIP_MAGIC)) or b"\0" in joined or needs_whole_decode(joined):
+                if blob is None:
+                    raise CannotSweep(f"{path} has content this sweep cannot read from git")
+                if needs_whole_decode(blob):
+                    for number, views in enumerate(line_views(blob, path), 1):
+                        yield path, number, views
+                    continue
+            for number, raw in rows:
+                yield path, number, nul_views(raw) if b"\0" in raw else (raw.decode("utf-8", "replace"),)
+    finally:
+        blobs.close()
 
 
 def _added_raw(diff_args):
     patch = git("-c", "core.quotePath=false", "diff", "--text", "--no-color", "--no-ext-diff", "--no-textconv",
-                "--unified=0", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", *diff_args).stdout
-    path, number, old_left, new_left = None, 0, 0, 0
+                "--unified=0", "--full-index", "--no-relative", "--src-prefix=a/", "--dst-prefix=b/", *diff_args).stdout
+    path, number, oid, old_left, new_left = None, 0, "", 0, 0
     for raw in patch.split(b"\n"):
         if old_left > 0 or new_left > 0:
             tag = raw[:1]
             if tag == b"+":
                 if path is not None:
-                    yield path, number, raw[1:]
+                    yield path, number, raw[1:], oid
                 number, new_left = number + 1, new_left - 1
             elif tag == b"-":
                 old_left -= 1
@@ -442,7 +527,9 @@ def _added_raw(diff_args):
                 number, old_left, new_left = number + 1, old_left - 1, new_left - 1
             continue
         if raw.startswith(b"diff --git "):
-            path = None
+            path, oid = None, ""
+        elif raw.startswith(b"index "):
+            oid = raw[6:].split(b" ")[0].split(b"..")[-1].decode("ascii", "replace")
         elif raw.startswith(b"+++ "):
             path = _diff_path(raw[4:])
         elif raw.startswith(b"@@ "):
@@ -612,13 +699,13 @@ def main(argv=None):
         elif top is None:
             raise CannotSweep("not inside a git repository; use --files PATH")
         elif args.staged:
-            lines = list(added_lines(["--cached"], ":"))
+            lines = list(added_lines(["--cached"]))
             names = added_names(["--cached"])
         else:
             base = args.base if args.base is not None else default_base()
             head = commit(args.head or "HEAD")
             diff = [f"{commit(base)}...{head}"]
-            lines = list(added_lines(diff, head + ":"))
+            lines = list(added_lines(diff))
             names = added_names(diff)
         return run(lines, rules, allow, args.strict_addresses, names)
     except CannotSweep as reason:
