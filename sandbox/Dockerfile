@@ -39,7 +39,7 @@ RUN set -eu; f="helm-${HELM_VERSION}-linux-arm64.tar.gz"; \
     tar -xzf "$f" linux-arm64/helm; install -m 0755 linux-arm64/helm /opt/sandbox/bin/helm; rm -rf "$f" linux-arm64
 
 # renovate: datasource=github-releases depName=opentofu/opentofu
-ARG TOFU_VERSION=v1.13.10
+ARG TOFU_VERSION=v1.13.11
 RUN set -eu; v="${TOFU_VERSION#v}"; f="tofu_${v}_linux_arm64.tar.gz"; \
     b="https://github.com/opentofu/opentofu/releases/download/v${v}"; \
     curl -fsSLo "$f" "$b/$f"; \
