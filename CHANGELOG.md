@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.39.0](https://github.com/rknightion/.github/compare/v1.38.0...v1.39.0) (2026-11-30)
+
+
+### Features
+
+* **vend:** enrol the BrewMDM repositories in the privacy sweep ([#443](https://github.com/rknightion/.github/issues/443)) ([461e687](https://github.com/rknightion/.github/commit/461e687082f5a4fe32371534af1ff102d66dfcbb))
+
 ## [1.38.0](https://github.com/rknightion/.github/compare/v1.37.1...v1.38.0) (2026-11-30)
 
 
