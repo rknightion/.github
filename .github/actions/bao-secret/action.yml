@@ -113,23 +113,26 @@ runs:
         RESOLVE_VIA: ${{ inputs.resolve-via }}
       # BAO_RESOLVE is the documented export; host and ip are regex-checked below before the write
       run: | # zizmor: ignore[github-env]
+        set +x
         set -euo pipefail
         host=${BAO_ADDR#https://}
         if [ "$JOIN_TAILNET" = "true" ]; then
           # We joined with --accept-dns=false, so MagicDNS will not resolve the
           # name. tailscaled's peer list does not depend on DNS.
-          ip=$(tailscale ip -4 openbao)
-        elif [ -n "$RESOLVE_VIA" ]; then
-          # getent exits 2 when the host is absent. Keep that failure from
-          # set -e so the guard below can name the unresolved host, while
-          # clearing any partial output keeps this path fail-closed.
-          if ! ip=$(getent hosts "$RESOLVE_VIA" | head -1 | awk '{print $1}'); then
-            ip=
+          if ! ip=$(tailscale ip -4 openbao 2>/dev/null) || [ -z "$ip" ]; then
+            echo '::error::could not resolve the OpenBao route'
+            exit 1
           fi
-          [ -n "$ip" ] || { echo "::error::could not resolve ${RESOLVE_VIA}"; exit 1; }
+        elif [ -n "$RESOLVE_VIA" ]; then
+          # Lookup failures and partial results are both rejected without
+          # printing the resolver's diagnostics or the lookup target.
+          if ! ip=$(getent hosts "$RESOLVE_VIA" 2>/dev/null | awk 'NR == 1 {print $1}') || [ -z "$ip" ]; then
+            echo '::error::could not resolve the OpenBao route'
+            exit 1
+          fi
         else
           echo "BAO_RESOLVE=" >> "$GITHUB_ENV"
-          echo "no address pinning; relying on ambient DNS for ${host}"
+          echo 'using ambient DNS for OpenBao'
           exit 0
         fi
         # Both parts feed GITHUB_ENV, which parses one assignment per line: refuse
@@ -141,7 +144,7 @@ runs:
         # curl wants an IPv6 address in brackets; an IPv4 address is written as is.
         case $ip in *:*) ip="[${ip}]" ;; esac
         echo "BAO_RESOLVE=--resolve ${host}:443:${ip}" >> "$GITHUB_ENV"
-        echo "pinned ${host} -> ${ip}"
+        echo 'pinned the OpenBao route'
 
     - name: Read the secret
       id: read
@@ -181,7 +184,11 @@ runs:
           *) echo '::error::assert-denial must be true or false'; exit 1 ;;
         esac
         umask 077
-        tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
+        tmp=$(mktemp -d)
+        trap 'rm -rf -- "$tmp"' EXIT
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
         export BAO_SUMMARY="$tmp/summary"
         export BAO_KV_FILE="$tmp/kv.json"
         export BAO_ENV_EXPORTS="$tmp/environment"
@@ -206,47 +213,51 @@ runs:
           fi
         }
 
-        read_token() {
-          python3 - "$1" "$2" <<'PYTOKEN'
-        import json, sys
-        try:
-            with open(sys.argv[1]) as response:
-                value = json.load(response)
-            for member in sys.argv[2].split('.'):
-                value = value[member]
-            if (not isinstance(value, str) or not value
-                    or any(ord(c) <= 32 or ord(c) > 126 for c in value)):
-                raise ValueError()
-            if len(sys.argv) == 4:
-                # A private curl config keeps the session token out of stdout
-                # and argv without requiring curl's newer -H @file syntax.
-                # For printable ASCII, JSON quoting escapes just " and \\.
-                with open(sys.argv[3], 'w') as config:
-                    config.write('header = ' + json.dumps('X-Vault-Token: ' + value) + '\n')
-            else:
-                print(value)
-        except (OSError, ValueError, KeyError, TypeError):
-            raise SystemExit('secret reader received an invalid token response')
-        PYTOKEN
-        }
-
         req "$tmp/jwt.json" "the GitHub OIDC token request" \
           -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
           "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${BAO_ADDR}"
-        gh_jwt=$(read_token "$tmp/jwt.json" value)
-
-        printf '%s' "$gh_jwt" > "$tmp/jwt.txt"
-        python3 -c 'import json,os,sys; print(json.dumps({"role": os.environ["BAO_ROLE"], "jwt": open(sys.argv[1]).read().strip()}))' \
-          "$tmp/jwt.txt" > "$tmp/login.json"
+        if ! python3 - "$tmp/jwt.json" "$tmp/login.json" >/dev/null 2>&1 <<'PYLOGIN'; then
+        import json, os, sys
+        with open(sys.argv[1], encoding='utf-8') as response:
+            jwt = json.load(response)['value']
+        if (not isinstance(jwt, str) or not jwt
+                or any(ord(c) <= 32 or ord(c) > 126 for c in jwt)):
+            raise ValueError()
+        with open(sys.argv[2], 'x', encoding='utf-8') as request:
+            json.dump({'role': os.environ['BAO_ROLE'], 'jwt': jwt}, request)
+        PYLOGIN
+          echo '::error::could not prepare the OpenBao login request'
+          exit 1
+        fi
         req "$tmp/auth.json" "auth/gha/login" \
           ${BAO_RESOLVE} -X POST "${BAO_ADDR}/v1/auth/gha/login" \
           -H 'Content-Type: application/json' --data-binary @"$tmp/login.json"
-        read_token "$tmp/auth.json" auth.client_token "$tmp/session.curl"
+
+        # Both paths need this file. There is no mode that prints the session.
+        # Only curl uses the config, with its ambient configuration disabled.
+        session_config="$tmp/session.curl"
+        if ! python3 - "$tmp/auth.json" "$session_config" >/dev/null 2>&1 <<'PYSESSION'; then
+        import json, sys
+        source, destination = sys.argv[1:]
+        with open(source, encoding='utf-8') as response:
+            token = json.load(response)['auth']['client_token']
+        if (not isinstance(token, str) or not token
+                or any(ord(c) <= 32 or ord(c) > 126 for c in token)):
+            raise ValueError()
+        # The private directory and umask protect the file at creation.
+        # For printable ASCII, JSON quoting escapes only quotes and backslashes.
+        with open(destination, 'x', encoding='ascii') as config:
+            config.write('header = ' + json.dumps('X-Vault-Token: ' + token) + '\n')
+        PYSESSION
+          echo '::error::could not prepare the OpenBao session'
+          exit 1
+        fi
+        rm -f -- "$tmp/jwt.json" "$tmp/login.json" "$tmp/auth.json"
 
         if [[ -n "$fixture_path" ]]; then
           if ! denial_code=$(curl -q -s -o "$tmp/denial.json" -w '%{http_code}' \
             --max-time 10 --max-filesize 4096 ${BAO_RESOLVE} \
-            --config "$tmp/session.curl" "${BAO_ADDR}/v1/${KV_MOUNT}/data/${fixture_path}" 2>/dev/null); then
+            --config "$session_config" "${BAO_ADDR}/v1/${KV_MOUNT}/data/${fixture_path}" 2>/dev/null); then
             echo '::error::OpenBao denial request did not complete'
             exit 1
           fi
@@ -275,8 +286,9 @@ runs:
         # the same 403 for an invalid token, so prove this very token still
         # works AFTER the denial, without logging in again or adding a read.
         req "$BAO_KV_FILE" "the KV read" ${BAO_RESOLVE} \
-          --config "$tmp/session.curl" \
+          --config "$session_config" \
           "${BAO_ADDR}/v1/${KV_MOUNT}/data/${KV_PATH}"
+        rm -f -- "$session_config"
         if [[ -n "$fixture_path" && "$http_code" != 200 ]]; then
           echo '::error::OpenBao did not confirm the session on the allowed KV read'
           exit 1
