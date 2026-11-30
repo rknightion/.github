@@ -12,6 +12,8 @@ import unittest
 
 ACTION = Path(__file__).with_name("action.yml")
 ERROR_MARKER = "sensitive_error_fixture_marker"
+SESSION_MARKER = "token_fixture_marker"
+DENIAL_MARKER = "denial_body_fixture_marker"
 
 
 def reader_script():
@@ -31,16 +33,44 @@ import json, os, pathlib, stat, sys
 args = sys.argv[1:]
 out = pathlib.Path(args[args.index('-o') + 1])
 url = next(arg for arg in args if arg.startswith('https://'))
-stage = 'oidc' if 'audience=' in url else ('auth' if '/auth/gha/login' in url else 'kv')
+stage = {
+    'https://identity.invalid/token?test=1&audience=https://secret.invalid': 'oidc',
+    'https://secret.invalid/v1/auth/gha/login': 'auth',
+    'https://secret.invalid/v1/secret/data/consumer-fixture': 'kv',
+    'https://secret.invalid/v1/secret/data/fixtures/canary': 'kv',
+    'https://secret.invalid/v1/secret/data/fixtures/_bao-denial-fixture': 'denial',
+}.get(url, 'unexpected')
 root = pathlib.Path(os.environ['FIXTURE_ROOT'])
 work = root / 'work'
 event = {'stage': stage, 'out': str(out), 'unsafe_path': not out.is_relative_to(work)}
+if stage in ('denial', 'kv'):
+    header = args[args.index('-H') + 1] if '-H' in args else ''
+    if '--config' in args:
+        config = pathlib.Path(args[args.index('--config') + 1])
+        if config.is_relative_to(work) and stat.S_IMODE(config.stat().st_mode) == 0o600:
+            option, _, value = config.read_text().partition('=')
+            if option.strip() == 'header':
+                header = json.loads(value)
+    event['authenticated'] = header == 'X-Vault-Token: token_fixture_marker'
+    event['token_in_argv'] = any('token_fixture_marker' in arg for arg in args)
+    event['get'] = ('--data-binary' not in args and
+                    ('-X' not in args or args[args.index('-X') + 1] == 'GET'))
 if event['unsafe_path']:
     # Observe the real action's unsafe destination without touching a shared file.
     with open(root / 'calls', 'a') as log:
         log.write(json.dumps(event) + '\n')
     raise SystemExit(7)
-if stage == os.environ.get('FAIL_STAGE'):
+if stage == 'unexpected' or (stage in ('denial', 'kv') and not event['authenticated']):
+    body = json.dumps({'errors': ['permission denied']})
+    code = '403'
+elif stage == 'denial':
+    body = os.environ.get('DENIAL_BODY', json.dumps({'errors': ['permission denied']}))
+    code = os.environ.get('DENIAL_STATUS', '403')
+elif stage == 'kv' and os.environ.get('EXPIRE_AFTER_DENIAL'):
+    # OpenBao can return precisely the same denial for an expired token.
+    body = json.dumps({'errors': ['permission denied']})
+    code = '403'
+elif stage == os.environ.get('FAIL_STAGE'):
     body = 'sensitive_error_fixture_marker'
     code = '500'
 elif stage == os.environ.get('BAD_STAGE'):
@@ -62,6 +92,9 @@ event['directory_mode'] = stat.S_IMODE(out.parent.stat().st_mode)
 with open(root / 'calls', 'a') as log:
     log.write(json.dumps(event) + '\n')
 print(code, end='')
+if stage == 'denial' and os.environ.get('DENIAL_TRANSPORT_FAILURE'):
+    print('denial_body_fixture_marker', file=sys.stderr)
+    raise SystemExit(28)
 '''
 
 
@@ -99,26 +132,28 @@ class ReaderTests(unittest.TestCase):
                                  "assert sys.argv[1:] == ['-d']\n"
                                  "print(tempfile.mkdtemp(dir=os.environ['TMPDIR']))\n")
             allocator.chmod(0o700)
-            env = os.environ.copy()
-            env.update(PATH=str(root / "bin") + os.pathsep + env["PATH"],
-                       TMPDIR=str(root / "work"), FIXTURE_ROOT=str(root),
-                       FIXTURE_VALUES=json.dumps(values or {"sample_key": "value_fixture"}),
-                       GITHUB_ENV=str(root / "environment"),
-                       GITHUB_OUTPUT=str(root / "outputs"),
-                       ACTIONS_ID_TOKEN_REQUEST_TOKEN="request_fixture",
-                       ACTIONS_ID_TOKEN_REQUEST_URL="https://identity.invalid/token?test=1",
-                       BAO_ADDR="https://secret.invalid", BAO_ROLE="consumer-fixture",
-                       KV_MOUNT="secret", KV_PATH="consumer-fixture", BAO_RESOLVE="")
+            env = dict(
+                PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
+                HOME=str(root), TMPDIR=str(root / "work"), FIXTURE_ROOT=str(root),
+                FIXTURE_VALUES=json.dumps(values or {"sample_key": "value_fixture"}),
+                GITHUB_ENV=str(root / "environment"), GITHUB_OUTPUT=str(root / "outputs"),
+                ACTIONS_ID_TOKEN_REQUEST_TOKEN="request_fixture",
+                ACTIONS_ID_TOKEN_REQUEST_URL="https://identity.invalid/token?test=1",
+                BAO_ADDR="https://secret.invalid", BAO_ROLE="consumer-fixture",
+                KV_MOUNT="secret", KV_PATH="consumer-fixture", BAO_RESOLVE="",
+            )
             env.update(options)
             if options.get("EXPORT_FAILURE"):
                 env["GITHUB_ENV"] = str(root / "missing/environment")
             # A deliberately permissive caller must not control secret-file modes.
             result = subprocess.run(["bash", "-c", "umask 022\n" + reader_script()],
-                                    env=env, text=True, capture_output=True, timeout=20)
-            calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+                                    cwd=root, env=env, text=True, capture_output=True, timeout=20)
+            trace = root / "calls"
+            calls = [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
             remaining = list((root / "work").iterdir())
             content = (root / "environment").read_text() if (root / "environment").is_file() else ""
-            return result, calls, remaining, content
+            keys = (root / "outputs").read_text() if (root / "outputs").is_file() else ""
+            return result, calls, remaining, content, keys
 
     def assert_contained(self, calls, remaining):
         self.assertTrue(calls, "fixture never exercised the actual reader")
@@ -130,20 +165,79 @@ class ReaderTests(unittest.TestCase):
 
     def test_success_private_files_and_multiline_export(self):
         value = "first_line\n__BAO_EOF__\nINJECTED=yes\nlast%line"
-        result, calls, remaining, content = self.execute({"sample_key": value})
+        result, calls, remaining, content, keys = self.execute({"sample_key": value})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_contained(calls, remaining)
+        self.assertEqual([call["stage"] for call in calls], ["oidc", "auth", "kv"])
         self.assertEqual(exports(content), {"SAMPLE_KEY": value})
+        self.assertEqual(keys, "keys=SAMPLE_KEY\n")
         # Secret lines may appear only as runner-consumed mask commands.
         self.assertTrue(all(line.startswith("::add-mask::") or line.startswith("read 1 key(s):")
                             for line in result.stdout.splitlines()))
         self.assertIn("last%25line", result.stdout)
         self.assertEqual(result.stderr, "")
+        self.assertNotIn(SESSION_MARKER, result.stdout + content + keys)
+        self.assertFalse(calls[-1]["token_in_argv"])
+
+    def test_opt_in_requires_authenticated_denial_of_only_the_synthetic_fixture(self):
+        for denial in ("permission denied", "1 error occurred:\n\t* permission denied\n\n"):
+            with self.subTest(denial=denial):
+                result, calls, remaining, content, keys = self.execute(
+                    ASSERT_DENIAL="true", KV_PATH="fixtures/canary",
+                    DENIAL_BODY=json.dumps({"errors": [denial]}),
+                )
+                self.assertEqual([call["stage"] for call in calls], ["oidc", "auth", "denial", "kv"])
+                for call in calls[2:]:
+                    self.assertTrue(call["authenticated"] and call["get"])
+                    self.assertFalse(call["token_in_argv"])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assert_contained(calls, remaining)
+                self.assertEqual(exports(content), {"SAMPLE_KEY": "value_fixture"})
+                self.assertEqual(keys, "keys=SAMPLE_KEY\n")
+                self.assertIn("authenticated OpenBao policy denial confirmed", result.stdout)
+                self.assertNotIn(SESSION_MARKER, result.stdout + result.stderr + content + keys)
+
+    def test_non_policy_denial_never_passes_or_exposes_bodies(self):
+        failure_cases = (
+            dict(DENIAL_STATUS="200", DENIAL_BODY=DENIAL_MARKER),
+            dict(DENIAL_STATUS="404", DENIAL_BODY=DENIAL_MARKER),
+            dict(DENIAL_STATUS="307", DENIAL_BODY=DENIAL_MARKER),
+            dict(DENIAL_STATUS="401", DENIAL_BODY=DENIAL_MARKER),
+            dict(DENIAL_STATUS="500", DENIAL_BODY=DENIAL_MARKER),
+            dict(DENIAL_BODY=f"<html>{DENIAL_MARKER}</html>"),
+            dict(DENIAL_BODY=json.dumps({"errors": ["permission denied", "invalid token"]})),
+            dict(DENIAL_TRANSPORT_FAILURE="1"),
+            dict(EXPIRE_AFTER_DENIAL="1"),
+        )
+        for options in failure_cases:
+            with self.subTest(options=options):
+                result, calls, remaining, content, keys = self.execute(
+                    ASSERT_DENIAL="true", KV_PATH="fixtures/canary", **options
+                )
+                stages = ["oidc", "auth", "denial"]
+                if "EXPIRE_AFTER_DENIAL" in options:
+                    stages.append("kv")
+                self.assertEqual([call["stage"] for call in calls], stages)
+                self.assertTrue(all(call["authenticated"] and call["get"] for call in calls[2:]))
+                self.assertNotEqual(result.returncode, 0)
+                self.assert_contained(calls, remaining)
+                self.assertEqual((content, keys), ("", ""))
+                output = result.stdout + result.stderr
+                self.assertNotIn(DENIAL_MARKER, output)
+                self.assertNotIn(SESSION_MARKER, output)
+                self.assertNotIn("authenticated OpenBao policy denial confirmed", output)
+
+    def test_opt_in_refuses_unsafe_or_coincident_fixture_address_before_requests(self):
+        for path in ("fixtures/../canary", "fixtures/canary?version=1", "fixtures/_bao-denial-fixture"):
+            with self.subTest(path=path):
+                result, calls, remaining, content, keys = self.execute(ASSERT_DENIAL="true", KV_PATH=path)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual((calls, remaining, content, keys), ([], [], "", ""))
 
     def test_failed_responses_never_print_bodies_and_always_clean(self):
         for stage in ("oidc", "auth", "kv"):
             with self.subTest(stage=stage):
-                result, calls, remaining, _ = self.execute(FAIL_STAGE=stage)
+                result, calls, remaining, _, _ = self.execute(FAIL_STAGE=stage)
                 self.assertNotEqual(result.returncode, 0)
                 self.assert_contained(calls, remaining)
                 self.assertNotIn(ERROR_MARKER, result.stdout + result.stderr)
@@ -154,7 +248,7 @@ class ReaderTests(unittest.TestCase):
                                ("BAD_TOKEN_STAGE", ("oidc", "auth"))):
             for stage in stages:
                 with self.subTest(option=option, stage=stage):
-                    result, calls, remaining, _ = self.execute(**{option: stage})
+                    result, calls, remaining, _, _ = self.execute(**{option: stage})
                     self.assertNotEqual(result.returncode, 0)
                     self.assert_contained(calls, remaining)
                     output = result.stdout + result.stderr
@@ -163,7 +257,7 @@ class ReaderTests(unittest.TestCase):
                     self.assertNotIn("Traceback", output)
 
     def test_export_failure_cleans_secret_response(self):
-        result, calls, remaining, _ = self.execute(EXPORT_FAILURE="1")
+        result, calls, remaining, _, _ = self.execute(EXPORT_FAILURE="1")
         self.assertNotEqual(result.returncode, 0)
         self.assert_contained(calls, remaining)
         self.assertNotIn("value_fixture", result.stderr)
@@ -173,7 +267,7 @@ class ReaderTests(unittest.TestCase):
                        {"NODE_OPTIONS": "unsafe"}, {"GITHUB_ENV": "unsafe"},
                        {"bad\nname": "unsafe"}):
             with self.subTest(keys=list(values)):
-                result, calls, remaining, content = self.execute(values)
+                result, calls, remaining, content, _ = self.execute(values)
                 self.assertNotEqual(result.returncode, 0)
                 self.assert_contained(calls, remaining)
                 self.assertEqual(content, "")
@@ -182,7 +276,7 @@ class ReaderTests(unittest.TestCase):
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as workers:
             results = list(workers.map(lambda _: self.execute(), range(2)))
         paths = []
-        for result, calls, remaining, _ in results:
+        for result, calls, remaining, _, _ in results:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assert_contained(calls, remaining)
             paths.append({call["out"] for call in calls})
