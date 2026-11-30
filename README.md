@@ -143,6 +143,23 @@ Add the badge to the repo README:
 | `bao-secret` | Read a KV v2 secret from OpenBao into masked env vars. |
 | `next-rc-tag` | Compute the next `vX.Y.Z-rc.N` tag for a pending release-please version. |
 
+### OpenBao secret reader
+
+The `bao-secret` resolver logs a generic routing result. The GitHub runner can show action
+inputs and environment values before the action's shell starts, so mask private values in the
+caller before invoking the action. This includes `bao-addr` and its bare hostname, `resolve-via`,
+and any private address carried by `BAO_RESOLVE`. Also mask private `role`, `mount`, `path` or
+Tailscale identity inputs. Use GitHub secrets for private inputs. For derived values, register
+masks in an earlier trusted step using the environment keys that hold them. Mask the values, not
+the key names, without echoing them as ordinary log output or enabling shell tracing. If a caller
+cannot mask a private route value before invocation, it should not use that route in a job with
+visible logs.
+
+`assert-denial` is off by default. An opted-in caller must reserve `_bao-denial-fixture` in the
+same KV v2 directory as its normal read for synthetic data only. The action checks one refusal,
+then requires the normal read to succeed with the same session. The trusted endpoint must
+forward authentication on both routes. The session is never a caller output.
+
 ## CodeQL policy
 
 The reusable embeds the `security-extended` query suite, experimental-query exclusion, and common
