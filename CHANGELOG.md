@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.40.0](https://github.com/rknightion/.github/compare/v1.39.0...v1.40.0) (2026-11-30)
+
+
+### Features
+
+* **bao-secret:** verify role fixture denial in process ([#451](https://github.com/rknightion/.github/issues/451)) ([128055b](https://github.com/rknightion/.github/commit/128055b2d6999decf5999110434d0cc6baf2ebd9))
+
+
+### Build & CI
+
+* **deps:** update dependency opentofu/opentofu to v1.13.11 ([#447](https://github.com/rknightion/.github/issues/447)) ([f7c3841](https://github.com/rknightion/.github/commit/f7c384141560f806dbd74bc39bafe94be3d5bd09))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 4204c5a ([#449](https://github.com/rknightion/.github/issues/449)) ([d1119d4](https://github.com/rknightion/.github/commit/d1119d4da8b01dfe8ba39a8ee1e824d72230e48d))
+
 ## [1.39.0](https://github.com/rknightion/.github/compare/v1.38.0...v1.39.0) (2026-11-30)
 
 
