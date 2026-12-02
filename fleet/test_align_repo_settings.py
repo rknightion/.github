@@ -287,18 +287,109 @@ class LabelReconciliation(unittest.TestCase):
                 self.assertEqual(api.writes, [])
                 self.assertIn("needs one eligible repository", report["errors"][0]["error"])
 
-    def test_unscoped_pass_holds_aliases_and_unused_labels(self):
-        cfg = {"managed": [label("area:api"), label("p1")], "renames": {"component": "area:api"},
-               "keep": [], "repo_local": {}}
-        api = LabelAPI([label(n) for n in ("area:api", "component", "P1", "unused")], [
-            (1, {"component"}, "closed", True), (2, {"P1"}, "open", False),
+    def test_unscoped_pass_prunes_only_unreferenced_nonstandard_labels(self):
+        cfg = {"managed": [label(n) for n in ("area:api", "p1", "p2", "ready")],
+               "renames": {name: "area:api" for name in ("component", "old api", "bot: waiting", "repo-only")},
+               "keep": ["BOT: *"], "repo_local": {"Example/Widget": ["REPO-ONLY"], "example/other": ["unused"]}}
+        original = LabelAPI([label(n) for n in ("area:api", "component", "old api", "P1", "P2", "unused",
+                                               "bot: waiting", "repo-only", "open issue", "closed issue",
+                                               "open PR", "closed PR")]
+                            + [dict(label("ready"), archived_at="2025-01-01T00:00:00Z")], [
+            (1, {"open issue", "P1"}, "open", False), (2, {"closed issue", "ready"}, "closed", False),
+            (3, {"open PR"}, "open", True), (4, {"closed PR", "component"}, "closed", True),
         ])
-        code, report = self.run_aligner(api, cfg)
-        self.assertEqual(code, 0, report)
-        self.assertEqual(api.writes, [])
-        self.assertEqual(set(api.labels), {"area:api", "component", "P1", "unused"})
-        for name in ("component", "P1", "unused"):
-            self.assertTrue(any(name in f["detail"] for f in report["findings"]))
+        dry, live = copy.deepcopy(original), copy.deepcopy(original)
+        code, preview = self.run_aligner(dry, cfg, dry_run=True)
+        self.assertEqual(code, 0, preview)
+        self.assertEqual(dry.writes, [])
+        self.assertEqual((dry.labels, dry.items), (original.labels, original.items))
+
+        with patch.object(live, "call", wraps=live.call) as requests:
+            code, applied = self.run_aligner(live, cfg)
+        self.assertEqual(code, 0, applied)
+        self.assertEqual(preview["changes"], applied["changes"])
+        self.assertEqual(preview["findings"], applied["findings"])
+        self.assertEqual({c["detail"] for c in applied["changes"]}, {"deleted 'old api'", "deleted 'unused'"})
+        self.assertEqual([m for m, _, _ in live.writes], ["DELETE", "DELETE"])
+        self.assertEqual(live.destructive_retries, [False, False])
+        calls = [request.args[:2] for request in requests.call_args_list]
+        for i, (method, path) in enumerate(calls):
+            if method == "DELETE":
+                self.assertEqual(calls[i - 1], ("GET", path))
+                ref_method, ref_url = calls[i - 2]
+                self.assertEqual((ref_method, urlsplit(ref_url).path), ("GET", f"{live.BASE}/issues"))
+                query = parse_qs(urlsplit(ref_url).query)
+                self.assertEqual(query["state"], ["all"])
+                self.assertEqual(query["labels"], [unquote(path.rsplit("/", 1)[1])])
+        self.assertEqual(live.labels, {n: data for n, data in original.labels.items() if n not in {"old api", "unused"}})
+        self.assertEqual(live.items, original.items)
+        details = [f["detail"] for f in applied["findings"]]
+        for name, number in (("open issue", 1), ("closed issue", 2), ("open PR", 3), ("closed PR", 4), ("component", 4)):
+            self.assertTrue(any(repr(name) in d and f"#{number}" in d for d in details), details)
+        for name in ("P1", "P2"):
+            self.assertTrue(any(repr(name) in d and "scoped approval" in d for d in details), details)
+        self.assertTrue(any("'ready'" in d and "archived" in d for d in details), details)
+
+    def test_unscoped_prune_revalidates_references_and_definition_including_dry_run(self):
+        cfg = {"managed": [label("ready")], "renames": {"old api": "ready"}, "keep": [], "repo_local": {}}
+        for dry_run in (False, True):
+            for name, drift in (("old, odd", "new ref"), ("old api", "new ref"), ("stray", "replaced ID"),
+                                ("stray", "metadata changed"), ("stray", "archived"), ("stray", "missing")):
+                with self.subTest(dry_run=dry_run, name=name, drift=drift):
+                    api = LabelAPI([label("ready"), label(name)], [(4, set(), "closed", True)])
+
+                    def change(api):
+                        if drift == "new ref":
+                            api.items[4][0].add(name)
+                        elif drift == "replaced ID":
+                            api.labels[name]["id"] = 99
+                        elif drift == "metadata changed":
+                            api.labels[name]["description"] = "New purpose"
+                        elif drift == "archived":
+                            api.labels[name]["archived_at"] = "2025-01-01T00:00:00Z"
+                        else:
+                            del api.labels[name]
+
+                    api.after_inventory = change
+                    code, report = self.run_aligner(api, cfg, dry_run=dry_run)
+                    self.assertEqual(code, 2, report)
+                    self.assertEqual(api.writes, [])
+                    self.assertEqual(report["changes"], [])
+                    self.assertEqual(report["errors"][0]["area"], "labels")
+                    expected = "references changed" if drift == "new ref" else "label definition changed"
+                    self.assertIn(expected, report["errors"][0]["error"])
+                    if drift == "new ref":
+                        self.assertIn(name, api.items[4][0])
+                    if drift != "missing":
+                        self.assertIn(name, api.labels)
+
+    def test_unscoped_prune_holds_on_uncertain_issue_reads(self):
+        cfg = {"managed": [label("ready")], "renames": {}, "keep": [], "repo_local": {}}
+        for read, result in (
+            ("initial", (200, {}, {})),
+            ("fresh", (403, {"message": "Fixture read failure"}, {})),
+            ("fresh", (200, {}, {})),
+            ("fresh", (200, [{"number": 4, "state": "closed", "labels": None, "pull_request": {}}], {})),
+            ("fresh", (200, [], {"Link": '<broken; rel="next"'})),
+        ):
+            with self.subTest(read=read, result=result):
+                api = LabelAPI([label("ready"), label("stray")])
+                original_call = api.call
+
+                def call(method, url, body=None, *, retry=True):
+                    p = urlsplit(url)
+                    if (method == "GET" and p.path == f"{api.BASE}/issues"
+                            and ("labels" in parse_qs(p.query)) == (read == "fresh")):
+                        return result
+                    return original_call(method, url, body, retry=retry)
+
+                with patch.object(api, "call", side_effect=call):
+                    code, report = self.run_aligner(api, cfg)
+                self.assertEqual(code, 2, report)
+                self.assertEqual(api.writes, [])
+                self.assertEqual(report["changes"], [])
+                self.assertEqual(report["errors"][0]["area"], "labels")
+                self.assertIn("stray", api.labels)
 
     def test_prune_rechecks_every_ref_including_closed_prs_and_comma_labels(self):
         cfg = {"managed": [label("ready")], "renames": {}, "keep": [], "repo_local": {}}

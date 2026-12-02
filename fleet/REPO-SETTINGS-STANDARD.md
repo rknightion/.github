@@ -53,6 +53,32 @@ visibility and plan, so a new repo is picked up with no edit here.
 - m7kni: `web_commit_signoff_required` stays on (org-enforced), and private-repo forking is org
   policy, so the aligner leaves `allow_forking` alone there.
 
+## Labels
+
+The `labels` block declares `managed` definitions, `renames` from legacy names to managed names,
+`keep` names or globs, and `repo_local` names that are protected only in a specified repository.
+Use a private copy of the standard for private exceptions. Older custom standards with no `labels`
+block do not reconcile labels.
+
+An ordinary run, including a scheduled run, creates or corrects managed labels and prunes unused
+labels outside the managed set and protected lists. It never renames labels or moves assignments.
+It keeps and reports stray labels still assigned to an issue or pull request, open or closed. A
+legacy alias with no assignments can be pruned, but a case-only variant occupies the managed name
+and is left for deliberate migration. Archived managed labels and aliases with an archived source
+or destination are reported and kept.
+
+Before each prune, including in `--dry-run`, the aligner re-reads assignments and the label
+definition. Changes or uncertain reads stop the label pass for that repository. GitHub does not
+make these reads and the delete atomic, so a concurrent write can still race the deletion. The
+check covers assignments on issues and pull requests, not use in automation or discussions. Add
+needed names to `keep` or `repo_local` before running.
+
+To rename a label or move its assignments to another label, preview a deliberate migration with
+`--dry-run --migrate-labels --repo owner/name --standard <reviewed-standard-path>`. Only one
+eligible repository and an explicit complete standard are accepted. The standard should contain
+only aliases reviewed for that repository. Apply the migration only while other label writers are
+paused.
+
 ## Rulesets
 
 No repo uses legacy branch protection, and none should.
@@ -321,6 +347,7 @@ Free plan: no org rulesets and no org cache settings.
 One JSON object on stdout: `changes` (what was changed, or would be under `--dry-run`),
 `findings` (things for a human: `needs-aggregator`, `actions-not-allowlisted`, `actions-not-pinned`,
 `org-actions-held`, `tracker-bypass`, `tracker-bypass-allow-conflict`, `tracker-bypass-allow-unreached`,
-`tracker-history-ruleset`, `kept`), `new_findings` (findings absent from the previous full, non-dry run;
+`tracker-history-ruleset`, `label-archived`, `label-deletion-held`, `label-migration-held`, `kept`),
+`new_findings` (findings absent from the previous full, non-dry run;
 state in `--state-dir`),
 `cache_reclaimed` and `errors`. Exit 0 on a completed run, 2 if any API call failed.

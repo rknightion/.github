@@ -47,7 +47,7 @@ RUN set -eu; v="${TOFU_VERSION#v}"; f="tofu_${v}_linux_arm64.tar.gz"; \
     tar -xzf "$f" tofu; install -m 0755 tofu /opt/sandbox/bin/tofu; rm -f "$f" tofu
 
 # renovate: datasource=github-releases depName=hashicorp/terraform
-ARG TERRAFORM_VERSION=v1.17.2
+ARG TERRAFORM_VERSION=v1.17.3
 RUN set -eu; v="${TERRAFORM_VERSION#v}"; f="terraform_${v}_linux_arm64.zip"; \
     b="https://releases.hashicorp.com/terraform/${v}"; \
     curl -fsSLo "$f" "$b/$f"; \
