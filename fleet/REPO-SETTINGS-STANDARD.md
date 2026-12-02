@@ -209,7 +209,6 @@ Current entries:
 | `m7kni/notesbackup` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `m7kni/cloud-dev-environment` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `m7kni/ci-fleet` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
-| `rknightion/fleet-review` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `rknightion/avatars` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `rknightion/write-as-rob` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `rknightion/teamsdemo-scripts` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
