@@ -1,0 +1,57 @@
+name: Python standard proof
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  prove:
+    if: github.event.pull_request.draft && github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'run-20261202-1/py-hub'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          ref: a378f8b687dd1af4ea44dde7cb9ce74e4753150c
+      - name: Verify candidate and base
+        run: |
+          test "$(git rev-parse HEAD)" = 'a378f8b687dd1af4ea44dde7cb9ce74e4753150c'
+          git cat-file -e '6bfa6e931b5c50650aaf659e106dd8126e19a3c7^{commit}'
+      - name: Prove regression tests detect missing vending and staging
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=6bfa6e931b5c50650aaf659e106dd8126e19a3c7
+          red=$(mktemp -d)
+          trap 'rm -rf -- "$red"' EXIT
+          mkdir -p "$red/scripts/vend" "$red/vended/python"
+          cp scripts/vend/test_sync_repo.py scripts/vend/test_vend.py "$red/scripts/vend/"
+          cp vended/python/ruff.toml vended/python/AGENTS-fragment.md "$red/vended/python/"
+          for f in sync-repo.sh vend.py refs.py; do
+            git show "$base:scripts/vend/$f" > "$red/scripts/vend/$f"
+          done
+          rc=0
+          python3 -m unittest discover -s "$red/scripts/vend" -p test_sync_repo.py \
+            -k test_staging_force_adds_only_the_planned_ignored_ruff_base > "$red/staging.log" 2>&1 || rc=$?
+          test "$rc" -eq 1
+          grep -F "[] != ['.github/python/ruff.toml']" "$red/staging.log"
+          rc=0
+          python3 -m unittest discover -s "$red/scripts/vend" -p test_vend.py \
+            -k test_python_standard_opt_in > "$red/vend.log" 2>&1 || rc=$?
+          test "$rc" -eq 1
+          grep -F "unknown keys ['python_standard']" "$red/vend.log"
+      - name: Prove new delivery tests pass on the candidate
+        run: |
+          python3 -m unittest discover -s scripts/vend -p test_sync_repo.py -k test_staging_force_adds_only_the_planned_ignored_ruff_base
+          python3 -m unittest discover -s scripts/vend -p test_vend.py -k TestPythonStandard
+      - uses: ./.github/actions/setup-uv
+      - name: Exercise the shared uv action default
+        run: |
+          uv --version
+          test "$(uv --version | awk '{print $2}')" = '0.13.12'
