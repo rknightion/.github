@@ -28,6 +28,16 @@ EMAIL = "someone" + AT + "corp-mail" + DOT + "io"
 PUBLIC_IP = DOT.join(["8", "8", "4", "4"])
 LAN_IP = DOT.join(["192", "168", "1", "20"])
 TOKEN = "gh" + "p_" + "A" * 36
+PEM = "-----BEG" + "IN "
+CERTIFICATE = PEM + "CERTIFICATE-----"
+CRL = PEM + "X509 CRL-----"
+PRIVATE_KEY = PEM + "PRIVATE KEY-----"
+PEM_RULE = "pattern:identifier-patterns.txt:37"
+MAILBOX = "someone" + AT + "gma" + "il" + DOT + "com"
+WORKFLOW = ROOT / ".github" / "workflows" / "privacy-sweep.yml"
+EXEMPT = ".github/privacy/exempt.txt"
+SPEC = "spec/openapi.json.gz"
+ALL_CLASSES = "email,address,public-pem"
 F = "finding: "  # every finding line starts with this
 
 
@@ -657,6 +667,157 @@ class SweepTest(unittest.TestCase):
         code, out, err = self.repo.sweep()
         self.assertEqual(code, 2, out + err)
         self.assertIn("set-head upstream", err)
+
+
+class ExemptTest(unittest.TestCase):
+    """.github/privacy/exempt.txt: named rule classes switched off for one vendored public file."""
+
+    setUp = SweepTest.setUp
+    branch_sweep = SweepTest.branch_sweep
+
+    # One line each: an email, a public address, a certificate header and a revocation list header.
+    PUBLIC = "contact " + EMAIL + "\ndns " + PUBLIC_IP + "\n" + CERTIFICATE + "\n" + CRL + "\n"
+
+    def exempt_on_base(self, text):
+        self.repo.write(EXEMPT, text)
+        self.repo.commit("exemption")
+        self.repo.base = self.repo.git("rev-parse", "HEAD").strip()
+
+    def add(self, path, text):
+        self.repo.write(path, gzip.compress(text.encode(), mtime=0) if path.endswith(".gz") else text)
+        self.repo.commit("add " + path)
+
+    def rules(self, result, path=SPEC):
+        code, out, err = result
+        self.assertIn(code, (0, 1), out + err)
+        return [line.rsplit(": ", 1)[1] for line in out.splitlines() if line.startswith(F + path + ":")]
+
+    def workflow_step(self):
+        """Run the reusable workflow's sweep step as CI does, with the sweep beside the checkout."""
+        lines = WORKFLOW.read_text().splitlines()
+        start = lines.index("      - name: Sweep the lines this pull request adds")
+        start = lines.index("        run: |", start) + 1
+        script = "\n".join(line[10:] for line in lines[start:])
+        judge = Path(self.scratch) / "judge" / "vended" / "privacy"
+        judge.mkdir(parents=True, exist_ok=True)
+        shutil.copy(SWEEP, judge / "sweep")
+        shutil.copy(SWEEP.parent / "identifier-patterns.txt", judge / "identifier-patterns.txt")
+        runner = tempfile.mkdtemp(dir=self.scratch)
+        env = {**self.repo.env, "BASE_SHA": self.repo.base, "HEAD_SHA": self.repo.git("rev-parse", "HEAD").strip(),
+               "STRICT_ADDRESSES": "false", "RUNNER_TEMP": runner}
+        done = subprocess.run(["bash", "-c", script], cwd=self.repo.path, env=env, capture_output=True,
+                              text=True, timeout=120, stdin=subprocess.DEVNULL)
+        return done.returncode, done.stdout, done.stderr
+
+    def test_listed_classes_are_not_reported_in_the_exempt_file(self):
+        self.exempt_on_base("# vendored public spec\n" + ALL_CLASSES + " " + SPEC + "\n")
+        self.add(SPEC, self.PUBLIC)
+        for result in (self.branch_sweep(), self.workflow_step()):
+            self.assertEqual(result[0], 0, result)
+
+    def test_staged_sweep_honours_the_exemption(self):
+        self.exempt_on_base(ALL_CLASSES + " " + SPEC + "\n")
+        self.repo.write(SPEC, gzip.compress(self.PUBLIC.encode(), mtime=0))
+        self.repo.git("add", "-A")
+        code, out, err = self.repo.sweep("--staged")
+        self.assertEqual(code, 0, out + err)
+
+    def test_other_paths_are_still_reported(self):
+        self.exempt_on_base(ALL_CLASSES + " " + SPEC + "\n")
+        others = ["other.json.gz", "spec/other.json.gz", "x/" + SPEC, SPEC + ".bak", "openapi.json.gz"]
+        for path in others:
+            self.add(path, self.PUBLIC)
+        self.add(SPEC, self.PUBLIC)
+        result = self.branch_sweep()
+        self.assertEqual(self.rules(result), [])
+        for path in others:
+            self.assertEqual(self.rules(result, path), ["email", "address", PEM_RULE, PEM_RULE], path)
+
+    def test_only_the_listed_classes_are_switched_off(self):
+        self.exempt_on_base("email " + SPEC + "\n")
+        self.add(SPEC, self.PUBLIC)
+        self.assertEqual(self.rules(self.branch_sweep()), ["address", PEM_RULE, PEM_RULE])
+
+    def test_credentials_are_still_reported_in_the_exempt_file(self):
+        self.exempt_on_base(ALL_CLASSES + " " + SPEC + "\n")
+        self.add(SPEC, TOKEN + "\n" + PRIVATE_KEY + "\n" + CERTIFICATE + " " + PRIVATE_KEY + "\n" + MAILBOX + "\n"
+                 + PEM + "CERTIFICATE REQUEST KEY-----\n")
+        code, out, err = self.branch_sweep()
+        found = [line.split(":")[2] for line in out.splitlines()]
+        self.assertEqual((code, found), (1, ["1", "2", "3", "4", "5"]), out + err)
+        self.assertNotIn(TOKEN, out + err)
+
+    def test_an_exemption_added_by_the_pull_request_is_ignored_in_ci(self):
+        self.add(EXEMPT, ALL_CLASSES + " " + SPEC + "\n")
+        self.add(SPEC, self.PUBLIC)
+        code, out, err = self.workflow_step()
+        self.assertEqual((code, len(self.rules((code, out, err)))), (1, 4), out + err)
+        self.assertEqual(self.rules(self.branch_sweep("--no-repo-files")), ["email", "address", PEM_RULE, PEM_RULE])
+
+    def test_without_an_exempt_file_ci_reports_everything(self):
+        self.add(SPEC, self.PUBLIC)
+        self.assertEqual(self.rules(self.workflow_step()), ["email", "address", PEM_RULE, PEM_RULE])
+
+    def test_exempt_flag_names_the_file(self):
+        self.add(SPEC, self.PUBLIC)
+        given = Path(self.scratch) / "exempt.txt"
+        given.write_bytes((ALL_CLASSES + " " + SPEC).encode() + bytes([13, 10]))
+        code, out, err = self.branch_sweep("--no-repo-files", "--exempt", str(given))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.branch_sweep("--exempt", str(Path(self.scratch) / "absent.txt"))[0], 2)
+
+    def test_files_mode_is_not_exempted(self):
+        self.exempt_on_base(ALL_CLASSES + " " + SPEC + "\n")
+        self.add(SPEC, self.PUBLIC)
+        self.assertEqual(self.rules(self.repo.sweep("--files", SPEC)), ["email", "address", PEM_RULE, PEM_RULE])
+
+    def test_a_malformed_entry_cannot_sweep(self):
+        bad = {
+            "unknown class": "email,secrets " + SPEC,
+            "the whole pattern rule": "pattern " + SPEC,
+            "a rule name": PEM_RULE + " " + SPEC,
+            "every rule": "all " + SPEC,
+            "empty class": "email, " + SPEC,
+            "no path": "email",
+            "no class": SPEC,
+            "glob": "email spec/*.gz",
+            "question glob": "email spec/openapi.json.g?",
+            "bracket glob": "email spec/openapi.json.g[z]",
+            "directory": "email spec/",
+            "rooted": "email /" + SPEC,
+            "dot segment": "email ./" + SPEC,
+            "parent segment": "email spec/../" + SPEC,
+            "empty segment": "email spec//openapi.json.gz",
+            "backslash": "email spec" + chr(92) + "openapi.json.gz",
+            "two spaces": "email  " + SPEC,
+            "indented": "  email " + SPEC,
+            "indented comment": "  # note",
+            "separator character": "email " + SPEC + chr(0x2028) + "email other",
+            "path listed twice": "email " + SPEC + "\naddress " + SPEC,
+        }
+        self.add("notes.md", "a plain line\n")
+        for label, text in bad.items():
+            with self.subTest(label):
+                self.repo.write(EXEMPT, text + "\n")
+                code, out, err = self.branch_sweep()
+                self.assertEqual((code, out), (2, ""), err)
+                self.assertIn("exempt", err)
+
+    def test_a_malformed_entry_on_the_base_fails_ci(self):
+        self.exempt_on_base("all " + SPEC + "\n")
+        self.add("notes.md", "a plain line\n")
+        code, out, err = self.workflow_step()
+        self.assertEqual(code, 2, out + err)
+
+    def test_an_exempt_symlink_on_the_base_fails_ci(self):
+        (self.repo.path / ".github" / "privacy").mkdir(parents=True)
+        (self.repo.path / EXEMPT).symlink_to("../../README.md")
+        self.repo.commit("symlink")
+        self.repo.base = self.repo.git("rev-parse", "HEAD").strip()
+        self.add("notes.md", "a plain line\n")
+        code, out, err = self.workflow_step()
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("not a regular file", out)
 
 
 if __name__ == "__main__":

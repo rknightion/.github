@@ -50,9 +50,9 @@ The called job is named `Privacy sweep`, so with the caller above the check run 
 
 The sweep is not read from the caller's repository. The reusable workflow checks out
 `rknightion/.github` at `job.workflow_sha`, the commit the caller named in `uses:`, and runs the script
-and default patterns from there. The caller's `.github/privacy/patterns.txt` and
-`.github/privacy/allow.txt` are read from the pull request's base commit, so a pull request cannot loosen
-its own sweep by editing them. The head commit supplies only the diff, and nothing from it runs.
+and default patterns from there. The caller's `.github/privacy/patterns.txt`,
+`.github/privacy/allow.txt` and `.github/privacy/exempt.txt` are read from the pull request's base commit,
+so a pull request cannot loosen its own sweep by editing them. The head commit supplies only the diff, and nothing from it runs.
 
 The limit: on a `pull_request` event the caller workflow file comes from the pull request head, so a pull
 request can repoint `uses:`, change the inputs or replace the job with a stub of the same name. This is
@@ -92,7 +92,7 @@ consumer mailbox domains.
 
 ### Per-repository files
 
-The vend sync never writes these two files; the repository owns them.
+The vend sync never writes these three files; the repository owns them.
 
 - `.github/privacy/patterns.txt` adds patterns. One case-insensitive regular expression per line; a line
   starting with `#` and an empty line are comments. Only the portable subset is accepted: literal
@@ -113,6 +113,36 @@ Because CI reads `allow.txt` from the base commit, the pull request that adds an
 the string it allows. Land the allow entry on its own first, or have a maintainer accept that one
 failing run.
 
+- `.github/privacy/exempt.txt` switches named rule classes off for one vendored public file that the
+  repository cannot edit, for example an upstream API specification whose examples hold addresses. It is
+  not for the repository's own text: write the shape there instead. One entry per line,
+  `CLASS[,CLASS] PATH`, with single spaces as shown:
+
+  ```
+  # Upstream public specification, vendored unchanged.
+  email,address,public-pem spec/openapi.json.gz
+  ```
+
+  | Class | No longer reported in that file |
+  | --- | --- |
+  | `email` | The email address rule. |
+  | `address` | The public IPv4 address rule. |
+  | `public-pem` | The pattern finding on a PEM header that names a `CERTIFICATE` or an `X509 CRL`. |
+
+  Every other rule still applies to the file: token shapes, passwords in URLs, private key and other PEM
+  headers, consumer mailbox domains and the repository's own patterns. The path is relative to the
+  repository root and compared exactly, with no globs and no directories. A renamed or copied file is a
+  different path. There is no class that switches off a whole file or all patterns. An unknown class, a
+  path outside that form or a path listed twice stops the sweep with exit 2, so a bad entry on the base
+  branch fails every pull request until it is fixed.
+
+  Exemptions apply to branch and staged sweeps, not to `--files`, and not to the finding on a file name.
+  The sweep cannot tell whether the content under a public header is what the header says.
+
+  In CI the entry is read from the base commit, so land it on its own first: it takes effect from the next
+  pull request, and only once the caller pins a release of this repository that knows the file. An older
+  pin ignores it.
+
 ## Local run
 
 From the repository root:
@@ -128,7 +158,7 @@ python3 .github/privacy/sweep --self-test
 In this repository the script is `vended/privacy/sweep`.
 
 Options: `--patterns FILE` (repeatable), `--allow FILE` (in place of `.github/privacy/allow.txt`),
-`--strict-addresses`, `--head REF` (with a branch sweep) and `--no-repo-files` (ignore the repository's
+`--exempt FILE` (in place of `.github/privacy/exempt.txt`), `--strict-addresses`, `--head REF` (with a branch sweep) and `--no-repo-files` (ignore the repository's
 `.github/privacy/` files, as CI does).
 
 A branch sweep diffs from the merge base of the base and head, so changes that landed on the base branch
@@ -163,4 +193,4 @@ to stderr.
 | --- | --- |
 | 0 | Clean. |
 | 1 | Findings. |
-| 2 | Cannot sweep: a missing or empty default patterns file, a pattern outside the portable subset, an unknown ref, an undecidable default base, a git failure or any crash. Nothing counts as clean. |
+| 2 | Cannot sweep: a missing or empty default patterns file, a pattern outside the portable subset, a malformed exempt entry, an unknown ref, an undecidable default base, a git failure or any crash. Nothing counts as clean. |
