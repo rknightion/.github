@@ -26,7 +26,14 @@ find_same_repo_pr() {
 
 # Turn on auto-merge for PR, bound to SHA: GitHub refuses it if the head has moved.
 enable_auto_merge() {
-  gh pr merge "$2" --repo "$1" --auto --squash --match-head-commit "$3"
+  local repo="$1" pr="$2" sha="$3" allowed
+  allowed="$(gh api "repos/${repo}" --jq .allow_auto_merge)" || return
+  if [ "${allowed}" = false ]; then
+    echo "::warning::${repo}: auto-merge is disabled; pull request #${pr} awaits manual merge"
+    return 0
+  fi
+  gh pr merge "${pr}" --repo "${repo}" --auto --squash --match-head-commit "${sha}" || return
+  echo "${repo}: pull request #${pr} has auto-merge on"
 }
 
 # Stage the sync's changes in the current repository.
@@ -106,7 +113,6 @@ main() {
     pr="${url##*/}"
   fi
   enable_auto_merge "${repo}" "${pr}" "$(git rev-parse HEAD)"
-  echo "${repo}: pull request #${pr} has auto-merge on"
 }
 
 # Sourcing defines the functions only (scripts/vend/test_sync_repo.py does that).

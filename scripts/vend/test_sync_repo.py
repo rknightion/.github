@@ -21,6 +21,10 @@ SCRIPT = Path(__file__).resolve().parent / "sync-repo.sh"
 # The fake gh logs its argv, applies --jq through real jq as gh does, and prints the fixture.
 FAKE_GH = """#!/usr/bin/env bash
 printf '%s\\n' "$*" >> "${FAKE_GH_LOG}"
+if [ "$1" = "${FAKE_GH_FAIL_COMMAND:-}" ]; then
+  echo 'request failed' >&2
+  exit 1
+fi
 expr=''
 while [ "$#" -gt 0 ]; do
   if [ "$1" = '--jq' ]; then expr="$2"; shift; fi
@@ -49,9 +53,12 @@ class SyncRepoTest(unittest.TestCase):
         self.env = {**os.environ, "PATH": f"{base / 'bin'}:{os.environ['PATH']}",
                     "FAKE_GH_JSON": str(self.json), "FAKE_GH_LOG": str(self.log)}
 
-    def call(self, *words: str) -> str:
-        done = subprocess.run(["bash", "-c", 'source "$1"; shift; "$@"', "bash", str(SCRIPT), *words],
+    def run_function(self, *words: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["bash", "-c", 'source "$1"; shift; "$@"', "bash", str(SCRIPT), *words],
                               env=self.env, capture_output=True, text=True, timeout=60)
+
+    def call(self, *words: str) -> str:
+        done = self.run_function(*words)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
 
@@ -72,13 +79,39 @@ class SyncRepoTest(unittest.TestCase):
         self.assertEqual(self.find([]), "")
 
     def test_auto_merge_is_bound_to_the_pushed_commit(self) -> None:
-        self.json.write_text("{}")
+        self.json.write_text('{"allow_auto_merge": true}')
         sha = "c" * 40
-        self.call("enable_auto_merge", "owner/demo", "9", sha)
-        argv = self.log.read_text().split()
+        self.assertIn("has auto-merge on", self.call("enable_auto_merge", "owner/demo", "9", sha))
+        commands = self.log.read_text().splitlines()
+        self.assertEqual(commands[0], "api repos/owner/demo --jq .allow_auto_merge")
+        argv = commands[1].split()
         self.assertEqual(argv[:3], ["pr", "merge", "9"])
         self.assertIn("--auto", argv)
         self.assertEqual(argv[argv.index("--match-head-commit") + 1], sha)
+
+    def test_disabled_auto_merge_leaves_pr_for_manual_merge(self) -> None:
+        self.json.write_text('{"allow_auto_merge": false}')
+        output = self.call("enable_auto_merge", "owner/demo", "9", "c" * 40)
+        self.assertIn("::warning::", output)
+        self.assertIn("pull request #9 awaits manual merge", output)
+        self.assertNotIn("has auto-merge on", output)
+        self.assertEqual(self.log.read_text().splitlines(),
+                         ["api repos/owner/demo --jq .allow_auto_merge"])
+
+    def test_repository_api_failure_still_fails(self) -> None:
+        self.env["FAKE_GH_FAIL_COMMAND"] = "api"
+        done = self.run_function("enable_auto_merge", "owner/demo", "9", "c" * 40)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertNotIn("pr merge", self.log.read_text())
+        self.assertNotIn("awaits manual merge", done.stdout)
+
+    def test_merge_failure_still_fails(self) -> None:
+        self.json.write_text('{"allow_auto_merge": true}')
+        self.env["FAKE_GH_FAIL_COMMAND"] = "pr"
+        done = self.run_function("enable_auto_merge", "owner/demo", "9", "c" * 40)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertNotIn("has auto-merge on", done.stdout)
+        self.assertNotIn("awaits manual merge", done.stdout)
 
     def test_staging_force_adds_vended_paths_the_repository_ignores(self) -> None:
         repo = Path(self.tmp.name) / "target"
