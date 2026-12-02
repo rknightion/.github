@@ -43,18 +43,26 @@ Safety rules, each one a way this could otherwise break the fleet:
 - Content is never hidden: a wiki with pages, discussions with threads, or
   private issues with open human-authored issues keep their feature on.
 
-- Labels follow the standard. A mapped label is renamed in place where possible;
-  when its target already exists, the target is added before deleting the old
-  label. Unmapped labels still on open issues or pull requests are reported and
-  held for triage, not deleted.
+- Labels follow the standard. An unmapped label used on any issue or pull
+  request, open or closed, is held for triage. Archived managed labels and
+  blocked migrations involving archived labels are reported, not unarchived.
+- Renaming or removing labels requires --migrate-labels with one --repo and an
+  explicit --standard containing only aliases reviewed for that repository.
+  Where possible a rename preserves the label ID. In a merge the target must
+  be confirmed before the source is deleted.
 
 Token: GITHUB_TOKEN, else `gh auth token`. Needs repo administration and
 Actions and Issues write on every repo, plus org administration for the org-level pass.
-Review the dry-run report and resolve held labels before a first live run.
+Review all label changes and findings in a dry run before applying a migration.
+Use a controlled window with other label writers paused, including automation.
+Label definitions and references are re-read before destructive writes, but
+GitHub does not make the final reads and write atomic. If you cannot exclude
+other writers, leave the source labels in place and do not opt in.
 
   fleet/align-repo-settings.py --dry-run
   fleet/align-repo-settings.py --owner rknightion --dry-run
   fleet/align-repo-settings.py --repo rknightion/cf2otel
+  fleet/align-repo-settings.py --repo example/widget --standard reviewed.json --migrate-labels --dry-run
 """
 from __future__ import annotations
 
@@ -95,7 +103,8 @@ class GitHub:
         self.token, self.dry_run = token, dry_run
         self.calls = 0
 
-    def call(self, method: str, path: str, body=None, raw_url: str | None = None) -> tuple[int, Any, Any]:
+    def call(self, method: str, path: str, body=None, raw_url: str | None = None,
+             *, retry: bool = True) -> tuple[int, Any, Any]:
         url = raw_url or (path if path.startswith("http") else API + path)
         data = json.dumps(body).encode() if body is not None else None
         req = urllib.request.Request(url, data=data, method=method)
@@ -104,7 +113,8 @@ class GitHub:
         req.add_header("X-GitHub-Api-Version", "2022-11-28")
         if data is not None:
             req.add_header("Content-Type", "application/json")
-        for attempt in range(5):
+        attempts = 5 if retry else 1
+        for attempt in range(attempts):
             self.calls += 1
             try:
                 with urllib.request.urlopen(req, timeout=60) as r:
@@ -117,12 +127,12 @@ class GitHub:
                 except json.JSONDecodeError:
                     parsed = txt
                 limited = e.code == 429 or (e.code == 403 and "rate limit" in txt.lower())
-                if (limited or e.code in (502, 503, 504)) and attempt < 4:
+                if (limited or e.code in (502, 503, 504)) and attempt + 1 < attempts:
                     time.sleep(int(e.headers.get("Retry-After") or 0) or 2 ** (attempt + 2))
                     continue
                 return e.code, parsed, e.headers
             except (urllib.error.URLError, TimeoutError, ConnectionError) as e:
-                if attempt < 4:
+                if attempt + 1 < attempts:
                     time.sleep(2 ** (attempt + 1))
                     continue
                 raise ApiError(method, url, 0, {"message": f"network: {e}"}) from e
@@ -145,10 +155,10 @@ class GitHub:
             url = m.group(1) if m else None
         return out
 
-    def write(self, method: str, path: str, body=None, ok=(200, 201, 204)):
+    def write(self, method: str, path: str, body=None, ok=(200, 201, 204), *, retry: bool = True):
         if self.dry_run:
             return
-        status, resp, _ = self.call(method, path, body)
+        status, resp, _ = self.call(method, path, body, retry=retry)
         if status not in ok:
             raise ApiError(method, path, status, resp)
         return resp
@@ -859,9 +869,11 @@ def artifact_retention_days(std: dict, owner: str, profile_days: int) -> int:
 
 
 class Aligner:
-    def __init__(self, gh: GitHub, std: dict, sweep: bool, blob_cache: dict | None = None):
+    def __init__(self, gh: GitHub, std: dict, sweep: bool, blob_cache: dict | None = None,
+                 *, migrate_labels: bool = False):
         validate_standard(std)
         self.gh, self.std, self.sweep = gh, std, sweep
+        self.migrate_labels = migrate_labels
         self.blob_cache = blob_cache if blob_cache is not None else {}  # blob sha -> uses (immutable)
         self._org_pinning: dict[str, bool] = {}
         self.changes, self.findings, self.errors = [], [], []
@@ -1075,25 +1087,65 @@ class Aligner:
             else:
                 extras.append(name)
 
-        # Snapshot all pages before writing. The issues endpoint includes pull requests.
-        # Need closed history only when migrating an alias; otherwise check open uses for pruning.
-        items = {}
-        if aliases or extras:
-            state = "all" if aliases else "open"
-            items = {item["number"]: ({l["name"] for l in item["labels"]}, item["state"] == "open",
-                                      "pull_request" in item)
-                     for item in self.gh.paginate(f"{base}/issues?state={state}&per_page=100&direction=asc")}
+        issue_path = f"{base}/issues?state=all&per_page=100&direction=asc"
+
+        def read_items(endpoint):
+            found = {}
+            for item in self.gh.paginate(endpoint):
+                number, state = item["number"], item["state"]
+                if number in found or state not in ("open", "closed"):
+                    raise ApiError("GET", endpoint, 200, {"message": "ambiguous issue or pull request inventory"})
+                found[number] = ({l["name"] for l in item["labels"]}, state == "open", "pull_request" in item)
+            return found
+
+        # Both issues and PRs can carry history, even when no alias is present.
+        items = read_items(issue_path) if aliases or extras else {}
 
         def label_path(name):
             return f"{path}/{urllib.parse.quote(name, safe='')}"
 
+        def archived(label):
+            return label.get("archived_at") is not None
+
+        def check_label(name):
+            endpoint = label_path(name)
+            status, live = self.gh.get(endpoint, ok=(200, 404))
+            before = current.get(name)
+            if before is None and status == 404:
+                return
+            fields = ("id", "name", "color", "description", "archived_at")
+            if (before is not None and status == 200 and isinstance(live, dict)
+                    and before.get("name") == name and type(before.get("id")) is int
+                    and all(live.get(key) == before.get(key) for key in fields)):
+                return
+            raise ApiError("GET", endpoint, status, {"message": "label definition changed; migration stopped"})
+
+        def revalidate(source, target=None):
+            if self.gh.dry_run:
+                return  # the preview models the planned state without writing it to GitHub
+            # The REST label filter is comma-separated, so it cannot represent a comma in a name.
+            endpoint = issue_path
+            if "," not in source and not archived(current[source]):
+                endpoint += "&" + urllib.parse.urlencode({"labels": source})
+            expected = {n: item for n, item in items.items() if source in item[0]}
+            observed = read_items(endpoint)
+            fresh = {n: item for n, item in observed.items() if source in item[0]}
+            if fresh != expected or (endpoint != issue_path and len(fresh) != len(observed)):
+                raise ApiError("GET", endpoint, 200, {"message": f"{source!r} references changed; migration stopped"})
+            # A case-only rename addresses the same GitHub resource, not an absent target.
+            if target is not None and target.casefold() != source.casefold():
+                check_label(target)
+            check_label(source)
+
         def create(name):
-            self.gh.write("POST", path, managed[name])
-            current[name] = managed[name]
+            result = self.gh.write("POST", path, managed[name])
+            current[name] = managed[name] if self.gh.dry_run else result
             self.change(full, "labels", f"created {managed[name]!r}")
 
         def delete(name):
-            self.gh.write("DELETE", label_path(name))
+            # Do not retry a destructive write against potentially stale revalidation.
+            self.gh.write("DELETE", label_path(name), retry=False)
+            del current[name]
             self.change(full, "labels", f"deleted {name!r}")
 
         # Case-only corrections first; thereafter canonical priorities win over imported ones.
@@ -1105,6 +1157,12 @@ class Aligner:
         ordered_items = sorted(items.items())
         for source, target in sorted(aliases.items(), key=alias_order):
             case_only = source.casefold() == target.casefold()
+            if archived(current[source]) or archived(current.get(target, {})):
+                self.finding(full, "label-archived", f"{source!r} -> {target!r} involves an archived label; source kept")
+                continue
+            if not self.migrate_labels:
+                self.finding(full, "label-migration-held", f"{source!r} -> {target!r} needs scoped approval; source kept")
+                continue
             refs, add, conflicts = [], [], []
             for number, (names, opened, is_pr) in ordered_items:
                 if source not in names:
@@ -1127,10 +1185,14 @@ class Aligner:
                              + ", ".join(f"#{n}" for n in conflicts) + "; source kept")
                 continue
             want = managed[target]
+            revalidate(source, target)
             if target not in current and len(add) == len(refs):
-                self.gh.write("PATCH", label_path(source), {"new_name": target, "color": want["color"],
-                                                              "description": want["description"]})
-                current[target] = want
+                body = {"new_name": target, "color": want["color"], "description": want["description"]}
+                result = self.gh.write("PATCH", label_path(source), body, retry=False)
+                current[target] = want if self.gh.dry_run else result
+                del current[source]
+                for number in add:
+                    items[number][0].add(target)
                 self.change(full, "labels", f"renamed {source!r} -> {want!r}")
             else:
                 if target not in current:
@@ -1142,28 +1204,36 @@ class Aligner:
                         isinstance(label, dict) and label.get("name") == target for label in applied
                     )):
                         raise ApiError("POST", endpoint, 200, {"message": "target label not applied; source kept"})
+                    items[number][0].add(target)
                     self.change(full, "labels", f"added {target!r} to #{number} before removing {source!r}")
+                # Confirm no new source refs, missing target assignments or definition drift since the adds.
+                revalidate(source, target)
                 delete(source)
             for number in refs:
                 items[number][0].discard(source)
-            for number in add:
-                items[number][0].add(target)
 
+        occupied = {name.casefold() for name in current}
         for name, want in managed.items():
             if name not in current:
-                create(name)
+                if name.casefold() not in occupied:  # a held case-only alias occupies the canonical name
+                    create(name)
                 continue
             label = current[name]
-            if label["color"].lower() != want["color"].lower() or (label.get("description") or "") != want["description"]:
+            if archived(label):
+                self.finding(full, "label-archived", f"managed label {name!r} is archived and cannot be applied")
+            elif label["color"].lower() != want["color"].lower() or (label.get("description") or "") != want["description"]:
                 body = {"color": want["color"], "description": want["description"]}
                 self.gh.write("PATCH", label_path(name), body)
                 self.change(full, "labels", f"corrected {name!r} -> {body!r}")
         for name in extras:
-            open_uses = sorted(n for n, (names, opened, _) in items.items() if opened and name in names)
-            if open_uses:
-                self.finding(full, "label-deletion-held", f"unmapped {name!r} still used on open items "
-                             + ", ".join(f"#{n}" for n in open_uses) + "; label kept")
+            uses = sorted(n for n, (names, _, _) in items.items() if name in names)
+            if uses:
+                self.finding(full, "label-deletion-held", f"unmapped {name!r} still used on issues or pull requests "
+                             + ", ".join(f"#{n}" for n in uses) + "; label kept")
+            elif not self.migrate_labels:
+                self.finding(full, "label-deletion-held", f"unused {name!r} needs scoped approval; label kept")
             else:
+                revalidate(name)
                 delete(name)
 
     def align_graphql(self, repo: dict, profile: dict):
@@ -1637,24 +1707,32 @@ def token_for(owner: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--standard", default=os.path.join(HERE, "repo-settings-standard.json"),
-                    help="read a complete standard from this path (including any repo-local label exceptions)")
+    ap.add_argument("--standard", help="read a complete standard from this path (default: repo-settings-standard.json)")
     ap.add_argument("--dry-run", action="store_true", help="report changes without writing to GitHub")
     ap.add_argument("--owner", action="append", help="limit to an owner (repeatable)")
     ap.add_argument("--repo", action="append", help="limit to owner/name (repeatable)")
+    ap.add_argument("--migrate-labels", action="store_true",
+                    help="allow label renames and deletions; requires one --repo and an explicit --standard")
     ap.add_argument("--no-org", action="store_true", help="skip the org-level pass")
     ap.add_argument("--no-cache-sweep", action="store_true")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--state-dir", default=os.path.expanduser("~/.cache/align-repo-settings"),
                     help="where the workflow-blob cache lives between runs")
     args = ap.parse_args()
+    if args.migrate_labels and (not args.standard or len(args.repo or []) != 1 or args.owner
+                                or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", args.repo[0])):
+        ap.error("--migrate-labels requires one --repo (owner/name) and an explicit --standard, without --owner")
 
-    std = json.load(open(args.standard))
+    standard_path = args.standard or os.path.join(HERE, "repo-settings-standard.json")
+    with open(standard_path, encoding="utf-8") as fh:
+        std = json.load(fh)
     try:
         validate_standard(std)
     except ValueError as e:
-        print(f"invalid standard {args.standard}: {e}", file=sys.stderr)
+        print(f"invalid standard {standard_path}: {e}", file=sys.stderr)
         return 2
+    if args.migrate_labels and args.repo[0].split("/", 1)[0] not in std["owners"]:
+        ap.error("--migrate-labels requires a repository under an owner in the standard")
     os.makedirs(args.state_dir, exist_ok=True)
     blob_path = os.path.join(args.state_dir, "workflow-blobs.json")
     try:
@@ -1670,7 +1748,7 @@ def main() -> int:
     total = 0
     for o in owners:
         gh = GitHub(token_for(o), args.dry_run)
-        al = Aligner(gh, std, sweep=not args.no_cache_sweep, blob_cache=blob_cache)
+        al = Aligner(gh, std, sweep=not args.no_cache_sweep, blob_cache=blob_cache, migrate_labels=args.migrate_labels)
         kind = std["owners"][o]["kind"]
         plans = {}
         try:
@@ -1686,6 +1764,9 @@ def main() -> int:
                 if prof:
                     # listings omit security_and_analysis; the single-repo GET carries it
                     targets.append((gh.get(f"/repos/{r['full_name']}")[1], prof))
+            if args.migrate_labels and (len(targets) != 1 or targets[0][0].get("full_name") != args.repo[0]):
+                raise ApiError("GET", f"/repos/{args.repo[0]}", 200,
+                               {"message": "label migration needs one eligible repository; no repository writes made"})
             with ThreadPoolExecutor(args.workers) as ex:
                 list(ex.map(lambda t: al.align_repo(*t), targets))
             total += len(targets)

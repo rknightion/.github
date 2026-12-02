@@ -42,15 +42,18 @@ class LabelAPI:
         self.next_id = len(self.labels) + 1
         self.items = {i: (set(names), state, pr) for i, names, state, pr in items}
         self.writes = []
+        self.destructive_retries = []
         self.fail_merge = fail_merge
+        self.after_inventory = self.after_add = None
+        self.listed_copies = 1
 
-    def call(self, method, url, body=None):
+    def call(self, method, url, body=None, *, retry=True):
         p = urlsplit(url)
         path = p.path
         if method != "GET":
             self.writes.append((method, path, body))
         if method == "GET" and path == "/user/repos":
-            return 200, [repo(self.FULL)], {}
+            return 200, [repo(self.FULL)] * self.listed_copies, {}
         if method == "GET" and path == self.BASE:
             return 200, dict(repo(self.FULL), has_issues=True), {}
         if method == "GET" and path == f"{self.BASE}/git/trees/HEAD":
@@ -74,11 +77,16 @@ class LabelAPI:
             segment = path[len(labels) + 1:]
             assert "/" not in segment and " " not in segment, "label name must be one encoded path segment"
             name = unquote(segment)
+            if method == "GET":
+                actual = next((l for n, l in self.labels.items() if n.casefold() == name.casefold()), None)
+                return (200, dict(actual), {}) if actual is not None else (404, {"message": "Not Found"}, {})
             if method == "PATCH":
-                existing = self.labels.pop(name)
                 new_name = body.get("new_name", name)
-                if new_name in self.labels:
-                    raise AssertionError("rename would overwrite a label")
+                if new_name != name:
+                    self.destructive_retries.append(retry)
+                    if new_name in self.labels:
+                        return 422, {"message": "Label name already exists"}, {}
+                existing = self.labels.pop(name)
                 self.labels[new_name] = dict(existing, name=new_name, color=body["color"],
                                              description=body["description"])
                 for names, _, _ in self.items.values():
@@ -87,25 +95,38 @@ class LabelAPI:
                         names.add(new_name)
                 return 200, dict(self.labels[new_name]), {}
             if method == "DELETE":
+                self.destructive_retries.append(retry)
                 del self.labels[name]
                 for names, _, _ in self.items.values():
                     names.discard(name)
                 return 204, None, {}
         if method == "GET" and path == issues:
-            state = parse_qs(p.query)["state"][0]
+            query = parse_qs(p.query)
+            state = query["state"][0]
+            wanted = set(query.get("labels", [""])[0].split(",")) if "labels" in query else set()
             rows = []
             for number, (names, item_state, pr) in self.items.items():
-                if state in ("all", item_state):
+                if state in ("all", item_state) and wanted <= names:
                     item = {"number": number, "labels": [{"name": n} for n in names], "state": item_state}
                     rows.append(dict(item, pull_request={}) if pr else item)
-            return 200, rows, {}
+            if len(rows) > 1 and "page" not in query:
+                next_page = f'<{align.API}{issues}?{p.query}&page=2>; rel="next"'
+                return 200, rows[:1], {"Link": next_page}
+            if not wanted and self.after_inventory:
+                callback, self.after_inventory = self.after_inventory, None
+                callback(self)
+            return 200, rows[1:] if "page" in query else rows, {}
         if method == "POST" and path.startswith(issues + "/") and path.endswith("/labels"):
             number = int(path.split("/")[-2])
             names = self.items[number][0]
             if number != self.fail_merge:
                 assert set(body["labels"]) <= self.labels.keys()
                 names.update(body["labels"])
-            return 200, [{"name": name} for name in names], {}
+            result = [{"name": name} for name in names]
+            if self.after_add:
+                callback, self.after_add = self.after_add, None
+                callback(self)
+            return 200, result, {}
         raise AssertionError(f"unexpected API call {method} {url}")
 
 
@@ -114,8 +135,9 @@ def label(name, color="0e7490", description="Fixture label"):
 
 
 class LabelReconciliation(unittest.TestCase):
-    def run_aligner(self, api, labels, *, dry_run=False):
-        standard = {
+    @staticmethod
+    def standard(labels):
+        return {
             "owners": {"example": {"kind": "user"}},
             "skip": {"forks": True, "archived": True, "repos": []},
             "scratch_repos": [],
@@ -126,16 +148,28 @@ class LabelReconciliation(unittest.TestCase):
             "actions_allowlist": {},
             "labels": labels,
         }
+
+    def run_aligner(self, api, labels, *, dry_run=False, migrate=False):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp, "standard.json")
-            config.write_text(json.dumps(standard), encoding="utf-8")
+            config.write_text(json.dumps(self.standard(labels)), encoding="utf-8")
             args = ["aligner", "--standard", str(config), "--state-dir", tmp, "--no-cache-sweep"]
+            if migrate:
+                args += ["--migrate-labels", "--repo", api.FULL]
             out = io.StringIO()
             with patch.object(sys, "argv", args + (["--dry-run"] if dry_run else [])), \
                     patch.dict(os.environ, {"GITHUB_TOKEN": "synthetic"}, clear=True), \
                     patch.object(align.GitHub, "call", side_effect=api.call), contextlib.redirect_stdout(out):
                 code = align.main()
         return code, json.loads(out.getvalue()) if out.getvalue() else None
+
+    def run_label_migration(self, api, labels):
+        """Exercise the race guard independently of the CLI opt-in."""
+        al = align.Aligner(align.GitHub("synthetic", dry_run=False), self.standard(labels), sweep=False)
+        al.migrate_labels = True
+        with patch.object(align.GitHub, "call", side_effect=api.call):
+            al.guarded(api.FULL, "labels", al.align_labels, repo(api.FULL))
+        return al
 
     def test_full_reconcile_and_dry_run_agree_without_dry_run_writes(self):
         want = [label("area:docs"), label("area:api"), label("ready", "0e8a16", "Ready to pick up"),
@@ -152,16 +186,17 @@ class LabelReconciliation(unittest.TestCase):
             (4, {"old api", "area:api"}, "open", False),
         ])
         dry, live = copy.deepcopy(original), copy.deepcopy(original)
-        code, preview = self.run_aligner(dry, cfg, dry_run=True)
+        code, preview = self.run_aligner(dry, cfg, dry_run=True, migrate=True)
         self.assertEqual(code, 0, preview)
         self.assertEqual(dry.writes, [])
         self.assertEqual((dry.labels, dry.items), (original.labels, original.items))
 
-        code, applied = self.run_aligner(live, cfg)
+        code, applied = self.run_aligner(live, cfg, migrate=True)
         self.assertEqual(code, 0, applied)
         self.assertEqual(preview["changes"], applied["changes"])
         self.assertTrue(preview["dry_run"])
         self.assertEqual(len(preview["changes"]), len(live.writes))
+        self.assertEqual(live.destructive_retries, [False] * 5)
         for name in ("old/docs", "old api", "area:api", "p1", "ready", "follow-up", "other-only", "unused"):
             self.assertTrue(any(name in c["detail"] for c in preview["changes"]), name)
         self.assertEqual(set(live.labels), {x["name"] for x in want} | {
@@ -175,10 +210,10 @@ class LabelReconciliation(unittest.TestCase):
         self.assertEqual({i: names for i, (names, _, _) in live.items.items()}, {
             1: {"area:docs", "local"}, 2: {"area:api", "p1"}, 3: {"area:api", "dependencies"}, 4: {"area:api"}})
         live.writes.clear()
-        code, next_run = self.run_aligner(live, cfg)
+        code, next_run = self.run_aligner(live, cfg, migrate=True)
         self.assertEqual((code, next_run["changes"], live.writes), (0, [], []))
 
-    def test_unmapped_open_items_and_status_or_area_conflicts_hold_the_source(self):
+    def test_unmapped_open_and_closed_items_and_conflicts_hold_the_source(self):
         cfg = {"managed": [label(n) for n in ("blocked-upstream", "ready", "area:api", "area:testing", "area:dx")],
                "renames": {"old vendor": "blocked-upstream", "old cli": "area:dx"}, "keep": [], "repo_local": {}}
         api = LabelAPI([label(n) for n in ("old vendor", "old cli", "ready", "area:api", "area:testing",
@@ -188,14 +223,14 @@ class LabelReconciliation(unittest.TestCase):
             (3, {"unmapped pr"}, "open", True),
             (4, {"retired"}, "closed", False),
         ])
-        code, report = self.run_aligner(api, cfg)
+        code, report = self.run_aligner(api, cfg, migrate=True)
         self.assertEqual(code, 0, report)
-        self.assertNotIn("retired", api.labels)
-        for name in ("old vendor", "old cli", "unmapped issue", "unmapped pr"):
+        for name in ("old vendor", "old cli", "unmapped issue", "unmapped pr", "retired"):
             self.assertIn(name, api.labels)
             self.assertTrue(any(name in f["detail"] for f in report["findings"]))
         self.assertEqual(api.items[1][0], {"old vendor", "ready", "unmapped issue"})
         self.assertEqual(api.items[2][0], {"old cli", "area:api", "area:testing"})
+        self.assertEqual(api.items[4][0], {"retired"})
 
     def test_existing_priority_wins_and_unconfirmed_label_add_prevents_deletion(self):
         cfg = {"managed": [label("p1"), label("p2")], "renames": {"priority:high": "p1"},
@@ -204,16 +239,141 @@ class LabelReconciliation(unittest.TestCase):
             (1, {"priority:high", "p2"}, "open", False),
             (2, {"priority:high"}, "open", False),
         ], fail_merge=2)
-        code, report = self.run_aligner(api, cfg)
+        code, report = self.run_aligner(api, cfg, migrate=True)
         self.assertEqual(code, 2, report)
         self.assertEqual(report["errors"][0]["area"], "labels")
         self.assertIn("priority:high", api.labels)
         api.fail_merge = None
-        code, report = self.run_aligner(api, cfg)
+        code, report = self.run_aligner(api, cfg, migrate=True)
         self.assertEqual(code, 0, report)
         self.assertNotIn("priority:high", api.labels)
         self.assertEqual(api.items[1][0], {"p2"})
         self.assertEqual(api.items[2][0], {"p1"})
+
+    def test_unmapped_closed_issue_and_pr_are_held_without_any_aliases(self):
+        cfg = {"managed": [label("ready")], "renames": {}, "keep": [], "repo_local": {}}
+        api = LabelAPI([label(n) for n in ("ready", "past issue", "past pr")], [
+            (1, {"past issue"}, "closed", False), (2, {"past pr"}, "closed", True),
+        ])
+        code, report = self.run_aligner(api, cfg)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(api.writes, [])
+        self.assertEqual({f["kind"] for f in report["findings"]}, {"label-deletion-held"})
+        for name, number in (("past issue", 1), ("past pr", 2)):
+            self.assertEqual(api.items[number][0], {name})
+            self.assertTrue(any(name in f["detail"] and f"#{number}" in f["detail"] for f in report["findings"]))
+
+    def test_migration_requires_exactly_one_repo_and_an_explicit_standard(self):
+        for options in ([], ["--standard", "reviewed.json"], ["--repo", LabelAPI.FULL],
+                        ["--standard", "reviewed.json", "--repo", "example"],
+                        ["--standard", "reviewed.json", "--repo", LabelAPI.FULL, "--repo", "example/other"],
+                        ["--standard", "reviewed.json", "--repo", LabelAPI.FULL, "--owner", "example"]):
+            with self.subTest(options=options), patch.object(sys, "argv", ["aligner", "--migrate-labels", *options]):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as error, \
+                        patch.object(align, "token_for", side_effect=AssertionError("unexpected token access")):
+                    align.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("requires one --repo (owner/name) and an explicit --standard", stderr.getvalue())
+
+    def test_migration_refuses_missing_or_duplicate_repository_coverage(self):
+        cfg = {"managed": [label("ready")], "renames": {}, "keep": [], "repo_local": {}}
+        for copies in (0, 2):
+            with self.subTest(copies=copies):
+                api = LabelAPI([label("unused")])
+                api.listed_copies = copies
+                code, report = self.run_aligner(api, cfg, migrate=True)
+                self.assertEqual(code, 2, report)
+                self.assertEqual(api.writes, [])
+                self.assertIn("needs one eligible repository", report["errors"][0]["error"])
+
+    def test_unscoped_pass_holds_aliases_and_unused_labels(self):
+        cfg = {"managed": [label("area:api"), label("p1")], "renames": {"component": "area:api"},
+               "keep": [], "repo_local": {}}
+        api = LabelAPI([label(n) for n in ("area:api", "component", "P1", "unused")], [
+            (1, {"component"}, "closed", True), (2, {"P1"}, "open", False),
+        ])
+        code, report = self.run_aligner(api, cfg)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(api.writes, [])
+        self.assertEqual(set(api.labels), {"area:api", "component", "P1", "unused"})
+        for name in ("component", "P1", "unused"):
+            self.assertTrue(any(name in f["detail"] for f in report["findings"]))
+
+    def test_prune_rechecks_every_ref_including_closed_prs_and_comma_labels(self):
+        cfg = {"managed": [label("ready")], "renames": {}, "keep": [], "repo_local": {}}
+        api = LabelAPI([label("ready"), label("old, odd")], [(4, set(), "closed", True)])
+        api.after_inventory = lambda api: api.items[4][0].add("old, odd")
+        al = self.run_label_migration(api, cfg)
+        self.assertEqual(api.items[4][0], {"old, odd"})
+        self.assertEqual(api.writes, [])
+        self.assertIn("references changed", al.errors[0]["error"])
+
+    def test_rename_rechecks_refs_and_target_absence(self):
+        cfg = {"managed": [label("ready")], "renames": {"old": "ready"}, "keep": [], "repo_local": {}}
+        for drift in ("reopened", "new target"):
+            with self.subTest(drift=drift):
+                api = LabelAPI([label("old")], [(1, {"old"}, "closed", False)])
+
+                def change(api):
+                    if drift == "reopened":
+                        api.items[1] = ({"old"}, "open", False)
+                    else:
+                        api.labels["ready"] = dict(label("ready"), id=99)
+
+                api.after_inventory = change
+                al = self.run_label_migration(api, cfg)
+                self.assertEqual(api.writes, [])
+                self.assertEqual(api.items[1][0], {"old"})
+                self.assertTrue(al.errors, drift)
+
+    def test_merge_rechecks_refs_and_both_ids_after_confirmed_add(self):
+        cfg = {"managed": [label("area:api")], "renames": {"old": "area:api"}, "keep": [], "repo_local": {}}
+        for drift in ("new source use", "lost target use", "replaced source", "replaced target", "archived target"):
+            with self.subTest(drift=drift):
+                api = LabelAPI([label("old"), label("area:api")], [
+                    (1, {"old"}, "open", False), (2, set(), "closed", True),
+                ])
+
+                def change(api):
+                    if drift == "new source use":
+                        api.items[2][0].add("old")
+                    elif drift == "lost target use":
+                        api.items[1][0].remove("area:api")
+                    elif drift == "replaced source":
+                        api.labels["old"]["id"] = 99
+                    elif drift == "replaced target":
+                        api.labels["area:api"]["id"] = 99
+                    else:
+                        api.labels["area:api"]["archived_at"] = "2025-01-01T00:00:00Z"
+
+                api.after_add = change
+                al = self.run_label_migration(api, cfg)
+                self.assertEqual([w[0] for w in api.writes], ["POST"])
+                self.assertIn("old", api.items[1][0])
+                self.assertTrue(al.errors, drift)
+
+    def test_destructive_request_is_not_retried_after_a_timeout(self):
+        gh = align.GitHub("synthetic", dry_run=False)
+        with patch.object(align.urllib.request, "urlopen", side_effect=TimeoutError("fixture")) as request, \
+                patch.object(align.time, "sleep") as delay, self.assertRaises(align.ApiError):
+            gh.write("DELETE", f"{LabelAPI.BASE}/labels/old", retry=False)
+        request.assert_called_once()
+        delay.assert_not_called()
+
+    def test_archived_managed_label_and_archived_rename_are_reported(self):
+        archived = "2025-01-01T00:00:00Z"
+        cfg = {"managed": [label("ready"), label("p1")], "renames": {"old status": "ready"},
+               "keep": [], "repo_local": {}}
+        api = LabelAPI([dict(label("ready"), archived_at=archived), dict(label("P1"), archived_at=archived),
+                        label("old status")], [(1, {"old status", "P1"}, "closed", False)])
+        al = self.run_label_migration(api, cfg)
+        self.assertEqual(api.writes, [])
+        self.assertEqual(api.items[1][0], {"old status", "P1"})
+        self.assertEqual(al.errors, [])
+        findings = [f["detail"] for f in al.findings if f["kind"] == "label-archived"]
+        for name in ("ready", "P1", "old status"):
+            self.assertTrue(any(repr(name) in detail for detail in findings), findings)
 
     def test_unsafe_standard_is_refused_before_accessing_repositories(self):
         api = LabelAPI([label("untouched")])
