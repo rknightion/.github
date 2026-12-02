@@ -20,15 +20,9 @@
     "archived": true,
     "repos": []
   },
-  "scratch_repos": [
-    "m7kni/backpocket-fixture-alpha",
-    "m7kni/backpocket-fixture-beta",
-    "m7kni/cfw-otel-demo",
-    "rknightion/backpocket-live-proof"
-  ],
+  "scratch_repos": [],
   "ungated_repos": [
     "m7kni/rkps-awsinfra",
-    "m7kni/portina-site",
     "m7kni/agent-docs",
     "m7kni/dmarc-reporties-docs"
   ],
@@ -557,13 +551,6 @@
           "bypass_mode": "always"
         }
       ],
-      "m7kni/factory": [
-        {
-          "actor_type": "Integration",
-          "actor_id": 5526552,
-          "bypass_mode": "always"
-        }
-      ],
       "m7kni/rkps-awsinfra": [
         {
           "actor_type": "RepositoryRole",
@@ -651,13 +638,6 @@
           "bypass_mode": "always"
         }
       ],
-      "rknightion/fleet-review": [
-        {
-          "actor_type": "RepositoryRole",
-          "actor_id": 5,
-          "bypass_mode": "always"
-        }
-      ],
       "rknightion/avatars": [
         {
           "actor_type": "RepositoryRole",
@@ -693,7 +673,6 @@
       "m7kni/rob-knight-com-site",
       "m7kni/trustheader-website",
       "rknightion/avatars",
-      "rknightion/fleet-review",
       "rknightion/teamsdemo-scripts",
       "rknightion/write-as-rob"
     ],

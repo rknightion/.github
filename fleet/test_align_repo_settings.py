@@ -487,7 +487,9 @@ class Classify(unittest.TestCase):
         self.assertEqual(align.classify(repo("rknightion/write-as-rob", "private"), STD, plans), "personal-private")
         self.assertEqual(align.classify(repo("BroTEK-Solutions/coderabbit", "private"), STD, plans),
                          "personal-private")  # Free org: no private rulesets
-        self.assertEqual(align.classify(repo("m7kni/cfw-otel-demo", "private"), STD, plans), "scratch")
+        scratch = "example/scratch"
+        std = dict(STD, owners={"example": {"kind": "org"}}, scratch_repos=[scratch])
+        self.assertEqual(align.classify(repo(scratch, "private"), std, {"example": "team"}), "scratch")
 
     def test_skips_forks_and_archived(self):
         self.assertIsNone(align.classify(repo("rknightion/gcx", fork=True), STD, {}))
@@ -1065,9 +1067,8 @@ LISTED = "m7kni/gc-gitsync-m7kni"
 BROKER = {"actor_type": "Integration", "actor_id": 4520356, "bypass_mode": "always"}
 GITSYNC = {"actor_type": "Integration", "actor_id": 3512185, "bypass_mode": "always"}
 OTHER_APP = {"actor_type": "Integration", "actor_id": 999, "bypass_mode": "always"}
-ENGINE = {"actor_type": "Integration", "actor_id": 5526552, "bypass_mode": "always"}
 RENOVATE = {"actor_type": "Integration", "actor_id": 3107245, "bypass_mode": "always"}
-FACTORY, AWSINFRA = "m7kni/factory", "m7kni/rkps-awsinfra"
+AWSINFRA = "m7kni/rkps-awsinfra"
 HISTORY_RULES = {"deletion", "non_fast_forward"}
 
 
@@ -1092,10 +1093,11 @@ class TrackerBypassAllow(WithoutTrackerPrBypass):
     A bypass covers a whole ruleset, so the writers may only sit on rulesets without deletion or
     non_fast_forward; those two rules move to a companion ruleset that nobody bypasses."""
 
-    def run_rulesets(self, gh, full, default_branch="main"):
-        al = align.Aligner(gh, STD, sweep=False)
+    def run_rulesets(self, gh, full, default_branch="main", *, std=None):
+        std = STD if std is None else std
+        al = align.Aligner(gh, std, sweep=False)
         al.ci_success_reported = lambda full: False  # gc-gitsync-m7kni has no CI: a base ruleset
-        gate = al.align_rulesets(repo(full, "private", default_branch=default_branch), STD["profiles"]["private"])
+        gate = al.align_rulesets(repo(full, "private", default_branch=default_branch), std["profiles"]["private"])
         return al, gate
 
     def puts_by_id(self, gh):
@@ -1248,9 +1250,9 @@ class TrackerBypassAllow(WithoutTrackerPrBypass):
     def test_standard_lists_the_machine_writers(self):
         allow = STD["rulesets"]["tracker_bypass_allow"]
         self.assertEqual(actor_keys(allow[LISTED]), actor_keys([BROKER, GITSYNC]))
-        self.assertEqual(actor_keys(allow[FACTORY]), actor_keys([ENGINE]))
         self.assertEqual(actor_keys(allow[AWSINFRA]), actor_keys([ADMIN, RENOVATE, BROKER]))
         direct = STD["rulesets"]["tracker_bypass_allow_admin"]
+        self.assertNotIn(LISTED, direct)
         self.assertIn(AWSINFRA, direct)
         self.assertEqual(direct, sorted(set(direct)))
         self.assertIn("m7kni/rob-knight-com-site", direct)  # the direct-to-main list
@@ -1489,31 +1491,44 @@ class TrackerBypassAllow(WithoutTrackerPrBypass):
         self.assertLessEqual(HISTORY_RULES, rule_types(put))
 
 
+FACTORY = "example/writer-cutover"
+ENGINE = {"actor_type": "Integration", "actor_id": 1234, "bypass_mode": "always"}
+
+
+def factory_standard():
+    """Keep the historical writer layout independent of live per-repo exceptions."""
+    std = copy.deepcopy(STD)
+    std["owners"]["example"] = {"kind": "org"}
+    std["rulesets"]["tracker_bypass_allow"] = {FACTORY: [dict(ENGINE)]}
+    std["rulesets"]["tracker_bypass_allow_admin"] = []
+    return std
+
+
 def factory_main(bypass=(ADMIN, ENGINE)):
-    """m7kni/factory's live `main`: PR + ci-success + history rules, admin and engine bypass."""
-    rs = tracker_gate(26101867, bypass=bypass)
+    """A pre-cutover gate with history rules, required checks, and admin and engine bypass."""
+    rs = tracker_gate(10, bypass=bypass)
     rs["name"] = "main"
     rs["rules"] += [{"type": "deletion"}, {"type": "non_fast_forward"}]
     return rs
 
 
 def factory_integrity(bypass=(ADMIN,)):
-    rs = history_ruleset(26286216, bypass=bypass)
+    rs = history_ruleset(40, bypass=bypass)
     rs["name"] = "main-integrity"
     return rs
 
 
 class FactoryAndAwsinfra(WithoutTrackerPrBypass):
-    """The two live layouts behind the factory and rkps-awsinfra entries, before and after cutover."""
+    """A synthetic writer cutover and the retained infrastructure writer rulesets."""
     run_rulesets = TrackerBypassAllow.run_rulesets
     puts_by_id = TrackerBypassAllow.puts_by_id
     kinds = TrackerBypassAllow.kinds
 
     def test_factory_adopts_its_integrity_ruleset_as_the_companion(self):
         gh = FakeGH([factory_main(), factory_integrity()], loopmd=LOOPMD)
-        al, _ = self.run_rulesets(gh, FACTORY)
+        al, _ = self.run_rulesets(gh, FACTORY, std=factory_standard())
         writes = [(m, p.rsplit("/", 1)[1], b) for m, p, b in gh.writes if m in ("PUT", "POST")]
-        self.assertEqual([(m, rid) for m, rid, _b in writes], [("PUT", "26286216"), ("PUT", "26101867")])
+        self.assertEqual([(m, rid) for m, rid, _b in writes], [("PUT", "40"), ("PUT", "10")])
         integrity, main = writes[0][2], writes[1][2]
         self.assertEqual(integrity["name"], "main-integrity")    # adopted, not renamed or duplicated
         self.assertEqual(integrity["bypass_actors"], [])          # binds the admin and the engine
@@ -1526,14 +1541,13 @@ class FactoryAndAwsinfra(WithoutTrackerPrBypass):
         main = factory_main(bypass=(ENGINE,))
         main["rules"] = [r for r in main["rules"] if r["type"] not in HISTORY_RULES]
         gh = FakeGH([main, factory_integrity(bypass=())], loopmd=LOOPMD)
-        al, _ = self.run_rulesets(gh, FACTORY)
+        al, _ = self.run_rulesets(gh, FACTORY, std=factory_standard())
         self.assertEqual([w for w in gh.writes if w[0] in ("PUT", "POST")], [])
         self.assertEqual(self.kinds(al), [])
 
     def test_factory_before_cutover_is_untouched(self):
-        gh = FakeGH([factory_main(), factory_integrity()], loopmd="# Loop: factory\ntier: routine\n")
-        al = align.Aligner(gh, STD, sweep=False)
-        al.align_rulesets(repo(FACTORY, "private"), STD["profiles"]["private"])
+        gh = FakeGH([factory_main(), factory_integrity()], loopmd="# Loop: writer cutover\ntier: routine\n")
+        self.run_rulesets(gh, FACTORY, std=factory_standard())
         self.assertEqual([w for w in gh.writes if w[0] in ("PUT", "POST")], [])
 
     def test_awsinfra_main_binds_everyone_and_reports_nothing(self):
@@ -1702,19 +1716,21 @@ class TrackerPrBypass(unittest.TestCase):
 
     def test_factory_engine_and_admin_on_main_history_binds_both(self):
         gh = FakeGH([factory_main(), factory_integrity()], loopmd=LOOPMD)
-        al, _ = self.run_rulesets(gh, FACTORY)
+        al, _ = self.run_rulesets(gh, FACTORY, std=factory_standard())
         puts = self.puts_by_id(gh)
-        self.assertEqual(puts["26286216"]["bypass_actors"], [])
-        self.assertEqual(actor_keys(puts["26101867"]["bypass_actors"]), actor_keys([ENGINE, PR_ADMIN]))
+        self.assertEqual(puts["40"]["bypass_actors"], [])
+        self.assertEqual(actor_keys(puts["10"]["bypass_actors"]), actor_keys([ENGINE, PR_ADMIN]))
         self.assertEqual(self.kinds(al), [])
 
     def test_factory_after_cutover_only_gains_it_and_says_so_exactly(self):
         main = factory_main(bypass=(ENGINE,))
         main["rules"] = [r for r in main["rules"] if r["type"] not in HISTORY_RULES]
         gh = FakeGH([main, factory_integrity(bypass=())], loopmd=LOOPMD)
-        al, _ = self.run_rulesets(gh, FACTORY)
+        al, _ = self.run_rulesets(gh, FACTORY, std=factory_standard())
         (put,) = [b for m, _p, b in gh.writes if m == "PUT"]
         self.assertEqual(actor_keys(put["bypass_actors"]), actor_keys([ENGINE, PR_ADMIN]))
+        self.assertEqual(rule_types(put), {"pull_request", "required_status_checks"})
+        self.assertEqual(self.kinds(al), [])
         (c,) = al.changes
         self.assertIn("admin bypass on pull requests only", c["detail"])
         self.assertNotIn("history rules moved off", c["detail"])  # they were already off
