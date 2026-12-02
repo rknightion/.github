@@ -78,7 +78,7 @@ SHA-pinned and kept current by Renovate (`helpers:pinGitHubActionDigests`).
 | `ghcr-cleanup.yml` | Multi-arch-safe GHCR retention: keeps every stable release, the newest 10 RCs, and 7 days of edge images. Dry-run by default. |
 | `just-check.yml` | Checks out the caller, installs a pinned `just`, and runs one recipe (default `check`). For repos whose whole gate is one recipe on one runner; anything needing a matrix or toolchain caching should use the `setup-just` composite action inside its own job instead. |
 | `fleet-release-sweep.yml` | Not reusable — runs here daily and reports every public repo's release PR state into the `Release train status` issue. |
-| `container-publish.yml` | Builds native OCI archives, blocks on HIGH/CRITICAL Trivy findings before any GHCR write, copies the exact scanned digests, then merges, signs, attests, generates SBOMs, and optionally publishes Helm. `trivy-ignore-file` points to a caller-owned reviewed exception file. `trivy-ignore-unfixed` defaults to `false`; opt in with `true` to ignore only vulnerabilities without a fix available for the scanned distribution. Filtered findings are also omitted from SARIF. |
+| `container-publish.yml` | Builds native OCI archives, blocks on HIGH/CRITICAL Trivy findings before any GHCR write, copies the exact scanned digests, then merges, signs, attests, generates SBOMs, and optionally publishes Helm. `trivy-ignore-file` points to a caller-owned reviewed exception file. `trivy-ignore-unfixed` defaults to `false`; opt in with `true` to ignore only vulnerabilities without a fix available for the scanned distribution. Filtered findings are also omitted from SARIF. The `org.opencontainers.image.revision` label is the checked-out commit, read back from each platform's built image before any push. `image-licenses` sets the licences label: empty keeps the licence the repository API reports at run time, an SPDX expression sets it, and `dockerfile` leaves the checked-out Dockerfile's own `LABEL` in place. |
 
 ### Example caller
 
@@ -142,6 +142,23 @@ Add the badge to the repo README:
 | `broker-token` | Mint a short-lived, permission-scoped GitHub App installation token from the OpenBao broker. |
 | `bao-secret` | Read a KV v2 secret from OpenBao into masked env vars. |
 | `next-rc-tag` | Compute the next `vX.Y.Z-rc.N` tag for a pending release-please version. |
+
+### OpenBao secret reader
+
+The `bao-secret` resolver logs a generic routing result. The GitHub runner can show action
+inputs and environment values before the action's shell starts, so mask private values in the
+caller before invoking the action. This includes `bao-addr` and its bare hostname, `resolve-via`,
+and any private address carried by `BAO_RESOLVE`. Also mask private `role`, `mount`, `path` or
+Tailscale identity inputs. Use GitHub secrets for private inputs. For derived values, register
+masks in an earlier trusted step using the environment keys that hold them. Mask the values, not
+the key names, without echoing them as ordinary log output or enabling shell tracing. If a caller
+cannot mask a private route value before invocation, it should not use that route in a job with
+visible logs.
+
+`assert-denial` is off by default. An opted-in caller must reserve `_bao-denial-fixture` in the
+same KV v2 directory as its normal read for synthetic data only. The action checks one refusal,
+then requires the normal read to succeed with the same session. The trusted endpoint must
+forward authentication on both routes. The session is never a caller output.
 
 ## CodeQL policy
 

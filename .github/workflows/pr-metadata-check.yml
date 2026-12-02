@@ -6,9 +6,13 @@ name: PR metadata
 # the hub reusables key their own concurrency groups on github.workflow.
 run-name: PR ${{ github.event.pull_request.number }} metadata
 
+# No `edited` type, on purpose: work lands by pushing branches, and an `edited` event (a title or body
+# change, or a retarget) fired a second run that cancelled the first. The checker reads the live body, so
+# after fixing a body, re-run the job (`gh run rerun`) or push.
+
 on:
   pull_request:
-    types: [opened, edited, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review]
 
 permissions:
   contents: read
@@ -28,7 +32,7 @@ jobs:
       contents: read
       issues: read
       pull-requests: read
-    uses: rknightion/.github/.github/workflows/ac-evidence.yml@2408a41ab6687e377b7988063a6ed2c30b91e61d # v1.32.9
+    uses: rknightion/.github/.github/workflows/ac-evidence.yml@49b1b215a47b778a4c686491baca8abf61fc7dc0 # v1.41.0
     with:
       enforce-all-prs: false
 

@@ -1,5 +1,137 @@
 # Changelog
 
+## [1.41.0](https://github.com/rknightion/.github/compare/v1.40.1...v1.41.0) (2026-12-02)
+
+
+### Features
+
+* **privacy-sweep:** let a repository exempt one vendored public file ([#462](https://github.com/rknightion/.github/issues/462)) ([28bdd49](https://github.com/rknightion/.github/commit/28bdd491afa7dcfdc9ee5315efa61ebddcb16326))
+
+
+### Build & CI
+
+* **deps:** update actions/setup-node action to v7.2.0 ([#460](https://github.com/rknightion/.github/issues/460)) ([9cd6530](https://github.com/rknightion/.github/commit/9cd6530efe57d411128ee442d718fa70b07bae64))
+
+## [1.40.1](https://github.com/rknightion/.github/compare/v1.40.0...v1.40.1) (2026-12-02)
+
+
+### Build & CI
+
+* **deps:** update dependency ubuntu to v26 ([#432](https://github.com/rknightion/.github/issues/432)) ([d770fa6](https://github.com/rknightion/.github/commit/d770fa6b8bb30810eb371c7d8b36d347974be043))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.11 ([#456](https://github.com/rknightion/.github/issues/456)) ([75de94d](https://github.com/rknightion/.github/commit/75de94dff600271d10cc0e6540938a12bd807ae4))
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.12 ([#458](https://github.com/rknightion/.github/issues/458)) ([566f567](https://github.com/rknightion/.github/commit/566f567a02a423a8a16cb192a88df412fe59edb9))
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to b9e305f ([#457](https://github.com/rknightion/.github/issues/457)) ([10e1c75](https://github.com/rknightion/.github/commit/10e1c75a329d17286c3d751b0dca4c2e3df1dec8))
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to c9dc45a ([#459](https://github.com/rknightion/.github/issues/459)) ([89b63a9](https://github.com/rknightion/.github/commit/89b63a9d0ec7a78d2534fdec822f047f230c56b8))
+
+## [1.40.0](https://github.com/rknightion/.github/compare/v1.39.0...v1.40.0) (2026-11-30)
+
+
+### Features
+
+* **bao-secret:** verify role fixture denial in process ([#451](https://github.com/rknightion/.github/issues/451)) ([128055b](https://github.com/rknightion/.github/commit/128055b2d6999decf5999110434d0cc6baf2ebd9))
+
+
+### Build & CI
+
+* **deps:** update dependency opentofu/opentofu to v1.13.11 ([#447](https://github.com/rknightion/.github/issues/447)) ([f7c3841](https://github.com/rknightion/.github/commit/f7c384141560f806dbd74bc39bafe94be3d5bd09))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 4204c5a ([#449](https://github.com/rknightion/.github/issues/449)) ([d1119d4](https://github.com/rknightion/.github/commit/d1119d4da8b01dfe8ba39a8ee1e824d72230e48d))
+
+## [1.39.0](https://github.com/rknightion/.github/compare/v1.38.0...v1.39.0) (2026-11-30)
+
+
+### Features
+
+* **vend:** enrol the BrewMDM repositories in the privacy sweep ([#443](https://github.com/rknightion/.github/issues/443)) ([461e687](https://github.com/rknightion/.github/commit/461e687082f5a4fe32371534af1ff102d66dfcbb))
+
+## [1.38.0](https://github.com/rknightion/.github/compare/v1.37.1...v1.38.0) (2026-11-30)
+
+
+### Features
+
+* **privacy:** allow reserved test domains and sweep inside gzip ([#441](https://github.com/rknightion/.github/issues/441)) ([64dce39](https://github.com/rknightion/.github/commit/64dce3943464feba5af1891ac4a5360c6b3370ec))
+
+## [1.37.1](https://github.com/rknightion/.github/compare/v1.37.0...v1.37.1) (2026-11-28)
+
+
+### Build & CI
+
+* dogfood the changes fast path in this repository's ci ([#434](https://github.com/rknightion/.github/issues/434)) ([ad50b94](https://github.com/rknightion/.github/commit/ad50b94243dd8d22780e22a0349313c6e84a7f64))
+
+## [1.37.0](https://github.com/rknightion/.github/compare/v1.36.0...v1.37.0) (2026-11-28)
+
+
+### Features
+
+* **changes:** classify pull requests for CI fast paths ([#426](https://github.com/rknightion/.github/issues/426)) ([562853c](https://github.com/rknightion/.github/commit/562853cf200edc745c319b1d74fdf3b10fe74983))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to ae7ead1 ([#431](https://github.com/rknightion/.github/issues/431)) ([41b04fd](https://github.com/rknightion/.github/commit/41b04fdac45c953c177ab916779a04c65c820d2f))
+
+## [1.36.0](https://github.com/rknightion/.github/compare/v1.35.4...v1.36.0) (2026-11-28)
+
+
+### Features
+
+* **release:** daily chore releases, fewer release candidates and a lighter RC Trivy gate ([#423](https://github.com/rknightion/.github/issues/423)) ([85c5325](https://github.com/rknightion/.github/commit/85c532517726fbc498278a6671d171ff372ae1c3))
+
+## [1.35.4](https://github.com/rknightion/.github/compare/v1.35.3...v1.35.4) (2026-11-28)
+
+
+### Build & CI
+
+* **deps:** update dependency ubuntu to v26 ([#129](https://github.com/rknightion/.github/issues/129)) ([c4fa1ac](https://github.com/rknightion/.github/commit/c4fa1acecdc8ffc0047d994e11f5e33f1c7c324c))
+* report hub pin drift weekly and stop asking for just check before every push ([#422](https://github.com/rknightion/.github/issues/422)) ([42d3aad](https://github.com/rknightion/.github/commit/42d3aaddb174cc17a60734e471676e11dc285c2d))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 9845d8c ([#428](https://github.com/rknightion/.github/issues/428)) ([08a808c](https://github.com/rknightion/.github/commit/08a808c35f95c91009926149ff9041b72c61efa1))
+
+## [1.35.3](https://github.com/rknightion/.github/compare/v1.35.2...v1.35.3) (2026-11-28)
+
+
+### Build & CI
+
+* accept the ubuntu-26.04 runner labels in the hub actionlint config ([#425](https://github.com/rknightion/.github/issues/425)) ([1f1bc4e](https://github.com/rknightion/.github/commit/1f1bc4e64cd9bf80a9b638c2f109c98f6d188cef))
+
+## [1.35.2](https://github.com/rknightion/.github/compare/v1.35.1...v1.35.2) (2026-11-28)
+
+
+### Build & CI
+
+* skip lint-class reusables and CodeQL pushes when nothing relevant changed ([#420](https://github.com/rknightion/.github/issues/420)) ([d09c2bf](https://github.com/rknightion/.github/commit/d09c2bf95afe3755272a5d6f93c988c8efe94598))
+
+## [1.35.1](https://github.com/rknightion/.github/compare/v1.35.0...v1.35.1) (2026-11-28)
+
+
+### Build & CI
+
+* drop harden-runner, trim ac-evidence and setup-just, fold backlog freeze, stop pr-metadata on edited ([#419](https://github.com/rknightion/.github/issues/419)) ([5a2f910](https://github.com/rknightion/.github/commit/5a2f91088b44716f1c7e56f98e7fe254950c46be))
+
+## [1.35.0](https://github.com/rknightion/.github/compare/v1.34.1...v1.35.0) (2026-11-26)
+
+
+### Features
+
+* **vend:** vend the pull request template Issue and evidence block ([#413](https://github.com/rknightion/.github/issues/413)) ([5efb687](https://github.com/rknightion/.github/commit/5efb68717b03719e109eaa2a2769646ff87ce7bd))
+
+## [1.34.1](https://github.com/rknightion/.github/compare/v1.34.0...v1.34.1) (2026-11-26)
+
+
+### Bug Fixes
+
+* **container-publish:** label the checked-out revision and a source licence ([#410](https://github.com/rknightion/.github/issues/410)) ([5d6d4d6](https://github.com/rknightion/.github/commit/5d6d4d60e033c92f35688b5f9b4602b4131946f8))
+
 ## [1.34.0](https://github.com/rknightion/.github/compare/v1.33.0...v1.34.0) (2026-11-26)
 
 

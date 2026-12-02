@@ -45,9 +45,8 @@ def run_script(script, env, stub_getent=None):
             stub.chmod(0o755)
         github_env = root / 'github_env'
         github_env.write_text('')
-        full = os.environ.copy()
-        full.update(env)
-        full.update(PATH=str(bin_dir) + os.pathsep + full['PATH'], GITHUB_ENV=str(github_env))
+        full = dict(env, HOME=str(root), GITHUB_ENV=str(github_env),
+                    PATH=str(bin_dir) + os.pathsep + os.environ['PATH'])
         # The runner starts a `shell: bash` step as `bash --noprofile --norc -eo pipefail {0}`.
         result = subprocess.run(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', script],
                                 env=full, text=True, capture_output=True, timeout=20)
@@ -57,33 +56,59 @@ def run_script(script, env, stub_getent=None):
 class PinningTest(unittest.TestCase):
     ACTIONS = ('broker-token', 'bao-secret')
 
-    def pin(self, action, stub):
+    def pin(self, action, stub, via=VIA):
         script = step_script(action, PIN_STEP)
-        env = dict(BAO_ADDR=f'https://{HOST}', JOIN_TAILNET='false', RESOLVE_VIA=VIA)
+        env = dict(BAO_ADDR=f'https://{HOST}', JOIN_TAILNET='false', RESOLVE_VIA=via)
         return run_script(script, env, stub)
+
+    def assert_private_route_not_logged(self, result, pinned_address=''):
+        log = result.stdout + result.stderr
+        self.assertFalse(any(value and value in log for value in (HOST, VIA, pinned_address)),
+                         'resolver exposed private route details')
 
     def test_unresolvable_host_fails_with_the_explanation(self):
         for action in self.ACTIONS:
             with self.subTest(action=action):
-                # getent exits 2 and prints nothing when the host is absent.
+                # getent exits 2 when the host is absent.
                 result, exported = self.pin(action, 'exit 2')
                 self.assertNotEqual(result.returncode, 0)
-                self.assertIn(f'::error::could not resolve {VIA}', result.stdout)
+                if action == 'bao-secret':
+                    self.assert_private_route_not_logged(result)
+                    self.assertIn('::error::could not resolve the OpenBao route', result.stdout)
+                else:
+                    self.assertIn(f'::error::could not resolve {VIA}', result.stdout)
                 self.assertEqual(exported, '')
+
+    def test_secret_resolver_suppresses_private_lookup_diagnostics(self):
+        result, exported = self.pin('bao-secret', 'printf "%s\\n" "$2" >&2; exit 2')
+        self.assertNotEqual(result.returncode, 0)
+        self.assert_private_route_not_logged(result)
+        self.assertEqual(exported, '')
+
+    def test_secret_resolver_does_not_log_ambient_dns_target(self):
+        result, exported = self.pin('bao-secret', 'exit 99', via='')
+        self.assertEqual(result.returncode, 0)
+        self.assert_private_route_not_logged(result)
+        self.assertEqual(exported, 'BAO_RESOLVE=\n')
 
     def test_ipv4_result_is_written_unchanged(self):
         for action in self.ACTIONS:
             with self.subTest(action=action):
                 result, exported = self.pin(action, 'echo "192.0.2.10     STREAM openbao.internal.example.test"')
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 0)
                 self.assertEqual(exported, f'BAO_RESOLVE=--resolve {HOST}:443:192.0.2.10\n')
+                if action == 'bao-secret':
+                    self.assert_private_route_not_logged(result, exported.split(':443:', 1)[1].strip())
 
     def test_ipv6_result_is_written_in_brackets(self):
         for action in self.ACTIONS:
             with self.subTest(action=action):
                 result, exported = self.pin(action, 'echo "2001:db8::10     STREAM openbao.internal.example.test"')
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.returncode, 0)
                 self.assertEqual(exported, f'BAO_RESOLVE=--resolve {HOST}:443:[2001:db8::10]\n')
+                if action == 'bao-secret':
+                    address = exported.split(':443:', 1)[1].strip().strip('[]')
+                    self.assert_private_route_not_logged(result, address)
 
     def test_non_address_result_is_still_refused(self):
         for action in self.ACTIONS:

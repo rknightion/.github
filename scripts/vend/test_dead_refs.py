@@ -34,6 +34,10 @@ class RealKitCase(unittest.TestCase):
         self.src, self.tgt = base / "src", base / "tgt"
         self.tgt.mkdir()
         shutil.copytree(REAL_VENDED, self.src / "vended")
+        # the hub's full pull request template, which a repository with no template receives
+        (self.src / "docs" / "ac-evidence").mkdir(parents=True)
+        shutil.copy(REAL_VENDED.parent / "docs" / "ac-evidence" / "pull_request_template.md",
+                    self.src / "docs" / "ac-evidence" / "pull_request_template.md")
         (self.src / "vended" / "manifest.json").write_text(
             json.dumps({"schema": 1, "repos": [{"repo": "owner/demo"}]}))
 
@@ -62,7 +66,7 @@ class TestConsumerWithoutReleasePlease(RealKitCase):
         rc, err = self.vend()
         self.assertEqual(rc, 0, err)
         skills = self.tgt / ".agents" / "skills"
-        text = (skills / "refactor-clean" / "SKILL.md").read_text()
+        text = (skills / "refactor-change" / "SKILL.md").read_text()
         self.assertNotIn("find-overengineering", text)
         vended = {d.name for d in skills.iterdir()}
         for f in skills.rglob("*.md"):
@@ -72,7 +76,7 @@ class TestConsumerWithoutReleasePlease(RealKitCase):
                 self.assertIn(target, vended, f"{f} links {target}")
 
     def test_the_source_skill_stays_pinned(self) -> None:
-        raw = (REAL_VENDED / "skills" / "refactor-clean" / "SKILL.md").read_text()
+        raw = (REAL_VENDED / "skills" / "refactor-change" / "SKILL.md").read_text()
         self.assertIn("(../find-overengineering/SKILL.md)", raw)
 
     def test_the_nine_types_are_the_default_not_a_closed_list(self) -> None:

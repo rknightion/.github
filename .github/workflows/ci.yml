@@ -16,6 +16,19 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Fast paths (docs/changes/README.md), dogfooded: a Renovate pull request that only moves hub
+  # reusable workflow pins (the pin(self) group), or a release-please pull request, skips the `just`
+  # gate; actionlint, zizmor, privacy-sweep and ci-success always run. Called by ./ path like the
+  # other reusables here, so the classifier under test is the pull request's own: this adds nothing
+  # a pull request cannot already do by editing this file, which it judges itself by too. No
+  # version-files: a release here moves only CHANGELOG.md and the manifest. No vended-paths: this
+  # repository is the vend source, not enrolled, and `just` checks those files. No `if:`: off a
+  # pull request it answers app 'true'.
+  changes:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/changes.yml
+
   actionlint:
     permissions:
       contents: read
@@ -35,6 +48,8 @@ jobs:
   # rather than aspirational. setup: true installs the pinned actionlint and
   # zizmor into .tools/ on the runner.
   just:
+    needs: [changes]
+    if: needs.changes.outputs.app == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/just-check.yml
@@ -50,21 +65,73 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@2408a41ab6687e377b7988063a6ed2c30b91e61d # v1.32.9
+    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@49b1b215a47b778a4c686491baca8abf61fc7dc0 # v1.41.0
 
-  # The Backlog.md board is retired: issues are the queue. A pull request may delete files under
-  # backlog/ or move them out, never add or change one there. Reads the file list from the API, so
-  # no pull request code is checked out.
-  backlog-freeze:
-    name: backlog/ is frozen
-    if: github.event_name == 'pull_request'
+  # Single aggregator the branch ruleset gates on (`ci-success` required status check). Keeping the
+  # ruleset pinned to one check means the job list above can change without touching branch
+  # protection. This is what lets Renovate platform-automerge action bumps once they go green.
+  ci-success:
+    name: ci-success
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    if: always()
+    needs: [changes, actionlint, zizmor, just, privacy-sweep]
+    # contents/pull-requests read: the folded backlog freeze step below lists the pull request's files.
     permissions:
       contents: read
       pull-requests: read
     steps:
+      - name: Fail if any required job did not pass
+        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        env:
+          RESULTS: ${{ join(needs.*.result, ', ') }}
+        run: |
+          echo "A required job failed or was cancelled: ${RESULTS}"
+          exit 1
+      # A skipped job reports success. It counts as a pass only when changes succeeded and said the
+      # application suites need not run (docs/changes/README.md).
+      - name: Fail if an application suite was skipped without a verdict
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          APP: ${{ needs.changes.outputs.app }}
+          SUITES: ${{ needs.just.result }}
+        run: |
+          if [[ "$CHANGES" != success || ( "$APP" != true && "$APP" != false ) ]]; then
+            echo "::error::changes gave no verdict (result $CHANGES, app '$APP')"
+            exit 1
+          fi
+          for result in $SUITES; do
+            if [[ "$APP" == true && "$result" != success ]]; then
+              echo "::error::the application suites had to run, and one ended $result"
+              exit 1
+            fi
+          done
+      # A skipped job reports success, so on a pull request the privacy sweep must have actually run and
+      # passed. Off a pull request it must have been skipped.
+      - name: Fail if a pull request check did not run
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
+        run: |
+          if [[ "$PRIVACY_SWEEP" != "success" ]]; then
+            echo "privacy-sweep: ${PRIVACY_SWEEP}; it must pass on a pull request"
+            exit 1
+          fi
+      - name: Fail if a pull request check ran off a pull request
+        if: ${{ github.event_name != 'pull_request' }}
+        env:
+          PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
+        run: |
+          if [[ "$PRIVACY_SWEEP" != "skipped" ]]; then
+            echo "privacy-sweep: ${PRIVACY_SWEEP}; it must be skipped off a pull request"
+            exit 1
+          fi
+      # The Backlog.md board is retired: issues are the queue. A pull request may delete files under
+      # backlog/ or move them out, never add or change one there. Folded in here from its own job
+      # (a 5 s job that cost a runner start); it still fails ci-success on any offending file. Reads the
+      # file list from the API, so no pull request code is checked out.
       - name: Refuse additions and changes under backlog/
+        if: ${{ always() && github.event_name == 'pull_request' }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -89,45 +156,5 @@ jobs:
             exit 1
           fi
           echo "No file under backlog/ is added or changed."
-
-  # Single aggregator the branch ruleset gates on (`ci-success` required status check). Keeping the
-  # ruleset pinned to one check means the job list above can change without touching branch
-  # protection. This is what lets Renovate platform-automerge action bumps once they go green.
-  ci-success:
-    name: ci-success
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    if: always()
-    needs: [actionlint, zizmor, just, privacy-sweep, backlog-freeze]
-    steps:
-      - name: Fail if any required job did not pass
-        if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
-        env:
-          RESULTS: ${{ join(needs.*.result, ', ') }}
-        run: |
-          echo "A required job failed or was cancelled: ${RESULTS}"
-          exit 1
-      # A skipped job reports success, so on a pull request the pull request checks must have
-      # actually run and passed. Off a pull request they must have been skipped.
-      - name: Fail if a pull request check did not run
-        if: ${{ github.event_name == 'pull_request' }}
-        env:
-          PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
-          BACKLOG_FREEZE: ${{ needs.backlog-freeze.result }}
-        run: |
-          if [[ "$PRIVACY_SWEEP" != "success" || "$BACKLOG_FREEZE" != "success" ]]; then
-            echo "privacy-sweep: ${PRIVACY_SWEEP}, backlog-freeze: ${BACKLOG_FREEZE}; all must pass on a pull request"
-            exit 1
-          fi
-      - name: Fail if a pull request check ran off a pull request
-        if: ${{ github.event_name != 'pull_request' }}
-        env:
-          PRIVACY_SWEEP: ${{ needs.privacy-sweep.result }}
-          BACKLOG_FREEZE: ${{ needs.backlog-freeze.result }}
-        run: |
-          if [[ "$PRIVACY_SWEEP" != "skipped" || "$BACKLOG_FREEZE" != "skipped" ]]; then
-            echo "privacy-sweep: ${PRIVACY_SWEEP}, backlog-freeze: ${BACKLOG_FREEZE}; all must be skipped off a pull request"
-            exit 1
-          fi
       - name: All required jobs passed
         run: echo "ci-success — ${{ join(needs.*.result, ', ') }}"

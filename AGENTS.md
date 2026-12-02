@@ -43,6 +43,11 @@ tested at all. The `codeql` reusable runs from `codeql-self.yml` on push to main
 a pull request, so it is not in `ci-success`. `ci-success` is the single required status check. CodeQL's query policy is
 embedded in the pinned reusable; do not restore a mutable cross-repository `config-file: ...@main` reference.
 
+`ci.yml` also dogfoods the `changes` classifier by `./` path (`docs/changes/README.md`): a pin(self)
+pull request that only moves hub reusable workflow pins, or a release pull request, skips the `just`
+job; actionlint, zizmor, privacy-sweep and `ci-success` always run, and `ci-success` fails when
+`changes` gave no verdict.
+
 zizmor fails a pull request on any finding: the `ci.yml` call passes `enforce: true`. The local `just lint`
 recipe still passes `--no-exit-codes`; treat its output as findings to fix, not as a pass.
 
@@ -55,10 +60,41 @@ the reusable because its checkout belongs to the consumer. Keep both native runn
 covered, reject ambiguous or missing checksums, and retain the scanner action's enforced gate with
 its own installer disabled. Tests execute the embedded installation shell with synthetic assets.
 
+The publisher's build job labels `org.opencontainers.image.revision` with `git rev-parse HEAD` of its
+own checkout and reads the label back from the built image config before any push. metadata-action
+stays on its default workflow context, which reports the triggering workflow's SHA: its git context
+infers a ref from a detached HEAD and can throw on the SHA checkouts `checkout-ref` exists for, and
+it would change the version label. The licences label comes from the repository API at run time
+unless the caller passes `image-licenses` (an SPDX expression, or `dockerfile` to keep the
+checked-out Dockerfile's own `LABEL`).
+
 The publisher retries `oras cp` of the scanned digest and `helm push` of the chart, with a bounded
 backoff and a warning per retry: GHCR can answer 404 for a manifest it has just accepted, and
 `oras cp` reads the pushed manifest back. Both pushes are content-addressed, so a repeat is
 idempotent. `tests/test_registry_retry.py` runs both step shells against failing fakes.
+
+## Releases
+
+The hub releases itself: release-please keeps the release PR and `self-arm-automerge.yml` arms it for
+auto-merge. A release whose notes hold a feature, a fix or a breaking change is armed at once. One
+holding only chore-class changes (chore, ci, deps, docs and the like) waits for the 06:00 UTC run,
+which arms it only if a release PR is open. A `workflow_dispatch` of `self-arm-automerge`, or the
+`release: ready` label, releases at once. Chores still release, once a day; do not hide them in
+`release-please-config.json`. The arming job reads the notes' `### Features` and `### Bug Fixes`
+headings, so a renamed section must change it too (`tests/test_release_cadence.py` checks).
+
+A merge made with `GITHUB_TOKEN` starts no push workflow, so release-please never sees the release
+commit. `self-arm-automerge` dispatches release-please for a merged release PR still labelled
+`autorelease: pending`, which is what tags it: its `arm` job after arming, and its `tag` job when
+`ci` passes on an armed release PR (it follows `ci` by that `name:`).
+
+For product repositories, `auto-rc` cuts no candidate when everything since the last tag is under
+`.github/` or the Renovate config, and none within `rc-min-interval-minutes` (default 360) of the
+last candidate for the same pending version unless a feat, fix or breaking commit landed since. A
+`workflow_dispatch` run skips both rules. `container-publish` gives release candidates (`-rc.` tags)
+and edge builds a light Trivy scope: linux/amd64 only, gating on fixable findings, with the SARIF
+still carrying the unfixed ones. Stable releases, pull requests and merge-queue builds keep the full
+scan on both platforms.
 
 ## Task interface
 
@@ -90,14 +126,16 @@ This repo's task surface is a `justfile`. Discover it, don't guess it:
 
 Work is tracked in this repository's GitHub issues; they are the only queue. Do not add a checklist
 file beside them. The `backlog/` board is retired and frozen: a pull request may delete or move files
-there, never add or change one (`ci.yml` job `backlog-freeze`).
+there, never add or change one (`ci.yml`, the "Refuse additions and changes under backlog/" step of `ci-success`).
 
 - A pull request body says how it relates to an issue, on a line of its own: `Closes #N` with a line
   `Evidence: <command and result>` (an `Acceptance evidence` table, header exactly
   `| Issue | AC | AC text | Evidence class | Proof |`, one row for each acceptance criterion of that
   issue, is still accepted in its place), `Refs #N` when it only relates to one, or
   `Task: none, <reason>`. There is no pull request template here on purpose: in this repository it
-  would become the default for every `rknightion` repository.
+  would become the default for every `rknightion` repository. The template that enrolled repositories receive is
+  `docs/ac-evidence/pull_request_template.md`, and the block between its `BEGIN vended` and `END vended` markers must
+  equal `vended/pull-request-block.md` (`scripts/vend/test_pr_template.py` enforces it).
 - A pull request that changes `.github/workflows/` or `.github/actions/` carries no closing keyword:
   write `Task: none, <reason>`, with `Refs #N` beside it if you like.
 - Work is tracked in issues and labels only; no Project is read or written. The queue is the open

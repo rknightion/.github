@@ -6,8 +6,8 @@ name: privacy-sweep (reusable)
 #
 # The sweep is NOT read from the caller's repository. It is checked out from this repository at
 # job.workflow_sha, the commit of this workflow the caller named in `uses:`, together with its
-# default patterns file. The caller's own .github/privacy/patterns.txt and allow.txt are read from the
-# pull request's BASE commit, so a pull request cannot loosen its own sweep through those files. The
+# default patterns file. The caller's own .github/privacy/patterns.txt, allow.txt and exempt.txt are
+# read from the pull request's BASE commit, so a pull request cannot loosen its own sweep through those files. The
 # head checkout supplies only the diff; nothing from it runs. It goes into its own directory (head/) beside
 # the sweep's (judge/), never around it, so nothing the pull request commits (a file or a symlink) can land
 # on or redirect the sweep checkout.
@@ -26,17 +26,15 @@ on:
   workflow_call:
     inputs:
       runs-on:
-        description: "Runner label. Self-hosted callers must also set harden to false."
+        description: "Runner label."
         required: false
         type: string
         default: "ubuntu-latest"
       harden:
-        description: >-
-          Run step-security/harden-runner. MUST be false on a self-hosted runner: it is Enterprise-tier
-          there and needs an agent on the runner host.
+        description: "Deprecated, no effect: step-security/harden-runner is no longer run. Still accepted so callers that pass it keep starting."
         required: false
         type: boolean
-        default: true
+        default: false
       strict-addresses:
         description: "Also report RFC 1918, link-local and CGNAT IPv4 addresses."
         required: false
@@ -53,12 +51,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Harden the runner (audit egress)
-        if: ${{ inputs.harden }}
-        uses: step-security/harden-runner@aebdcf6156ab6691adf63218240e476564a1ed4c # v2.23.0
-        with:
-          egress-policy: audit
-
       - name: Refuse anything but a pull request with well-formed commits
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -113,11 +105,11 @@ jobs:
             echo "::error title=Privacy sweep::the base commit is not in the checkout"
             exit 1
           fi
-          # The repository's own pattern and allow files come from the base commit; a regular file only.
+          # The repository's own pattern, allow and exempt files come from the base commit; a regular file only.
           files="${RUNNER_TEMP}/privacy-base"
           mkdir -p "$files"
           args=(--base "$BASE_SHA" --head "$HEAD_SHA" --no-repo-files)
-          for name in patterns allow; do
+          for name in patterns allow exempt; do
             path=".github/privacy/${name}.txt"
             mode="$(git ls-tree "$BASE_SHA" -- "$path" | cut -d' ' -f1)"
             case "$mode" in
@@ -125,7 +117,7 @@ jobs:
               100644 | 100755) git show "${BASE_SHA}:${path}" > "${files}/${name}.txt" ;;
               *) echo "::error title=Privacy sweep::${path} on the base commit is not a regular file"; exit 1 ;;
             esac
-            if [[ "$name" == patterns ]]; then args+=(--patterns "${files}/patterns.txt"); else args+=(--allow "${files}/allow.txt"); fi
+            args+=("--${name}" "${files}/${name}.txt")
           done
           if [[ "$STRICT_ADDRESSES" == true ]]; then args+=(--strict-addresses); fi
           # -I: the pinned sweep runs isolated from PYTHON* variables and the working directory.

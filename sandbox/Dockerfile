@@ -17,7 +17,7 @@ SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # The fetch stage is thrown away; only the checked downloads below reach the image.
 # hadolint ignore=DL3018
 RUN apk add --no-cache curl jq tar unzip
-COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.13.12 /uv /usr/local/bin/uv
 WORKDIR /work
 RUN mkdir -p /opt/sandbox/bin
 
@@ -39,7 +39,7 @@ RUN set -eu; f="helm-${HELM_VERSION}-linux-arm64.tar.gz"; \
     tar -xzf "$f" linux-arm64/helm; install -m 0755 linux-arm64/helm /opt/sandbox/bin/helm; rm -rf "$f" linux-arm64
 
 # renovate: datasource=github-releases depName=opentofu/opentofu
-ARG TOFU_VERSION=v1.13.10
+ARG TOFU_VERSION=v1.13.11
 RUN set -eu; v="${TOFU_VERSION#v}"; f="tofu_${v}_linux_arm64.tar.gz"; \
     b="https://github.com/opentofu/opentofu/releases/download/v${v}"; \
     curl -fsSLo "$f" "$b/$f"; \
