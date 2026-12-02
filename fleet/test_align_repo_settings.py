@@ -1,13 +1,21 @@
-"""Unit tests for the pure decision logic in align-repo-settings.py.
+"""Offline tests for the fleet settings aligner.
 
   python3 -m unittest discover -s fleet -p 'test_*.py'
 """
 import base64
+import contextlib
+import copy
 import datetime as dt
 import importlib.util
+import io
 import json
 import os
+from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("align", os.path.join(HERE, "align-repo-settings.py"))
@@ -21,6 +29,202 @@ def repo(full, visibility="public", fork=False, archived=False, default_branch="
     owner, name = full.split("/")
     return {"full_name": full, "name": name, "owner": {"login": owner}, "visibility": visibility,
             "fork": fork, "archived": archived, "default_branch": default_branch}
+
+
+class LabelAPI:
+    """A synthetic GitHub repository at the HTTP boundary. Renames retain label IDs and uses."""
+
+    FULL = "example/widget"
+    BASE = f"/repos/{FULL}"
+
+    def __init__(self, labels, items=(), fail_merge=None):
+        self.labels = {label["name"]: dict(label, id=i) for i, label in enumerate(labels, 1)}
+        self.next_id = len(self.labels) + 1
+        self.items = {i: (set(names), state, pr) for i, names, state, pr in items}
+        self.writes = []
+        self.fail_merge = fail_merge
+
+    def call(self, method, url, body=None):
+        p = urlsplit(url)
+        path = p.path
+        if method != "GET":
+            self.writes.append((method, path, body))
+        if method == "GET" and path == "/user/repos":
+            return 200, [repo(self.FULL)], {}
+        if method == "GET" and path == self.BASE:
+            return 200, dict(repo(self.FULL), has_issues=True), {}
+        if method == "GET" and path == f"{self.BASE}/git/trees/HEAD":
+            return 200, {"tree": []}, {}
+        if method == "GET" and path.startswith(f"{self.BASE}/actions/"):
+            return 200, {"max_cache_size_gb": 10, "max_cache_retention_days": 14, "days": 90}, {}
+        labels = f"{self.BASE}/labels"
+        issues = f"{self.BASE}/issues"
+        if path == labels:
+            if method == "GET":
+                rows = list(self.labels.values())
+                if len(rows) > 1 and "page" not in parse_qs(p.query):
+                    next_page = f'<{align.API}{labels}?page=2>; rel="next"'
+                    return 200, copy.deepcopy(rows[:1]), {"Link": next_page}
+                return 200, copy.deepcopy(rows[1:] if "page" in parse_qs(p.query) else rows), {}
+            if method == "POST":
+                self.labels[body["name"]] = dict(body, id=self.next_id)
+                self.next_id += 1
+                return 201, dict(self.labels[body["name"]]), {}
+        if path.startswith(labels + "/"):
+            segment = path[len(labels) + 1:]
+            assert "/" not in segment and " " not in segment, "label name must be one encoded path segment"
+            name = unquote(segment)
+            if method == "PATCH":
+                existing = self.labels.pop(name)
+                new_name = body.get("new_name", name)
+                if new_name in self.labels:
+                    raise AssertionError("rename would overwrite a label")
+                self.labels[new_name] = dict(existing, name=new_name, color=body["color"],
+                                             description=body["description"])
+                for names, _, _ in self.items.values():
+                    if name in names:
+                        names.remove(name)
+                        names.add(new_name)
+                return 200, dict(self.labels[new_name]), {}
+            if method == "DELETE":
+                del self.labels[name]
+                for names, _, _ in self.items.values():
+                    names.discard(name)
+                return 204, None, {}
+        if method == "GET" and path == issues:
+            state = parse_qs(p.query)["state"][0]
+            rows = []
+            for number, (names, item_state, pr) in self.items.items():
+                if state in ("all", item_state):
+                    item = {"number": number, "labels": [{"name": n} for n in names], "state": item_state}
+                    rows.append(dict(item, pull_request={}) if pr else item)
+            return 200, rows, {}
+        if method == "POST" and path.startswith(issues + "/") and path.endswith("/labels"):
+            number = int(path.split("/")[-2])
+            names = self.items[number][0]
+            if number != self.fail_merge:
+                assert set(body["labels"]) <= self.labels.keys()
+                names.update(body["labels"])
+            return 200, [{"name": name} for name in names], {}
+        raise AssertionError(f"unexpected API call {method} {url}")
+
+
+def label(name, color="0e7490", description="Fixture label"):
+    return {"name": name, "color": color, "description": description}
+
+
+class LabelReconciliation(unittest.TestCase):
+    def run_aligner(self, api, labels, *, dry_run=False):
+        standard = {
+            "owners": {"example": {"kind": "user"}},
+            "skip": {"forks": True, "archived": True, "repos": []},
+            "scratch_repos": [],
+            "profiles": {"oss": {"general": {"has_issues": True}, "actions": {
+                "permissions": {}, "workflow": {}, "cache": {
+                    "max_cache_size_gb": 10, "max_cache_retention_days": 14}, "artifact_retention_days": 90}}},
+            "rulesets": {"main_name": "main", "history_name": "history"},
+            "actions_allowlist": {},
+            "labels": labels,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp, "standard.json")
+            config.write_text(json.dumps(standard), encoding="utf-8")
+            args = ["aligner", "--standard", str(config), "--state-dir", tmp, "--no-cache-sweep"]
+            out = io.StringIO()
+            with patch.object(sys, "argv", args + (["--dry-run"] if dry_run else [])), \
+                    patch.dict(os.environ, {"GITHUB_TOKEN": "synthetic"}, clear=True), \
+                    patch.object(align.GitHub, "call", side_effect=api.call), contextlib.redirect_stdout(out):
+                code = align.main()
+        return code, json.loads(out.getvalue()) if out.getvalue() else None
+
+    def test_full_reconcile_and_dry_run_agree_without_dry_run_writes(self):
+        want = [label("area:docs"), label("area:api"), label("ready", "0e8a16", "Ready to pick up"),
+                label("p1"), label("follow-up")]
+        cfg = {"managed": want, "renames": {"old/docs": "area:docs", "old api": "area:api", "P1": "p1"},
+               "keep": ["autorelease: *", "dependencies"], "repo_local": {
+                   LabelAPI.FULL: ["local"], "example/other": ["other-only"]}}
+        original = LabelAPI([label("old/docs"), label("old api"), label("area:api"), label("P1"),
+                             label("ready", "ededed", None), label("autorelease: pending"),
+                             label("dependencies"), label("local"), label("other-only"), label("unused")], [
+            (1, {"old/docs", "local"}, "closed", False),
+            (2, {"old api", "P1"}, "closed", False),
+            (3, {"old api", "dependencies"}, "open", True),
+            (4, {"old api", "area:api"}, "open", False),
+        ])
+        dry, live = copy.deepcopy(original), copy.deepcopy(original)
+        code, preview = self.run_aligner(dry, cfg, dry_run=True)
+        self.assertEqual(code, 0, preview)
+        self.assertEqual(dry.writes, [])
+        self.assertEqual((dry.labels, dry.items), (original.labels, original.items))
+
+        code, applied = self.run_aligner(live, cfg)
+        self.assertEqual(code, 0, applied)
+        self.assertEqual(preview["changes"], applied["changes"])
+        self.assertTrue(preview["dry_run"])
+        self.assertEqual(len(preview["changes"]), len(live.writes))
+        for name in ("old/docs", "old api", "area:api", "p1", "ready", "follow-up", "other-only", "unused"):
+            self.assertTrue(any(name in c["detail"] for c in preview["changes"]), name)
+        self.assertEqual(set(live.labels), {x["name"] for x in want} | {
+            "dependencies", "autorelease: pending", "local"})
+        for desired in want:
+            self.assertEqual({k: live.labels[desired["name"]][k] for k in desired}, desired)
+        for name in ("dependencies", "autorelease: pending", "local", "area:api"):
+            self.assertEqual(live.labels[name], original.labels[name])
+        self.assertEqual(live.labels["area:docs"]["id"], original.labels["old/docs"]["id"])
+        self.assertEqual(live.labels["p1"]["id"], original.labels["P1"]["id"])
+        self.assertEqual({i: names for i, (names, _, _) in live.items.items()}, {
+            1: {"area:docs", "local"}, 2: {"area:api", "p1"}, 3: {"area:api", "dependencies"}, 4: {"area:api"}})
+        live.writes.clear()
+        code, next_run = self.run_aligner(live, cfg)
+        self.assertEqual((code, next_run["changes"], live.writes), (0, [], []))
+
+    def test_unmapped_open_items_and_status_or_area_conflicts_hold_the_source(self):
+        cfg = {"managed": [label(n) for n in ("blocked-upstream", "ready", "area:api", "area:testing", "area:dx")],
+               "renames": {"old vendor": "blocked-upstream", "old cli": "area:dx"}, "keep": [], "repo_local": {}}
+        api = LabelAPI([label(n) for n in ("old vendor", "old cli", "ready", "area:api", "area:testing",
+                                          "unmapped issue", "unmapped pr", "retired")], [
+            (1, {"old vendor", "ready", "unmapped issue"}, "open", False),
+            (2, {"old cli", "area:api", "area:testing"}, "open", False),
+            (3, {"unmapped pr"}, "open", True),
+            (4, {"retired"}, "closed", False),
+        ])
+        code, report = self.run_aligner(api, cfg)
+        self.assertEqual(code, 0, report)
+        self.assertNotIn("retired", api.labels)
+        for name in ("old vendor", "old cli", "unmapped issue", "unmapped pr"):
+            self.assertIn(name, api.labels)
+            self.assertTrue(any(name in f["detail"] for f in report["findings"]))
+        self.assertEqual(api.items[1][0], {"old vendor", "ready", "unmapped issue"})
+        self.assertEqual(api.items[2][0], {"old cli", "area:api", "area:testing"})
+
+    def test_existing_priority_wins_and_unconfirmed_label_add_prevents_deletion(self):
+        cfg = {"managed": [label("p1"), label("p2")], "renames": {"priority:high": "p1"},
+               "keep": [], "repo_local": {}}
+        api = LabelAPI([label("priority:high"), label("p2")], [
+            (1, {"priority:high", "p2"}, "open", False),
+            (2, {"priority:high"}, "open", False),
+        ], fail_merge=2)
+        code, report = self.run_aligner(api, cfg)
+        self.assertEqual(code, 2, report)
+        self.assertEqual(report["errors"][0]["area"], "labels")
+        self.assertIn("priority:high", api.labels)
+        api.fail_merge = None
+        code, report = self.run_aligner(api, cfg)
+        self.assertEqual(code, 0, report)
+        self.assertNotIn("priority:high", api.labels)
+        self.assertEqual(api.items[1][0], {"p2"})
+        self.assertEqual(api.items[2][0], {"p1"})
+
+    def test_unsafe_standard_is_refused_before_accessing_repositories(self):
+        api = LabelAPI([label("untouched")])
+        for cfg in ({"managed": [], "renames": {}, "keep": [], "repo_local": {}},
+                    {"managed": [label("ready")], "renames": {"old": "typo"}, "keep": [], "repo_local": {}},
+                    {"managed": [label("ready")], "renames": {}, "keep": ["read*"], "repo_local": {}}):
+            with self.subTest(cfg=cfg), contextlib.redirect_stderr(io.StringIO()):
+                with patch.object(api, "call", side_effect=AssertionError("unexpected API access")):
+                    code, _ = self.run_aligner(api, cfg)
+                self.assertEqual(code, 2)
+                self.assertEqual(api.writes, [])
 
 
 class Classify(unittest.TestCase):
