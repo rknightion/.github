@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.42.0](https://github.com/rknightion/.github/compare/v1.41.4...v1.42.0) (2026-12-02)
+
+
+### Features
+
+* **python:** publish the shared Python gate contract ([#477](https://github.com/rknightion/.github/issues/477)) ([b569573](https://github.com/rknightion/.github/commit/b56957307551c29a66cc71b619b3b2a6a526e565))
+
 ## [1.41.4](https://github.com/rknightion/.github/compare/v1.41.3...v1.41.4) (2026-12-02)
 
 
