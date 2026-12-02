@@ -23,7 +23,6 @@
   "scratch_repos": [
     "m7kni/backpocket-fixture-alpha",
     "m7kni/backpocket-fixture-beta",
-    "m7kni/cfw-otel-demo",
     "rknightion/backpocket-live-proof"
   ],
   "ungated_repos": [
@@ -554,13 +553,6 @@
         {
           "actor_type": "Integration",
           "actor_id": 3512185,
-          "bypass_mode": "always"
-        }
-      ],
-      "m7kni/factory": [
-        {
-          "actor_type": "Integration",
-          "actor_id": 5526552,
           "bypass_mode": "always"
         }
       ],
