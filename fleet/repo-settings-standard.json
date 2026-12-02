@@ -20,14 +20,9 @@
     "archived": true,
     "repos": []
   },
-  "scratch_repos": [
-    "m7kni/backpocket-fixture-alpha",
-    "m7kni/backpocket-fixture-beta",
-    "rknightion/backpocket-live-proof"
-  ],
+  "scratch_repos": [],
   "ungated_repos": [
     "m7kni/rkps-awsinfra",
-    "m7kni/portina-site",
     "m7kni/agent-docs",
     "m7kni/dmarc-reporties-docs"
   ],
