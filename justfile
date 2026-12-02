@@ -68,6 +68,7 @@ test:
 [group('check')]
 [no-exit-message]
 check-vended:
+    @python3 scripts/vend/vend.py list >/dev/null 2>&1 || { echo 'Invalid vend manifest. Run python3 scripts/vend/vend.py list locally for details.' >&2; exit 1; }
     python3 scripts/vend/check_skills.py
 
 # pin the upstream skills in vended/upstream.lock.json at an upstream commit, then lint

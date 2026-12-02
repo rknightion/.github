@@ -54,6 +54,5 @@
   {"repo": "rknightion/renovate-repair", "grafana_sandbox": true},
   {"repo": "m7kni/gate-runner"},
   {"repo": "m7kni/ci-tools"},
-  {"repo": "m7kni/brewmdm-agent-core"},
   {"repo": "m7kni/design-system"}
 ]}
