@@ -43,8 +43,8 @@ PR_TEMPLATE_DIRS = (".github", "", "docs")
 PR_TEMPLATE_DEFAULT = f".github/{PR_TEMPLATE_NAME}"
 PR_BLOCK_SRC = "pull-request-block.md"
 PR_TEMPLATE_FULL = "docs/ac-evidence/pull_request_template.md"
-# Files copied from vended/privacy/ into .github/privacy/. The per-repo patterns.txt and
-# allow.txt are never written.
+# Files copied from vended/privacy/ into .github/privacy/. The per-repo patterns.txt,
+# allow.txt and exempt.txt are never written.
 PRIVACY_FILES = ("sweep", "identifier-patterns.txt")
 PRIVACY_DEST = ".github/privacy"
 # vended/grafana/Dockerfile becomes .grafana/Dockerfile, the Grafana Assistant sandbox image, in a

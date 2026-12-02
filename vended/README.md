@@ -19,8 +19,8 @@ and `.github/workflows/vend-sync.yml` runs it on every push to `main` that chang
 | `grafana/Dockerfile` | `.grafana/Dockerfile` | Copied byte for byte, only where the manifest entry sets `"grafana_sandbox": true`. It is the Grafana Assistant sandbox image; the root `README.md` says how it is built. The rest of `.grafana/` belongs to the repository. |
 | (none) | `.vended.json` | The record of what was vended: source, ref, commit and a SHA-256 for each managed file. |
 
-The engine never writes `.github/privacy/patterns.txt` or `.github/privacy/allow.txt`; those
-belong to the repository. Line endings of an existing `CONTRIBUTING.md` or `AGENTS.md` are kept.
+The engine never writes `.github/privacy/patterns.txt`, `.github/privacy/allow.txt` or
+`.github/privacy/exempt.txt`; those belong to the repository. Line endings of an existing `CONTRIBUTING.md` or `AGENTS.md` are kept.
 
 Nothing under `.github/workflows/` is vended. The sync token has no `workflows` permission, and a
 repository's callers of the reusable workflows here are written by hand when it migrates.

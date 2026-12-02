@@ -319,7 +319,7 @@ class TestLocalEdits(VendCase):
                      ".github/PULL_REQUEST_TEMPLATE.md", "pull_request_template.md", "docs/Pull_Request_Template.md"):
             self.assertTrue(vend.recordable(good), good)
         for bad in ("README.md", ".github/workflows/ci.yml", ".git/config", ".github/privacy/patterns.txt",
-                    ".github/privacy/allow.txt", ".agents/skills/x", ".agents/skills/Bad_Name/SKILL.md",
+                    ".github/privacy/allow.txt", ".github/privacy/exempt.txt", ".agents/skills/x", ".agents/skills/Bad_Name/SKILL.md",
                     ".agents/other/x", ".claude/skills/x", ".github/other/pull_request_template.md",
                     ".github/pull_request_template.txt", "src/pull_request_template.md"):
             self.assertFalse(vend.recordable(bad), bad)
