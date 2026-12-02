@@ -54,6 +54,11 @@ GRAFANA_DEST = ".grafana"
 # SHA-256 of vended/grafana/Dockerfile at b767c331ae0743b3322984ac41a1ed0c86f94974.
 GRAFANA_LEGACY_DOCKERFILE_SHA256 = "dd2b228027aa332f7728b6f89a478b98e3520c8dee110b10cf6f413dddc6704d"
 
+# Only Python consumers that have adopted the standard opt in to these payloads.
+RUFF_BASE_SRC = "vended/python/ruff.toml"
+RUFF_BASE_DEST = ".github/python/ruff.toml"
+PYTHON_AGENTS_SRC = "vended/python/AGENTS-fragment.md"
+
 AGENTS_BEGIN = "<!-- BEGIN vended: rknightion/.github -->"
 AGENTS_END = "<!-- END vended: rknightion/.github -->"
 FACTS_BEGIN = "<!-- vended:repo-facts:begin -->"
@@ -63,7 +68,15 @@ REPO_RE = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
 SKILL_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 REF_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
-MANIFEST_KEYS = {"repo", "skills", "contributing", "agents_block", "privacy_sweep", "grafana_sandbox", "pr_template"}
+MANIFEST_FLAGS = (
+    "contributing",
+    "agents_block",
+    "privacy_sweep",
+    "grafana_sandbox",
+    "pr_template",
+    "python_standard",
+)
+MANIFEST_KEYS = {"repo", "skills", *MANIFEST_FLAGS}
 
 
 class UsageError(Exception):
@@ -384,7 +397,7 @@ def load_manifest(source: Path) -> dict:
             or not all(isinstance(s, str) and SKILL_RE.match(s) for s in entry["skills"])
         ):
             raise UsageError(f"{path}: {repo}: skills must be a list of skill names")
-        for key in ("contributing", "agents_block", "privacy_sweep", "grafana_sandbox", "pr_template"):
+        for key in MANIFEST_FLAGS:
             if key in entry and not isinstance(entry[key], bool):
                 raise UsageError(f"{path}: {repo}: {key} must be true or false")
     return data
@@ -437,12 +450,12 @@ class UnsafePath(Exception):
 def recordable(rel: str) -> bool:
     """True for a path the engine can own, so a record key outside it is never deleted.
 
-    Skill files under .agents/skills/<name>/, the two vended privacy files, .grafana/Dockerfile,
-    CONTRIBUTING.md, AGENTS.md and a pull request template. The .claude/skills/ links are not recorded; they are found from the skill names.
+    Skill files, the two privacy files, the Grafana Dockerfile, the Ruff base, CONTRIBUTING.md,
+    AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
     """
     if rel in (CONTRIBUTING_PATH, AGENTS_PATH) or rel in {f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES}:
         return True
-    if is_pr_template_path(rel):
+    if rel == RUFF_BASE_DEST or is_pr_template_path(rel):
         return True
     if rel in {f"{GRAFANA_DEST}/{n}" for n in GRAFANA_FILES}:
         return True
@@ -765,6 +778,7 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
     entry = next((e for e in manifest["repos"] if e["repo"].lower() == repo.lower()), None)
     if entry is None:
         raise UsageError(f"{repo} is not enrolled in vended/manifest.json")
+    python_standard = entry.get("python_standard", False)
     skills = available_skills(source)
     if "skills" in entry:
         missing = [s for s in entry["skills"] if s not in skills]
@@ -819,6 +833,11 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
 
     if entry.get("agents_block", True):
         body = (source / "vended" / "AGENTS-block.md").read_text(encoding="utf-8")
+        if python_standard:
+            fragment = source / PYTHON_AGENTS_SRC
+            if not fragment.is_file() or fragment.is_symlink():
+                raise UsageError(f"{repo}: python_standard is set but {PYTHON_AGENTS_SRC} does not exist")
+            body = body.rstrip("\n") + "\n\n" + fragment.read_text(encoding="utf-8")
         guarded(plan_agents, AGENTS_PATH, target, repo, body, recorded, force, plan)
         vended_text[AGENTS_PATH] = to_lf(body)
     elif AGENTS_PATH in recorded:
@@ -855,6 +874,22 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
                 raise UsageError(f"{repo}: grafana_sandbox is set but vended/grafana/{name} does not exist")
             mode = stat.S_IMODE(src.stat().st_mode)
             guarded(plan_whole_file, rel, target, rel, src.read_bytes(), mode, recorded, force, plan)
+
+    if python_standard:
+        src = source / RUFF_BASE_SRC
+        if not src.is_file() or src.is_symlink():
+            raise UsageError(f"{repo}: python_standard is set but {RUFF_BASE_SRC} does not exist")
+        guarded(
+            plan_whole_file,
+            RUFF_BASE_DEST,
+            target,
+            RUFF_BASE_DEST,
+            src.read_bytes(),
+            stat.S_IMODE(src.stat().st_mode),
+            recorded,
+            force,
+            plan,
+        )
 
     # Files vended before and not any more: remove them only when untouched.
     keep_as_is = {CONTRIBUTING_PATH, AGENTS_PATH}

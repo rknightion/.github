@@ -444,6 +444,58 @@ class TestGrafanaSandbox(VendCase):
         for bad in (".grafana/setup.sh", ".grafana/.dockerignore", ".grafana"):
             self.assertFalse(vend.recordable(bad), bad)
 
+
+class TestPythonStandard(VendCase):
+    def setUp(self) -> None:
+        super().setUp()
+        templates = Path(__file__).resolve().parents[2] / "vended" / "python"
+        self.python_templates = self.src / "vended" / "python"
+        self.python_templates.mkdir()
+        for name in ("ruff.toml", "AGENTS-fragment.md"):
+            (self.python_templates / name).write_bytes((templates / name).read_bytes())
+
+    def test_python_standard_opt_in(self) -> None:
+        rel = ".github/python/ruff.toml"
+        config = self.tgt / rel
+        record = self.tgt / ".vended.json"
+        agents = self.tgt / "AGENTS.md"
+        agents.write_text("# Demo\n\nRepository-owned introduction.\n")
+
+        rc, _, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        self.assertFalse(config.exists())
+        self.assertNotIn(rel, json.loads(record.read_text())["files"])
+        baseline = agents.read_text()
+        fragment = (self.python_templates / "AGENTS-fragment.md").read_text()
+        self.assertNotIn(fragment, baseline)
+
+        self.set_manifest([{"repo": "owner/demo", "python_standard": True}])
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        self.assertIn(rel, summary["changed"])
+        self.assertEqual(config.read_bytes(), (self.python_templates / "ruff.toml").read_bytes())
+        self.assertIn(rel, json.loads(record.read_text())["files"])
+        self.assertEqual(agents.read_text(), baseline.replace(vend.AGENTS_END, f"\n{fragment}{vend.AGENTS_END}"))
+
+        self.set_manifest([{"repo": "owner/demo", "python_standard": False}])
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        self.assertIn(rel, summary["removed"])
+        self.assertFalse(config.exists())
+        self.assertNotIn(rel, json.loads(record.read_text())["files"])
+        self.assertEqual(agents.read_text(), baseline)
+
+    def test_python_opt_in_respects_agents_block_opt_out(self) -> None:
+        self.set_manifest([{"repo": "owner/demo", "python_standard": True, "agents_block": False}])
+        agents = self.tgt / "AGENTS.md"
+        agents.write_text("# Repository-owned instructions\n")
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        self.assertIn(".github/python/ruff.toml", summary["changed"])
+        self.assertNotIn("AGENTS.md", summary["changed"])
+        self.assertEqual(agents.read_text(), "# Repository-owned instructions\n")
+
+
 class TestSymlinks(VendCase):
     def test_real_dir_clash_refused(self) -> None:
         own = self.tgt / ".claude/skills/alpha-skill"

@@ -17,6 +17,8 @@ and `.github/workflows/vend-sync.yml` runs it on every push to `main` that chang
 | `privacy/sweep` | `.github/privacy/sweep` | Copied for local runs. CI runs the reusable `privacy-sweep.yml` instead. |
 | `privacy/identifier-patterns.txt` | `.github/privacy/identifier-patterns.txt` | Copied beside the sweep, which reads it as its default patterns. |
 | `grafana/Dockerfile` | `.grafana/Dockerfile` | Copied byte for byte, only where the manifest entry sets `"grafana_sandbox": true`. It is the Grafana Assistant sandbox image; the root `README.md` says how it is built. The rest of `.grafana/` belongs to the repository. |
+| `python/ruff.toml` | `.github/python/ruff.toml` | Copied byte for byte when the manifest entry sets `"python_standard": true`. Consumers extend it from their own Ruff configuration. See the [shared Python standard](../docs/python-standard.md). |
+| `python/AGENTS-fragment.md` | Inside the managed `AGENTS.md` block | Appended only for `"python_standard": true` when `agents_block` is on. Otherwise the shared block is unchanged. |
 | (none) | `.vended.json` | The record of what was vended: source, ref, commit and a SHA-256 for each managed file. |
 
 The engine never writes `.github/privacy/patterns.txt`, `.github/privacy/allow.txt` or
@@ -101,8 +103,9 @@ that cannot be read is a usage error (exit 2).
    ```
 
    Leave out `skills` to get the default set, or list skill names to choose them. A flag left out
-   counts as true, except `grafana_sandbox`, which counts as false: set it to `true` to receive
-   `.grafana/Dockerfile`.
+   counts as true, except `grafana_sandbox` and `python_standard`, which count as false. Opt in to
+   either with `true`. Do not opt in for Python before the [consumer gate](../docs/python-standard.md)
+   is green.
 2. Add the repository to the `repositories` list of the OpenBao permission set for its owner,
    `vend-sync-rknightion`, `vend-sync-m7kni` or `vend-sync-brotek-solutions` (the owner, lowercased). Without it the token cannot reach the repository.
 3. Run the `vend-sync` workflow by hand (`workflow_dispatch`), giving the repository as `repo`.
@@ -136,14 +139,17 @@ record.
 Deleting is not an edit and not an opt-out. A deleted managed file is written again by the next
 sync, an `AGENTS.md` whose block (markers included) was removed gets the block inserted again, and
 a deleted `AGENTS.md` is recreated. To stop receiving a file, opt out in the repository's entry in
-`manifest.json` here: set `contributing`, `agents_block`, `privacy_sweep`, `pr_template` or `grafana_sandbox` to
-`false`, or list only the wanted skills in `skills`. The next sync then leaves `CONTRIBUTING.md` and
-`AGENTS.md` in place for the repository to own, and removes a dropped skill, the privacy files or
-`.grafana/Dockerfile` when they still match the record.
+`manifest.json` here: set the relevant flag to `false`, or list only the wanted skills in `skills`.
+The next sync leaves `CONTRIBUTING.md`, `AGENTS.md` and the pull request template in place for the
+repository to own. It removes a dropped skill, the privacy files, the Grafana Dockerfile or the
+Ruff base when they still match the record. Remove the project's `extend` setting before opting out
+of the Ruff base. If `agents_block` remains on, opting out of `python_standard` also removes the
+Python guidance from the managed block.
 
 The record is trusted only for paths the engine can own: files under `.agents/skills/<name>/`,
 `.github/privacy/sweep`, `.github/privacy/identifier-patterns.txt`, `.grafana/Dockerfile`,
-`CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`, the root or `docs/`. A record naming any other path is a usage error (exit 2). `--force` then treats the
+`.github/python/ruff.toml`, `CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`,
+the root or `docs/`. A record naming any other path is a usage error (exit 2). `--force` then treats the
 record as absent; it never deletes a path outside that set.
 
 ## Running it by hand

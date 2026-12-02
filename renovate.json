@@ -20,8 +20,8 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Track the GoReleaser CLI and just versions pinned as workflow or composite-action input defaults.",
-      "managerFilePatterns": ["/^\\.github/workflows/binaries\\.yml$/", "/^\\.github/workflows/just-check\\.yml$/", "/^\\.github/actions/setup-just/action\\.yml$/"],
+      "description": "Track the GoReleaser CLI, just and uv versions pinned as workflow or composite-action input defaults.",
+      "managerFilePatterns": ["/^\\.github/workflows/binaries\\.yml$/", "/^\\.github/workflows/just-check\\.yml$/", "/^\\.github/actions/setup-just/action\\.yml$/", "/^\\.github/actions/setup-uv/action\\.yml$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+default:\\s*\"(?<currentValue>[^\"]+)\""
       ]
