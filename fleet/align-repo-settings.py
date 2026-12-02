@@ -43,21 +43,20 @@ Safety rules, each one a way this could otherwise break the fleet:
 - Content is never hidden: a wiki with pages, discussions with threads, or
   private issues with open human-authored issues keep their feature on.
 
-- Labels follow the standard. An unmapped label used on any issue or pull
-  request, open or closed, is held for triage. Archived managed labels and
-  blocked migrations involving archived labels are reported, not unarchived.
-- Renaming or removing labels requires --migrate-labels with one --repo and an
-  explicit --standard containing only aliases reviewed for that repository.
-  Where possible a rename preserves the label ID. In a merge the target must
-  be confirmed before the source is deleted.
+- Ordinary passes prune unused labels outside the managed set, keep list and
+  repo-local exceptions. An assignment to any open or closed issue or pull
+  request holds the label. Archived managed labels are reported, not unarchived.
+- Renames and merges require --migrate-labels with one --repo and an explicit
+  --standard containing only aliases reviewed for that repository. Migrations
+  involving archived labels are held. Where possible a rename preserves the
+  label ID. In a merge the target must be confirmed before the source is deleted.
 
 Token: GITHUB_TOKEN, else `gh auth token`. Needs repo administration and
 Actions and Issues write on every repo, plus org administration for the org-level pass.
-Review all label changes and findings in a dry run before applying a migration.
-Use a controlled window with other label writers paused, including automation.
 Label definitions and references are re-read before destructive writes, but
-GitHub does not make the final reads and write atomic. If you cannot exclude
-other writers, leave the source labels in place and do not opt in.
+GitHub does not make the final reads and write atomic. For a migration, review
+all changes and findings in a dry run. If you cannot pause other label writers,
+including automation, do not opt in.
 
   fleet/align-repo-settings.py --dry-run
   fleet/align-repo-settings.py --owner rknightion --dry-run
@@ -144,15 +143,31 @@ class GitHub:
             raise ApiError("GET", path, status, body)
         return status, body
 
-    def paginate(self, path: str, key: str | None = None):
+    def paginate(self, path: str, key: str | None = None, *, require_list: bool = False):
         url, out = API + path, []
+        visited = set()
         while url:
-            status, body, headers = self.call("GET", url)
+            try:
+                status, body, headers = self.call("GET", url)
+            except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                raise ApiError("GET", url, 200, {"message": "unreadable response"}) from e
             if status != 200:
                 raise ApiError("GET", url, status, body)
-            out.extend(body[key] if key else body)
-            m = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link", "") or "")
-            url = m.group(1) if m else None
+            rows = body[key] if key else body
+            links = headers.get("Link", "") or ""
+            m = re.search(r'<([^>]+)>;\s*rel="next"', links)
+            next_url = m.group(1) if m else None
+            if require_list:
+                visited.add(url)
+                # A false empty inventory could authorise a deletion. Refuse malformed pages or links.
+                if not isinstance(rows, list) or (next_url and not rows):
+                    raise ApiError("GET", url, 200, {"message": "invalid inventory page"})
+                if links and not re.fullmatch(r'<[^>]+>;\s*rel="[a-z]+"(?:,\s*<[^>]+>;\s*rel="[a-z]+")*', links):
+                    raise ApiError("GET", url, 200, {"message": "invalid inventory pagination"})
+                if next_url and (not next_url.startswith(API + "/") or next_url in visited):
+                    raise ApiError("GET", url, 200, {"message": "invalid inventory next page"})
+            out.extend(rows)
+            url = next_url
         return out
 
     def write(self, method: str, path: str, body=None, ok=(200, 201, 204), *, retry: bool = True):
@@ -1064,7 +1079,7 @@ class Aligner:
         path = f"{base}/labels"
         current = {}
         seen = set()
-        for label in self.gh.paginate(f"{path}?per_page=100"):
+        for label in self.gh.paginate(f"{path}?per_page=100", require_list=True):
             name = label.get("name") if isinstance(label, dict) else None
             if not label_name_ok(name) or name.casefold() in seen:
                 raise ApiError("GET", path, 200, {"message": "invalid or ambiguous label name; no label writes made"})
@@ -1091,12 +1106,21 @@ class Aligner:
 
         def read_items(endpoint):
             found = {}
-            for item in self.gh.paginate(endpoint):
-                number, state = item["number"], item["state"]
-                if number in found or state not in ("open", "closed"):
+            for item in self.gh.paginate(endpoint, require_list=True):
+                row = item if isinstance(item, dict) else {}
+                number, state, labels = row.get("number"), row.get("state"), row.get("labels")
+                if type(number) is not int or number <= 0 or number in found or state not in ("open", "closed") \
+                        or not isinstance(labels, list):
                     raise ApiError("GET", endpoint, 200, {"message": "ambiguous issue or pull request inventory"})
-                found[number] = ({l["name"] for l in item["labels"]}, state == "open", "pull_request" in item)
+                names = [label.get("name") if isinstance(label, dict) else label for label in labels]
+                if not all(label_name_ok(name) for name in names):
+                    raise ApiError("GET", endpoint, 200, {"message": "invalid issue or pull request label inventory"})
+                found[number] = (set(names), state == "open", "pull_request" in item)
             return found
+
+        def references(name, inventory):
+            folded = name.casefold()
+            return sorted(n for n, (names, _, _) in inventory.items() if any(s.casefold() == folded for s in names))
 
         # Both issues and PRs can carry history, even when no alias is present.
         items = read_items(issue_path) if aliases or extras else {}
@@ -1109,31 +1133,38 @@ class Aligner:
 
         def check_label(name):
             endpoint = label_path(name)
-            status, live = self.gh.get(endpoint, ok=(200, 404))
+            try:
+                status, live = self.gh.get(endpoint, ok=(200, 404))
+            except (json.JSONDecodeError, UnicodeDecodeError) as e:
+                raise ApiError("GET", endpoint, 200, {"message": "unreadable label definition"}) from e
             before = current.get(name)
             if before is None and status == 404:
                 return
             fields = ("id", "name", "color", "description", "archived_at")
             if (before is not None and status == 200 and isinstance(live, dict)
-                    and before.get("name") == name and type(before.get("id")) is int
+                    and before.get("name") == name and type(before.get("id")) is int and type(live.get("id")) is int
+                    and before["id"] > 0 and isinstance(before.get("color"), str)
                     and all(live.get(key) == before.get(key) for key in fields)):
                 return
-            raise ApiError("GET", endpoint, status, {"message": "label definition changed; migration stopped"})
+            raise ApiError("GET", endpoint, status, {"message": "label definition changed or unreadable; label writes stopped"})
 
-        def revalidate(source, target=None):
+        def source_issue_path(source):
+            # A comma cannot be represented in the REST label filter. Do not filter on archived labels.
+            if "," in source or archived(current[source]):
+                return issue_path
+            return issue_path + "&" + urllib.parse.urlencode({"labels": source})
+
+        def revalidate(source, target):
             if self.gh.dry_run:
-                return  # the preview models the planned state without writing it to GitHub
-            # The REST label filter is comma-separated, so it cannot represent a comma in a name.
-            endpoint = issue_path
-            if "," not in source and not archived(current[source]):
-                endpoint += "&" + urllib.parse.urlencode({"labels": source})
+                return  # the migration preview models earlier writes without applying them to GitHub
+            endpoint = source_issue_path(source)
             expected = {n: item for n, item in items.items() if source in item[0]}
             observed = read_items(endpoint)
             fresh = {n: item for n, item in observed.items() if source in item[0]}
             if fresh != expected or (endpoint != issue_path and len(fresh) != len(observed)):
                 raise ApiError("GET", endpoint, 200, {"message": f"{source!r} references changed; migration stopped"})
             # A case-only rename addresses the same GitHub resource, not an absent target.
-            if target is not None and target.casefold() != source.casefold():
+            if target.casefold() != source.casefold():
                 check_label(target)
             check_label(source)
 
@@ -1161,7 +1192,10 @@ class Aligner:
                 self.finding(full, "label-archived", f"{source!r} -> {target!r} involves an archived label; source kept")
                 continue
             if not self.migrate_labels:
-                self.finding(full, "label-migration-held", f"{source!r} -> {target!r} needs scoped approval; source kept")
+                if case_only:  # GitHub treats this as the managed label; never delete it to correct casing.
+                    self.finding(full, "label-migration-held", f"{source!r} -> {target!r} needs scoped approval; source kept")
+                else:
+                    extras.append(source)
                 continue
             refs, add, conflicts = [], [], []
             for number, (names, opened, is_pr) in ordered_items:
@@ -1225,16 +1259,25 @@ class Aligner:
                 body = {"color": want["color"], "description": want["description"]}
                 self.gh.write("PATCH", label_path(name), body)
                 self.change(full, "labels", f"corrected {name!r} -> {body!r}")
-        for name in extras:
-            uses = sorted(n for n, (names, _, _) in items.items() if name in names)
+
+        for name in sorted(extras):
+            uses = references(name, items)
             if uses:
-                self.finding(full, "label-deletion-held", f"unmapped {name!r} still used on issues or pull requests "
-                             + ", ".join(f"#{n}" for n in uses) + "; label kept")
-            elif not self.migrate_labels:
-                self.finding(full, "label-deletion-held", f"unused {name!r} needs scoped approval; label kept")
-            else:
-                revalidate(name)
-                delete(name)
+                numbers = ", ".join(f"#{n}" for n in uses)
+                if name in aliases:
+                    self.finding(full, "label-migration-held", f"{name!r} -> {aliases[name]!r} needs scoped approval; "
+                                 f"source kept on issues or pull requests {numbers}")
+                else:
+                    self.finding(full, "label-deletion-held", f"unmapped {name!r} still used on issues or pull requests "
+                                 f"{numbers}; label kept")
+                continue
+            endpoint = source_issue_path(name)
+            fresh = read_items(endpoint)
+            # Any result from the filtered query is either a new reference or an uncertain read.
+            if (endpoint != issue_path and fresh) or references(name, fresh):
+                raise ApiError("GET", endpoint, 200, {"message": f"{name!r} references changed; label writes stopped"})
+            check_label(name)
+            delete(name)
 
     def align_graphql(self, repo: dict, profile: dict):
         want = profile.get("graphql") or {}
