@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.41.2](https://github.com/rknightion/.github/compare/v1.41.1...v1.41.2) (2026-12-02)
+
+
+### Bug Fixes
+
+* **vend:** reject invalid enrolment before sync ([#471](https://github.com/rknightion/.github/issues/471)) ([4ae9537](https://github.com/rknightion/.github/commit/4ae953764fd57b64211c3f070bdb5a807880c61f))
+* **vend:** tolerate disabled repository auto-merge ([#470](https://github.com/rknightion/.github/issues/470)) ([6bfa6e9](https://github.com/rknightion/.github/commit/6bfa6e931b5c50650aaf659e106dd8126e19a3c7))
+
 ## [1.41.1](https://github.com/rknightion/.github/compare/v1.41.0...v1.41.1) (2026-12-02)
 
 
