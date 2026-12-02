@@ -106,9 +106,11 @@ that cannot be read is a usage error (exit 2).
 2. Add the repository to the `repositories` list of the OpenBao permission set for its owner,
    `vend-sync-rknightion`, `vend-sync-m7kni` or `vend-sync-brotek-solutions` (the owner, lowercased). Without it the token cannot reach the repository.
 3. Run the `vend-sync` workflow by hand (`workflow_dispatch`), giving the repository as `repo`.
-   It opens one pull request from the branch `vend/rknightion-github` and turns on auto-merge.
+   It opens one pull request from the branch `vend/rknightion-github` and turns on auto-merge
+   when the repository allows it. If auto-merge is disabled, the sync succeeds with a warning
+   and leaves the pull request open for a maintainer to merge.
 
-The repository must allow auto-merge and have a ruleset with at least one required status check
+For automatic merging, the repository must allow auto-merge and have a ruleset with at least one required status check
 (every repository migrated to the tracker has both). Without a required check GitHub refuses to arm
 auto-merge on an already mergeable pull request ("clean status"), the sync reports that repository
 as failed, and the pull request waits for a maintainer to merge it.

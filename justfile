@@ -60,9 +60,15 @@ test:
     python3 -m unittest discover -s .github/actions/bao-secret -p 'test_*.py'
     python3 -m unittest discover -s tests -p 'test_*.py'
     node --test scripts/ac-evidence/ac-evidence-check.test.mjs
-    python3 -m unittest discover -s scripts/vend -p 'test_*.py'
+    just vend-test
     python3 -m unittest discover -s scripts/privacy -p 'test_*.py'
     python3 vended/privacy/sweep --self-test
+
+# run vended sync tests (optionally select a test filename with -p)
+[group('check')]
+[no-exit-message]
+vend-test *args:
+    python3 -m unittest discover -s scripts/vend -p 'test_*.py' {{ args }}
 
 # lint the vended skills, contributor guide and AGENTS block
 [group('check')]
