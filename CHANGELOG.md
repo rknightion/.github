@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.41.4](https://github.com/rknightion/.github/compare/v1.41.3...v1.41.4) (2026-12-02)
+
+
+### Bug Fixes
+
+* **vend:** adopt the original Grafana Dockerfile on first sync ([#481](https://github.com/rknightion/.github/issues/481)) ([fb1c8b5](https://github.com/rknightion/.github/commit/fb1c8b5b12a0c233c23cd1e030044c7270f4cdc7))
+
 ## [1.41.3](https://github.com/rknightion/.github/compare/v1.41.2...v1.41.3) (2026-12-02)
 
 
