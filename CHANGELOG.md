@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.41.3](https://github.com/rknightion/.github/compare/v1.41.2...v1.41.3) (2026-12-02)
+
+
+### Bug Fixes
+
+* **vend:** remove retired repositories from the fleet plan ([#479](https://github.com/rknightion/.github/issues/479)) ([ad42100](https://github.com/rknightion/.github/commit/ad421004640898295622ff57d20ad645c995a0f6))
+
+
+### Build & CI
+
+* **deps:** update dependency hashicorp/terraform to v1.17.3 ([#482](https://github.com/rknightion/.github/issues/482)) ([131a850](https://github.com/rknightion/.github/commit/131a850888474b5faa640b9d2c64b97015c559c6))
+
 ## [1.41.2](https://github.com/rknightion/.github/compare/v1.41.1...v1.41.2) (2026-12-02)
 
 
