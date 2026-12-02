@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.41.1](https://github.com/rknightion/.github/compare/v1.41.0...v1.41.1) (2026-12-02)
+
+
+### Bug Fixes
+
+* resync skills after upstream layout split ([#466](https://github.com/rknightion/.github/issues/466)) ([65649da](https://github.com/rknightion/.github/commit/65649da318d6f188d75b6d20cecd3b3d34046d04))
+
 ## [1.41.0](https://github.com/rknightion/.github/compare/v1.40.1...v1.41.0) (2026-12-02)
 
 
