@@ -15,10 +15,12 @@ The tracker working model is `~/repos/agent-docs/docs/github-tracker.md` (mainta
 
 ## Queue
 
-- The queue is the open issues labelled `ready` (`gh issue list --label ready`). The other working
-  labels are `blocked`, `needs-owner`, `p1`, `p2` and `p3`; no Project is read or written.
-- Never queue `needs-owner`, `needs-triage` or `blocked`, the Dependency Dashboard (#3) or the
-  bot-owned Release train status issue (#52).
+- The queue is the open issues labelled `ready` (`gh issue list --label ready`). Use the
+  [fleet label standard](fleet/repo-settings-standard.json) and keep one status per open issue.
+  A run marks a claimed issue `queued` on admission and `in-progress` when work starts. Each
+  claim leaves a comment naming the run or session and the UTC time. No Project is read or written.
+- The bot-owned Dependency Dashboard (#3) and Release train status issue (#52) are not part of the
+  queue, regardless of their labels.
 - Issues are created, labelled, commented on and closed with `gh` (`just tracker` is a thin wrapper
   over it); a close carries a comment with the evidence.
 - A queue row names the issue as `#N`. A legacy board id (`GHC-0001`) resolves with `just issue <ID>`;

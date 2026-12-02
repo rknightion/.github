@@ -1,13 +1,21 @@
-"""Unit tests for the pure decision logic in align-repo-settings.py.
+"""Offline tests for the fleet settings aligner.
 
   python3 -m unittest discover -s fleet -p 'test_*.py'
 """
 import base64
+import contextlib
+import copy
 import datetime as dt
 import importlib.util
+import io
 import json
 import os
+from pathlib import Path
+import sys
+import tempfile
 import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, unquote, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("align", os.path.join(HERE, "align-repo-settings.py"))
@@ -23,6 +31,453 @@ def repo(full, visibility="public", fork=False, archived=False, default_branch="
             "fork": fork, "archived": archived, "default_branch": default_branch}
 
 
+class LabelAPI:
+    """A synthetic GitHub repository at the HTTP boundary. Renames retain label IDs and uses."""
+
+    FULL = "example/widget"
+    BASE = f"/repos/{FULL}"
+
+    def __init__(self, labels, items=(), fail_merge=None):
+        self.labels = {label["name"]: dict(label, id=i) for i, label in enumerate(labels, 1)}
+        self.next_id = len(self.labels) + 1
+        self.items = {i: (set(names), state, pr) for i, names, state, pr in items}
+        self.writes = []
+        self.destructive_retries = []
+        self.fail_merge = fail_merge
+        self.after_inventory = self.after_add = None
+        self.listed_copies = 1
+
+    def call(self, method, url, body=None, *, retry=True):
+        p = urlsplit(url)
+        path = p.path
+        if method != "GET":
+            self.writes.append((method, path, body))
+        if method == "GET" and path == "/user/repos":
+            return 200, [repo(self.FULL)] * self.listed_copies, {}
+        if method == "GET" and path == self.BASE:
+            return 200, dict(repo(self.FULL), has_issues=True), {}
+        if method == "GET" and path == f"{self.BASE}/git/trees/HEAD":
+            return 200, {"tree": []}, {}
+        if method == "GET" and path.startswith(f"{self.BASE}/actions/"):
+            return 200, {"max_cache_size_gb": 10, "max_cache_retention_days": 14, "days": 90}, {}
+        labels = f"{self.BASE}/labels"
+        issues = f"{self.BASE}/issues"
+        if path == labels:
+            if method == "GET":
+                rows = list(self.labels.values())
+                if len(rows) > 1 and "page" not in parse_qs(p.query):
+                    next_page = f'<{align.API}{labels}?page=2>; rel="next"'
+                    return 200, copy.deepcopy(rows[:1]), {"Link": next_page}
+                return 200, copy.deepcopy(rows[1:] if "page" in parse_qs(p.query) else rows), {}
+            if method == "POST":
+                self.labels[body["name"]] = dict(body, id=self.next_id)
+                self.next_id += 1
+                return 201, dict(self.labels[body["name"]]), {}
+        if path.startswith(labels + "/"):
+            segment = path[len(labels) + 1:]
+            assert "/" not in segment and " " not in segment, "label name must be one encoded path segment"
+            name = unquote(segment)
+            if method == "GET":
+                actual = next((l for n, l in self.labels.items() if n.casefold() == name.casefold()), None)
+                return (200, dict(actual), {}) if actual is not None else (404, {"message": "Not Found"}, {})
+            if method == "PATCH":
+                new_name = body.get("new_name", name)
+                if new_name != name:
+                    self.destructive_retries.append(retry)
+                    if new_name in self.labels:
+                        return 422, {"message": "Label name already exists"}, {}
+                existing = self.labels.pop(name)
+                self.labels[new_name] = dict(existing, name=new_name, color=body["color"],
+                                             description=body["description"])
+                for names, _, _ in self.items.values():
+                    if name in names:
+                        names.remove(name)
+                        names.add(new_name)
+                return 200, dict(self.labels[new_name]), {}
+            if method == "DELETE":
+                self.destructive_retries.append(retry)
+                del self.labels[name]
+                for names, _, _ in self.items.values():
+                    names.discard(name)
+                return 204, None, {}
+        if method == "GET" and path == issues:
+            query = parse_qs(p.query)
+            state = query["state"][0]
+            wanted = set(query.get("labels", [""])[0].split(",")) if "labels" in query else set()
+            rows = []
+            for number, (names, item_state, pr) in self.items.items():
+                if state in ("all", item_state) and wanted <= names:
+                    item = {"number": number, "labels": [{"name": n} for n in names], "state": item_state}
+                    rows.append(dict(item, pull_request={}) if pr else item)
+            if len(rows) > 1 and "page" not in query:
+                next_page = f'<{align.API}{issues}?{p.query}&page=2>; rel="next"'
+                return 200, rows[:1], {"Link": next_page}
+            if not wanted and self.after_inventory:
+                callback, self.after_inventory = self.after_inventory, None
+                callback(self)
+            return 200, rows[1:] if "page" in query else rows, {}
+        if method == "POST" and path.startswith(issues + "/") and path.endswith("/labels"):
+            number = int(path.split("/")[-2])
+            names = self.items[number][0]
+            if number != self.fail_merge:
+                assert set(body["labels"]) <= self.labels.keys()
+                names.update(body["labels"])
+            result = [{"name": name} for name in names]
+            if self.after_add:
+                callback, self.after_add = self.after_add, None
+                callback(self)
+            return 200, result, {}
+        raise AssertionError(f"unexpected API call {method} {url}")
+
+
+def label(name, color="0e7490", description="Fixture label"):
+    return {"name": name, "color": color, "description": description}
+
+
+class LabelReconciliation(unittest.TestCase):
+    @staticmethod
+    def standard(labels):
+        return {
+            "owners": {"example": {"kind": "user"}},
+            "skip": {"forks": True, "archived": True, "repos": []},
+            "scratch_repos": [],
+            "profiles": {"oss": {"general": {"has_issues": True}, "actions": {
+                "permissions": {}, "workflow": {}, "cache": {
+                    "max_cache_size_gb": 10, "max_cache_retention_days": 14}, "artifact_retention_days": 90}}},
+            "rulesets": {"main_name": "main", "history_name": "history"},
+            "actions_allowlist": {},
+            "labels": labels,
+        }
+
+    def run_aligner(self, api, labels, *, dry_run=False, migrate=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp, "standard.json")
+            config.write_text(json.dumps(self.standard(labels)), encoding="utf-8")
+            args = ["aligner", "--standard", str(config), "--state-dir", tmp, "--no-cache-sweep"]
+            if migrate:
+                args += ["--migrate-labels", "--repo", api.FULL]
+            out = io.StringIO()
+            with patch.object(sys, "argv", args + (["--dry-run"] if dry_run else [])), \
+                    patch.dict(os.environ, {"GITHUB_TOKEN": "synthetic"}, clear=True), \
+                    patch.object(align.GitHub, "call", side_effect=api.call), contextlib.redirect_stdout(out):
+                code = align.main()
+        return code, json.loads(out.getvalue()) if out.getvalue() else None
+
+    def run_label_migration(self, api, labels):
+        """Exercise the race guard independently of the CLI opt-in."""
+        al = align.Aligner(align.GitHub("synthetic", dry_run=False), self.standard(labels), sweep=False)
+        al.migrate_labels = True
+        with patch.object(align.GitHub, "call", side_effect=api.call):
+            al.guarded(api.FULL, "labels", al.align_labels, repo(api.FULL))
+        return al
+
+    def test_full_reconcile_and_dry_run_agree_without_dry_run_writes(self):
+        want = [label("area:docs"), label("area:api"), label("ready", "0e8a16", "Ready to pick up"),
+                label("p1"), label("follow-up")]
+        cfg = {"managed": want, "renames": {"old/docs": "area:docs", "old api": "area:api", "P1": "p1"},
+               "keep": ["autorelease: *", "dependencies"], "repo_local": {
+                   LabelAPI.FULL: ["local"], "example/other": ["other-only"]}}
+        original = LabelAPI([label("old/docs"), label("old api"), label("area:api"), label("P1"),
+                             label("ready", "ededed", None), label("autorelease: pending"),
+                             label("dependencies"), label("local"), label("other-only"), label("unused")], [
+            (1, {"old/docs", "local"}, "closed", False),
+            (2, {"old api", "P1"}, "closed", False),
+            (3, {"old api", "dependencies"}, "open", True),
+            (4, {"old api", "area:api"}, "open", False),
+        ])
+        dry, live = copy.deepcopy(original), copy.deepcopy(original)
+        code, preview = self.run_aligner(dry, cfg, dry_run=True, migrate=True)
+        self.assertEqual(code, 0, preview)
+        self.assertEqual(dry.writes, [])
+        self.assertEqual((dry.labels, dry.items), (original.labels, original.items))
+
+        code, applied = self.run_aligner(live, cfg, migrate=True)
+        self.assertEqual(code, 0, applied)
+        self.assertEqual(preview["changes"], applied["changes"])
+        self.assertTrue(preview["dry_run"])
+        self.assertEqual(len(preview["changes"]), len(live.writes))
+        self.assertEqual(live.destructive_retries, [False] * 5)
+        for name in ("old/docs", "old api", "area:api", "p1", "ready", "follow-up", "other-only", "unused"):
+            self.assertTrue(any(name in c["detail"] for c in preview["changes"]), name)
+        self.assertEqual(set(live.labels), {x["name"] for x in want} | {
+            "dependencies", "autorelease: pending", "local"})
+        for desired in want:
+            self.assertEqual({k: live.labels[desired["name"]][k] for k in desired}, desired)
+        for name in ("dependencies", "autorelease: pending", "local", "area:api"):
+            self.assertEqual(live.labels[name], original.labels[name])
+        self.assertEqual(live.labels["area:docs"]["id"], original.labels["old/docs"]["id"])
+        self.assertEqual(live.labels["p1"]["id"], original.labels["P1"]["id"])
+        self.assertEqual({i: names for i, (names, _, _) in live.items.items()}, {
+            1: {"area:docs", "local"}, 2: {"area:api", "p1"}, 3: {"area:api", "dependencies"}, 4: {"area:api"}})
+        live.writes.clear()
+        code, next_run = self.run_aligner(live, cfg, migrate=True)
+        self.assertEqual((code, next_run["changes"], live.writes), (0, [], []))
+
+    def test_unmapped_open_and_closed_items_and_conflicts_hold_the_source(self):
+        cfg = {"managed": [label(n) for n in ("blocked-upstream", "ready", "area:api", "area:testing", "area:dx")],
+               "renames": {"old vendor": "blocked-upstream", "old cli": "area:dx"}, "keep": [], "repo_local": {}}
+        api = LabelAPI([label(n) for n in ("old vendor", "old cli", "ready", "area:api", "area:testing",
+                                          "unmapped issue", "unmapped pr", "retired")], [
+            (1, {"old vendor", "ready", "unmapped issue"}, "open", False),
+            (2, {"old cli", "area:api", "area:testing"}, "open", False),
+            (3, {"unmapped pr"}, "open", True),
+            (4, {"retired"}, "closed", False),
+        ])
+        code, report = self.run_aligner(api, cfg, migrate=True)
+        self.assertEqual(code, 0, report)
+        for name in ("old vendor", "old cli", "unmapped issue", "unmapped pr", "retired"):
+            self.assertIn(name, api.labels)
+            self.assertTrue(any(name in f["detail"] for f in report["findings"]))
+        self.assertEqual(api.items[1][0], {"old vendor", "ready", "unmapped issue"})
+        self.assertEqual(api.items[2][0], {"old cli", "area:api", "area:testing"})
+        self.assertEqual(api.items[4][0], {"retired"})
+
+    def test_existing_priority_wins_and_unconfirmed_label_add_prevents_deletion(self):
+        cfg = {"managed": [label("p1"), label("p2")], "renames": {"priority:high": "p1"},
+               "keep": [], "repo_local": {}}
+        api = LabelAPI([label("priority:high"), label("p2")], [
+            (1, {"priority:high", "p2"}, "open", False),
+            (2, {"priority:high"}, "open", False),
+        ], fail_merge=2)
+        code, report = self.run_aligner(api, cfg, migrate=True)
+        self.assertEqual(code, 2, report)
+        self.assertEqual(report["errors"][0]["area"], "labels")
+        self.assertIn("priority:high", api.labels)
+        api.fail_merge = None
+        code, report = self.run_aligner(api, cfg, migrate=True)
+        self.assertEqual(code, 0, report)
+        self.assertNotIn("priority:high", api.labels)
+        self.assertEqual(api.items[1][0], {"p2"})
+        self.assertEqual(api.items[2][0], {"p1"})
+
+    def test_unmapped_closed_issue_and_pr_are_held_without_any_aliases(self):
+        cfg = {"managed": [label("ready")], "renames": {}, "keep": [], "repo_local": {}}
+        api = LabelAPI([label(n) for n in ("ready", "past issue", "past pr")], [
+            (1, {"past issue"}, "closed", False), (2, {"past pr"}, "closed", True),
+        ])
+        code, report = self.run_aligner(api, cfg)
+        self.assertEqual(code, 0, report)
+        self.assertEqual(api.writes, [])
+        self.assertEqual({f["kind"] for f in report["findings"]}, {"label-deletion-held"})
+        for name, number in (("past issue", 1), ("past pr", 2)):
+            self.assertEqual(api.items[number][0], {name})
+            self.assertTrue(any(name in f["detail"] and f"#{number}" in f["detail"] for f in report["findings"]))
+
+    def test_migration_requires_exactly_one_repo_and_an_explicit_standard(self):
+        for options in ([], ["--standard", "reviewed.json"], ["--repo", LabelAPI.FULL],
+                        ["--standard", "reviewed.json", "--repo", "example"],
+                        ["--standard", "reviewed.json", "--repo", LabelAPI.FULL, "--repo", "example/other"],
+                        ["--standard", "reviewed.json", "--repo", LabelAPI.FULL, "--owner", "example"]):
+            with self.subTest(options=options), patch.object(sys, "argv", ["aligner", "--migrate-labels", *options]):
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as error, \
+                        patch.object(align, "token_for", side_effect=AssertionError("unexpected token access")):
+                    align.main()
+                self.assertEqual(error.exception.code, 2)
+                self.assertIn("requires one --repo (owner/name) and an explicit --standard", stderr.getvalue())
+
+    def test_migration_refuses_missing_or_duplicate_repository_coverage(self):
+        cfg = {"managed": [label("ready")], "renames": {}, "keep": [], "repo_local": {}}
+        for copies in (0, 2):
+            with self.subTest(copies=copies):
+                api = LabelAPI([label("unused")])
+                api.listed_copies = copies
+                code, report = self.run_aligner(api, cfg, migrate=True)
+                self.assertEqual(code, 2, report)
+                self.assertEqual(api.writes, [])
+                self.assertIn("needs one eligible repository", report["errors"][0]["error"])
+
+    def test_unscoped_pass_prunes_only_unreferenced_nonstandard_labels(self):
+        cfg = {"managed": [label(n) for n in ("area:api", "p1", "p2", "ready")],
+               "renames": {name: "area:api" for name in ("component", "old api", "bot: waiting", "repo-only")},
+               "keep": ["BOT: *"], "repo_local": {"Example/Widget": ["REPO-ONLY"], "example/other": ["unused"]}}
+        original = LabelAPI([label(n) for n in ("area:api", "component", "old api", "P1", "P2", "unused",
+                                               "bot: waiting", "repo-only", "open issue", "closed issue",
+                                               "open PR", "closed PR")]
+                            + [dict(label("ready"), archived_at="2025-01-01T00:00:00Z")], [
+            (1, {"open issue", "P1"}, "open", False), (2, {"closed issue", "ready"}, "closed", False),
+            (3, {"open PR"}, "open", True), (4, {"closed PR", "component"}, "closed", True),
+        ])
+        dry, live = copy.deepcopy(original), copy.deepcopy(original)
+        code, preview = self.run_aligner(dry, cfg, dry_run=True)
+        self.assertEqual(code, 0, preview)
+        self.assertEqual(dry.writes, [])
+        self.assertEqual((dry.labels, dry.items), (original.labels, original.items))
+
+        with patch.object(live, "call", wraps=live.call) as requests:
+            code, applied = self.run_aligner(live, cfg)
+        self.assertEqual(code, 0, applied)
+        self.assertEqual(preview["changes"], applied["changes"])
+        self.assertEqual(preview["findings"], applied["findings"])
+        self.assertEqual({c["detail"] for c in applied["changes"]}, {"deleted 'old api'", "deleted 'unused'"})
+        self.assertEqual([m for m, _, _ in live.writes], ["DELETE", "DELETE"])
+        self.assertEqual(live.destructive_retries, [False, False])
+        calls = [request.args[:2] for request in requests.call_args_list]
+        for i, (method, path) in enumerate(calls):
+            if method == "DELETE":
+                self.assertEqual(calls[i - 1], ("GET", path))
+                ref_method, ref_url = calls[i - 2]
+                self.assertEqual((ref_method, urlsplit(ref_url).path), ("GET", f"{live.BASE}/issues"))
+                query = parse_qs(urlsplit(ref_url).query)
+                self.assertEqual(query["state"], ["all"])
+                self.assertEqual(query["labels"], [unquote(path.rsplit("/", 1)[1])])
+        self.assertEqual(live.labels, {n: data for n, data in original.labels.items() if n not in {"old api", "unused"}})
+        self.assertEqual(live.items, original.items)
+        details = [f["detail"] for f in applied["findings"]]
+        for name, number in (("open issue", 1), ("closed issue", 2), ("open PR", 3), ("closed PR", 4), ("component", 4)):
+            self.assertTrue(any(repr(name) in d and f"#{number}" in d for d in details), details)
+        for name in ("P1", "P2"):
+            self.assertTrue(any(repr(name) in d and "scoped approval" in d for d in details), details)
+        self.assertTrue(any("'ready'" in d and "archived" in d for d in details), details)
+
+    def test_unscoped_prune_revalidates_references_and_definition_including_dry_run(self):
+        cfg = {"managed": [label("ready")], "renames": {"old api": "ready"}, "keep": [], "repo_local": {}}
+        for dry_run in (False, True):
+            for name, drift in (("old, odd", "new ref"), ("old api", "new ref"), ("stray", "replaced ID"),
+                                ("stray", "metadata changed"), ("stray", "archived"), ("stray", "missing")):
+                with self.subTest(dry_run=dry_run, name=name, drift=drift):
+                    api = LabelAPI([label("ready"), label(name)], [(4, set(), "closed", True)])
+
+                    def change(api):
+                        if drift == "new ref":
+                            api.items[4][0].add(name)
+                        elif drift == "replaced ID":
+                            api.labels[name]["id"] = 99
+                        elif drift == "metadata changed":
+                            api.labels[name]["description"] = "New purpose"
+                        elif drift == "archived":
+                            api.labels[name]["archived_at"] = "2025-01-01T00:00:00Z"
+                        else:
+                            del api.labels[name]
+
+                    api.after_inventory = change
+                    code, report = self.run_aligner(api, cfg, dry_run=dry_run)
+                    self.assertEqual(code, 2, report)
+                    self.assertEqual(api.writes, [])
+                    self.assertEqual(report["changes"], [])
+                    self.assertEqual(report["errors"][0]["area"], "labels")
+                    expected = "references changed" if drift == "new ref" else "label definition changed"
+                    self.assertIn(expected, report["errors"][0]["error"])
+                    if drift == "new ref":
+                        self.assertIn(name, api.items[4][0])
+                    if drift != "missing":
+                        self.assertIn(name, api.labels)
+
+    def test_unscoped_prune_holds_on_uncertain_issue_reads(self):
+        cfg = {"managed": [label("ready")], "renames": {}, "keep": [], "repo_local": {}}
+        for read, result in (
+            ("initial", (200, {}, {})),
+            ("fresh", (403, {"message": "Fixture read failure"}, {})),
+            ("fresh", (200, {}, {})),
+            ("fresh", (200, [{"number": 4, "state": "closed", "labels": None, "pull_request": {}}], {})),
+            ("fresh", (200, [], {"Link": '<broken; rel="next"'})),
+        ):
+            with self.subTest(read=read, result=result):
+                api = LabelAPI([label("ready"), label("stray")])
+                original_call = api.call
+
+                def call(method, url, body=None, *, retry=True):
+                    p = urlsplit(url)
+                    if (method == "GET" and p.path == f"{api.BASE}/issues"
+                            and ("labels" in parse_qs(p.query)) == (read == "fresh")):
+                        return result
+                    return original_call(method, url, body, retry=retry)
+
+                with patch.object(api, "call", side_effect=call):
+                    code, report = self.run_aligner(api, cfg)
+                self.assertEqual(code, 2, report)
+                self.assertEqual(api.writes, [])
+                self.assertEqual(report["changes"], [])
+                self.assertEqual(report["errors"][0]["area"], "labels")
+                self.assertIn("stray", api.labels)
+
+    def test_prune_rechecks_every_ref_including_closed_prs_and_comma_labels(self):
+        cfg = {"managed": [label("ready")], "renames": {}, "keep": [], "repo_local": {}}
+        api = LabelAPI([label("ready"), label("old, odd")], [(4, set(), "closed", True)])
+        api.after_inventory = lambda api: api.items[4][0].add("old, odd")
+        al = self.run_label_migration(api, cfg)
+        self.assertEqual(api.items[4][0], {"old, odd"})
+        self.assertEqual(api.writes, [])
+        self.assertIn("references changed", al.errors[0]["error"])
+
+    def test_rename_rechecks_refs_and_target_absence(self):
+        cfg = {"managed": [label("ready")], "renames": {"old": "ready"}, "keep": [], "repo_local": {}}
+        for drift in ("reopened", "new target"):
+            with self.subTest(drift=drift):
+                api = LabelAPI([label("old")], [(1, {"old"}, "closed", False)])
+
+                def change(api):
+                    if drift == "reopened":
+                        api.items[1] = ({"old"}, "open", False)
+                    else:
+                        api.labels["ready"] = dict(label("ready"), id=99)
+
+                api.after_inventory = change
+                al = self.run_label_migration(api, cfg)
+                self.assertEqual(api.writes, [])
+                self.assertEqual(api.items[1][0], {"old"})
+                self.assertTrue(al.errors, drift)
+
+    def test_merge_rechecks_refs_and_both_ids_after_confirmed_add(self):
+        cfg = {"managed": [label("area:api")], "renames": {"old": "area:api"}, "keep": [], "repo_local": {}}
+        for drift in ("new source use", "lost target use", "replaced source", "replaced target", "archived target"):
+            with self.subTest(drift=drift):
+                api = LabelAPI([label("old"), label("area:api")], [
+                    (1, {"old"}, "open", False), (2, set(), "closed", True),
+                ])
+
+                def change(api):
+                    if drift == "new source use":
+                        api.items[2][0].add("old")
+                    elif drift == "lost target use":
+                        api.items[1][0].remove("area:api")
+                    elif drift == "replaced source":
+                        api.labels["old"]["id"] = 99
+                    elif drift == "replaced target":
+                        api.labels["area:api"]["id"] = 99
+                    else:
+                        api.labels["area:api"]["archived_at"] = "2025-01-01T00:00:00Z"
+
+                api.after_add = change
+                al = self.run_label_migration(api, cfg)
+                self.assertEqual([w[0] for w in api.writes], ["POST"])
+                self.assertIn("old", api.items[1][0])
+                self.assertTrue(al.errors, drift)
+
+    def test_destructive_request_is_not_retried_after_a_timeout(self):
+        gh = align.GitHub("synthetic", dry_run=False)
+        with patch.object(align.urllib.request, "urlopen", side_effect=TimeoutError("fixture")) as request, \
+                patch.object(align.time, "sleep") as delay, self.assertRaises(align.ApiError):
+            gh.write("DELETE", f"{LabelAPI.BASE}/labels/old", retry=False)
+        request.assert_called_once()
+        delay.assert_not_called()
+
+    def test_archived_managed_label_and_archived_rename_are_reported(self):
+        archived = "2025-01-01T00:00:00Z"
+        cfg = {"managed": [label("ready"), label("p1")], "renames": {"old status": "ready"},
+               "keep": [], "repo_local": {}}
+        api = LabelAPI([dict(label("ready"), archived_at=archived), dict(label("P1"), archived_at=archived),
+                        label("old status")], [(1, {"old status", "P1"}, "closed", False)])
+        al = self.run_label_migration(api, cfg)
+        self.assertEqual(api.writes, [])
+        self.assertEqual(api.items[1][0], {"old status", "P1"})
+        self.assertEqual(al.errors, [])
+        findings = [f["detail"] for f in al.findings if f["kind"] == "label-archived"]
+        for name in ("ready", "P1", "old status"):
+            self.assertTrue(any(repr(name) in detail for detail in findings), findings)
+
+    def test_unsafe_standard_is_refused_before_accessing_repositories(self):
+        api = LabelAPI([label("untouched")])
+        for cfg in ({"managed": [], "renames": {}, "keep": [], "repo_local": {}},
+                    {"managed": [label("ready")], "renames": {"old": "typo"}, "keep": [], "repo_local": {}},
+                    {"managed": [label("ready")], "renames": {}, "keep": ["read*"], "repo_local": {}}):
+            with self.subTest(cfg=cfg), contextlib.redirect_stderr(io.StringIO()):
+                with patch.object(api, "call", side_effect=AssertionError("unexpected API access")):
+                    code, _ = self.run_aligner(api, cfg)
+                self.assertEqual(code, 2)
+                self.assertEqual(api.writes, [])
+
+
 class Classify(unittest.TestCase):
     def test_profiles(self):
         plans = {"m7kni": "team", "BroTEK-Solutions": "free"}
@@ -32,7 +487,9 @@ class Classify(unittest.TestCase):
         self.assertEqual(align.classify(repo("rknightion/write-as-rob", "private"), STD, plans), "personal-private")
         self.assertEqual(align.classify(repo("BroTEK-Solutions/coderabbit", "private"), STD, plans),
                          "personal-private")  # Free org: no private rulesets
-        self.assertEqual(align.classify(repo("m7kni/cfw-otel-demo", "private"), STD, plans), "scratch")
+        scratch = "example/scratch"
+        std = dict(STD, owners={"example": {"kind": "org"}}, scratch_repos=[scratch])
+        self.assertEqual(align.classify(repo(scratch, "private"), std, {"example": "team"}), "scratch")
 
     def test_skips_forks_and_archived(self):
         self.assertIsNone(align.classify(repo("rknightion/gcx", fork=True), STD, {}))
@@ -610,9 +1067,8 @@ LISTED = "m7kni/gc-gitsync-m7kni"
 BROKER = {"actor_type": "Integration", "actor_id": 4520356, "bypass_mode": "always"}
 GITSYNC = {"actor_type": "Integration", "actor_id": 3512185, "bypass_mode": "always"}
 OTHER_APP = {"actor_type": "Integration", "actor_id": 999, "bypass_mode": "always"}
-ENGINE = {"actor_type": "Integration", "actor_id": 5526552, "bypass_mode": "always"}
 RENOVATE = {"actor_type": "Integration", "actor_id": 3107245, "bypass_mode": "always"}
-FACTORY, AWSINFRA = "m7kni/factory", "m7kni/rkps-awsinfra"
+AWSINFRA = "m7kni/rkps-awsinfra"
 HISTORY_RULES = {"deletion", "non_fast_forward"}
 
 
@@ -637,10 +1093,11 @@ class TrackerBypassAllow(WithoutTrackerPrBypass):
     A bypass covers a whole ruleset, so the writers may only sit on rulesets without deletion or
     non_fast_forward; those two rules move to a companion ruleset that nobody bypasses."""
 
-    def run_rulesets(self, gh, full, default_branch="main"):
-        al = align.Aligner(gh, STD, sweep=False)
+    def run_rulesets(self, gh, full, default_branch="main", *, std=None):
+        std = STD if std is None else std
+        al = align.Aligner(gh, std, sweep=False)
         al.ci_success_reported = lambda full: False  # gc-gitsync-m7kni has no CI: a base ruleset
-        gate = al.align_rulesets(repo(full, "private", default_branch=default_branch), STD["profiles"]["private"])
+        gate = al.align_rulesets(repo(full, "private", default_branch=default_branch), std["profiles"]["private"])
         return al, gate
 
     def puts_by_id(self, gh):
@@ -793,9 +1250,9 @@ class TrackerBypassAllow(WithoutTrackerPrBypass):
     def test_standard_lists_the_machine_writers(self):
         allow = STD["rulesets"]["tracker_bypass_allow"]
         self.assertEqual(actor_keys(allow[LISTED]), actor_keys([BROKER, GITSYNC]))
-        self.assertEqual(actor_keys(allow[FACTORY]), actor_keys([ENGINE]))
         self.assertEqual(actor_keys(allow[AWSINFRA]), actor_keys([ADMIN, RENOVATE, BROKER]))
         direct = STD["rulesets"]["tracker_bypass_allow_admin"]
+        self.assertNotIn(LISTED, direct)
         self.assertIn(AWSINFRA, direct)
         self.assertEqual(direct, sorted(set(direct)))
         self.assertIn("m7kni/rob-knight-com-site", direct)  # the direct-to-main list
@@ -1034,31 +1491,44 @@ class TrackerBypassAllow(WithoutTrackerPrBypass):
         self.assertLessEqual(HISTORY_RULES, rule_types(put))
 
 
+FACTORY = "example/writer-cutover"
+ENGINE = {"actor_type": "Integration", "actor_id": 1234, "bypass_mode": "always"}
+
+
+def factory_standard():
+    """Keep the historical writer layout independent of live per-repo exceptions."""
+    std = copy.deepcopy(STD)
+    std["owners"]["example"] = {"kind": "org"}
+    std["rulesets"]["tracker_bypass_allow"] = {FACTORY: [dict(ENGINE)]}
+    std["rulesets"]["tracker_bypass_allow_admin"] = []
+    return std
+
+
 def factory_main(bypass=(ADMIN, ENGINE)):
-    """m7kni/factory's live `main`: PR + ci-success + history rules, admin and engine bypass."""
-    rs = tracker_gate(26101867, bypass=bypass)
+    """A pre-cutover gate with history rules, required checks, and admin and engine bypass."""
+    rs = tracker_gate(10, bypass=bypass)
     rs["name"] = "main"
     rs["rules"] += [{"type": "deletion"}, {"type": "non_fast_forward"}]
     return rs
 
 
 def factory_integrity(bypass=(ADMIN,)):
-    rs = history_ruleset(26286216, bypass=bypass)
+    rs = history_ruleset(40, bypass=bypass)
     rs["name"] = "main-integrity"
     return rs
 
 
 class FactoryAndAwsinfra(WithoutTrackerPrBypass):
-    """The two live layouts behind the factory and rkps-awsinfra entries, before and after cutover."""
+    """A synthetic writer cutover and the retained infrastructure writer rulesets."""
     run_rulesets = TrackerBypassAllow.run_rulesets
     puts_by_id = TrackerBypassAllow.puts_by_id
     kinds = TrackerBypassAllow.kinds
 
     def test_factory_adopts_its_integrity_ruleset_as_the_companion(self):
         gh = FakeGH([factory_main(), factory_integrity()], loopmd=LOOPMD)
-        al, _ = self.run_rulesets(gh, FACTORY)
+        al, _ = self.run_rulesets(gh, FACTORY, std=factory_standard())
         writes = [(m, p.rsplit("/", 1)[1], b) for m, p, b in gh.writes if m in ("PUT", "POST")]
-        self.assertEqual([(m, rid) for m, rid, _b in writes], [("PUT", "26286216"), ("PUT", "26101867")])
+        self.assertEqual([(m, rid) for m, rid, _b in writes], [("PUT", "40"), ("PUT", "10")])
         integrity, main = writes[0][2], writes[1][2]
         self.assertEqual(integrity["name"], "main-integrity")    # adopted, not renamed or duplicated
         self.assertEqual(integrity["bypass_actors"], [])          # binds the admin and the engine
@@ -1071,14 +1541,13 @@ class FactoryAndAwsinfra(WithoutTrackerPrBypass):
         main = factory_main(bypass=(ENGINE,))
         main["rules"] = [r for r in main["rules"] if r["type"] not in HISTORY_RULES]
         gh = FakeGH([main, factory_integrity(bypass=())], loopmd=LOOPMD)
-        al, _ = self.run_rulesets(gh, FACTORY)
+        al, _ = self.run_rulesets(gh, FACTORY, std=factory_standard())
         self.assertEqual([w for w in gh.writes if w[0] in ("PUT", "POST")], [])
         self.assertEqual(self.kinds(al), [])
 
     def test_factory_before_cutover_is_untouched(self):
-        gh = FakeGH([factory_main(), factory_integrity()], loopmd="# Loop: factory\ntier: routine\n")
-        al = align.Aligner(gh, STD, sweep=False)
-        al.align_rulesets(repo(FACTORY, "private"), STD["profiles"]["private"])
+        gh = FakeGH([factory_main(), factory_integrity()], loopmd="# Loop: writer cutover\ntier: routine\n")
+        self.run_rulesets(gh, FACTORY, std=factory_standard())
         self.assertEqual([w for w in gh.writes if w[0] in ("PUT", "POST")], [])
 
     def test_awsinfra_main_binds_everyone_and_reports_nothing(self):
@@ -1247,19 +1716,21 @@ class TrackerPrBypass(unittest.TestCase):
 
     def test_factory_engine_and_admin_on_main_history_binds_both(self):
         gh = FakeGH([factory_main(), factory_integrity()], loopmd=LOOPMD)
-        al, _ = self.run_rulesets(gh, FACTORY)
+        al, _ = self.run_rulesets(gh, FACTORY, std=factory_standard())
         puts = self.puts_by_id(gh)
-        self.assertEqual(puts["26286216"]["bypass_actors"], [])
-        self.assertEqual(actor_keys(puts["26101867"]["bypass_actors"]), actor_keys([ENGINE, PR_ADMIN]))
+        self.assertEqual(puts["40"]["bypass_actors"], [])
+        self.assertEqual(actor_keys(puts["10"]["bypass_actors"]), actor_keys([ENGINE, PR_ADMIN]))
         self.assertEqual(self.kinds(al), [])
 
     def test_factory_after_cutover_only_gains_it_and_says_so_exactly(self):
         main = factory_main(bypass=(ENGINE,))
         main["rules"] = [r for r in main["rules"] if r["type"] not in HISTORY_RULES]
         gh = FakeGH([main, factory_integrity(bypass=())], loopmd=LOOPMD)
-        al, _ = self.run_rulesets(gh, FACTORY)
+        al, _ = self.run_rulesets(gh, FACTORY, std=factory_standard())
         (put,) = [b for m, _p, b in gh.writes if m == "PUT"]
         self.assertEqual(actor_keys(put["bypass_actors"]), actor_keys([ENGINE, PR_ADMIN]))
+        self.assertEqual(rule_types(put), {"pull_request", "required_status_checks"})
+        self.assertEqual(self.kinds(al), [])
         (c,) = al.changes
         self.assertIn("admin bypass on pull requests only", c["detail"])
         self.assertNotIn("history rules moved off", c["detail"])  # they were already off

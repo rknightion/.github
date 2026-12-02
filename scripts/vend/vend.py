@@ -51,6 +51,9 @@ PRIVACY_DEST = ".github/privacy"
 # repository whose manifest entry sets grafana_sandbox. Opt-in: the rest of .grafana/ is the repository's.
 GRAFANA_FILES = ("Dockerfile",)
 GRAFANA_DEST = ".grafana"
+# SHA-256 of vended/grafana/Dockerfile at b767c331ae0743b3322984ac41a1ed0c86f94974.
+GRAFANA_LEGACY_DOCKERFILE_SHA256 = "dd2b228027aa332f7728b6f89a478b98e3520c8dee110b10cf6f413dddc6704d"
+
 # Only Python consumers that have adopted the standard opt in to these payloads.
 RUFF_BASE_SRC = "vended/python/ruff.toml"
 RUFF_BASE_DEST = ".github/python/ruff.toml"
@@ -558,11 +561,13 @@ def plan_whole_file(target: Path, rel: str, data: bytes, mode: int, recorded: di
     have = sha256(current)
     if have != want:
         rec = recorded.get(rel)
-        if rec is None:
-            if not force:
+        if rec is None and not force:
+            # Only the Grafana opt-in plans this path. A present record key is never eligible.
+            if rel != f"{GRAFANA_DEST}/Dockerfile" or rel in recorded or have != GRAFANA_LEGACY_DOCKERFILE_SHA256:
                 plan.refuse(rel, "exists and was not vended; move it aside or pass --force")
                 return
-        elif have != rec and not force:
+            plan.notes.append(f"{rel}: adopting an exact copy of the original hub template")
+        elif rec is not None and have != rec and not force:
             plan.refuse(rel, "edited since the last sync; upstream the fix or pass --force")
             return
         plan.writes[rel] = (data, mode)

@@ -329,11 +329,18 @@ class TestGrafanaSandbox(VendCase):
     """vended/grafana/Dockerfile lands at .grafana/Dockerfile, only where the manifest opts in."""
 
     DOCKERFILE = "ARG GRAFANA_BASE_IMAGE\nFROM ${GRAFANA_BASE_IMAGE}\n"
+    LEGACY_FIXTURE = Path(__file__).with_name("fixtures") / "grafana-legacy.Dockerfile"
 
     def setUp(self) -> None:
         super().setUp()
         (self.src / "vended" / "grafana").mkdir()
         (self.src / "vended" / "grafana" / "Dockerfile").write_text(self.DOCKERFILE)
+
+    def put_legacy_copy(self, rel: str = ".grafana/Dockerfile") -> Path:
+        path = self.tgt / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.LEGACY_FIXTURE.read_bytes())
+        return path
 
     def test_not_vended_by_default(self) -> None:
         self.assertEqual(self.run_vend()[0], 0)
@@ -346,6 +353,61 @@ class TestGrafanaSandbox(VendCase):
         self.assertEqual((self.tgt / ".grafana/Dockerfile").read_text(), self.DOCKERFILE)
         self.assertIn(".grafana/Dockerfile", summary["changed"])
         self.assertIn(".grafana/Dockerfile", json.loads((self.tgt / ".vended.json").read_text())["files"])
+
+    def test_first_grafana_sync_adopts_original_hub_copy(self) -> None:
+        self.assertEqual(self.run_vend()[0], 0)  # Other vended files are already recorded.
+        dockerfile = self.put_legacy_copy()
+        self.set_manifest([{"repo": "owner/demo", "grafana_sandbox": True}])
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(summary["changed"], [".grafana/Dockerfile", ".vended.json"])
+        self.assertEqual(summary["removed"], [])
+        self.assertEqual(dockerfile.read_bytes(), self.DOCKERFILE.encode())
+        record = json.loads((self.tgt / ".vended.json").read_text())
+        self.assertEqual(record["files"][".grafana/Dockerfile"], vend.sha256(self.DOCKERFILE.encode()))
+        rc, summary, _ = self.run_vend()
+        self.assertEqual((rc, summary["changed"], summary["removed"]), (0, [], []))
+
+    def test_unknown_unrecorded_dockerfile_is_refused(self) -> None:
+        self.set_manifest([{"repo": "owner/demo", "grafana_sandbox": True}])
+        dockerfile = self.put_legacy_copy()
+        dockerfile.write_bytes(dockerfile.read_bytes() + b"\n")
+        before = self.snapshot()
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 1)
+        self.assertEqual(summary["refused"][0]["path"], ".grafana/Dockerfile")
+        self.assertIn("was not vended", err)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_recorded_dockerfile_replaced_with_legacy_copy_is_refused(self) -> None:
+        self.set_manifest([{"repo": "owner/demo", "grafana_sandbox": True}])
+        self.assertEqual(self.run_vend()[0], 0)
+        self.put_legacy_copy()
+        before = self.snapshot()
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 1)
+        self.assertEqual(summary["refused"][0]["path"], ".grafana/Dockerfile")
+        self.assertIn("edited since the last sync", err)
+        self.assertEqual(self.snapshot(), before)
+
+    def test_legacy_copy_without_opt_in_is_left_alone(self) -> None:
+        dockerfile = self.put_legacy_copy()
+        rc, summary, _ = self.run_vend()
+        self.assertEqual(rc, 0)
+        self.assertNotIn(".grafana/Dockerfile", summary["changed"] + summary["removed"])
+        self.assertEqual(dockerfile.read_bytes(), self.LEGACY_FIXTURE.read_bytes())
+        record = json.loads((self.tgt / ".vended.json").read_text())
+        self.assertNotIn(".grafana/Dockerfile", record["files"])
+
+    def test_legacy_bytes_at_another_vended_path_are_refused(self) -> None:
+        self.set_manifest([{"repo": "owner/demo", "grafana_sandbox": True}])
+        self.put_legacy_copy(".github/privacy/sweep")
+        before = self.snapshot()
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 1)
+        self.assertEqual(summary["refused"][0]["path"], ".github/privacy/sweep")
+        self.assertIn("was not vended", err)
+        self.assertEqual(self.snapshot(), before)
 
     def test_source_change_updates_it(self) -> None:
         self.set_manifest([{"repo": "owner/demo", "grafana_sandbox": True}])
