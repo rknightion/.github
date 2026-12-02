@@ -74,8 +74,26 @@ class UsageError(Exception):
 # Keyed by (skill, path inside the skill); each edit is (exact text, replacement) and the text must
 # occur exactly once, so a resync that moves it fails loudly instead of leaving a dead link.
 SKILL_REWRITES: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
+    # The upstream category directories are flattened in consumer installs.
+    ("audit-tests", "SKILL.md"): (
+        (
+            "[write-tests](../../implement/write-tests/SKILL.md) owns",
+            "[write-tests](../write-tests/SKILL.md) owns",
+        ),
+        (
+            "using [write-tests](../../implement/write-tests/SKILL.md)",
+            "using [write-tests](../write-tests/SKILL.md)",
+        ),
+        (
+            "[write-tests](../../implement/write-tests/SKILL.md).",
+            "[write-tests](../write-tests/SKILL.md).",
+        ),
+    ),
+    ("write-tests", "SKILL.md"): (
+        ("[audit-tests](../../review/audit-tests/SKILL.md)", "[audit-tests](../audit-tests/SKILL.md)"),
+    ),
     # `find-overengineering` is deliberately not vended: these projects have users.
-    ("refactor-clean", "SKILL.md"): (
+    ("refactor-change", "SKILL.md"): (
         (
             " To roll back protective code and migrations\n"
             "  that cost more than they protect, use\n"

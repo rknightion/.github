@@ -44,9 +44,9 @@ There are two kinds of skill under `skills/`:
   recorded in `upstream.lock.json`, with that repository's `LICENSE` beside them. Today they all
   come from [dzhng/skills](https://github.com/dzhng/skills). Never edit one: change the pin with
   `just vend-resync <sha>` (which runs `scripts/vend/resync.py` and then the checker) and review the
-  upstream diff in the pull request. Where upstream text points at something a consumer never
-  receives (today the `find-overengineering` link in `refactor-clean`), the source stays unchanged
-  and `SKILL_REWRITES` in `scripts/vend/vend.py` adjusts the copy written into a consumer. Each edit
+   upstream diff in the pull request. If an upstream skill moves, update its path in the lock
+   before resyncing. `SKILL_REWRITES` in `scripts/vend/vend.py` adjusts links for the consumer's flat
+   skill layout and drops links to skills it does not receive. Each edit
   names the exact text and it must occur exactly once, so a resync that moves it fails `check-vended`
   and a sync instead of leaving a dead link. The lock also pins upstream skills marked `"vend": false`;
   those are not vended to repositories, but the owner's agent homes install the same pin.

@@ -8,7 +8,7 @@
           "sha256": "f35213621fc18c667a4c8b706474ca74ce7fccac48ed8f9064d3aa61812b08b2"
         }
       },
-      "path": "skills/engineering/audit-decisions",
+      "path": "skills/review/audit-decisions",
       "source": "dzhng/skills",
       "vend": true
     },
@@ -19,7 +19,7 @@
           "sha256": "4904d5c24de53f4341fc9d36e87781cad34b2106f3679ede1584bc6ffceba08c"
         }
       },
-      "path": "skills/engineering/audit-performance",
+      "path": "skills/review/audit-performance",
       "source": "dzhng/skills",
       "vend": true
     },
@@ -27,10 +27,10 @@
       "files": {
         "SKILL.md": {
           "mode": "100644",
-          "sha256": "25cf914e1acfcf4b7c5199bc5e38dfe50400c6b7af987fd47142e21d070916b2"
+          "sha256": "20a5551166fa77d34b2b5a7169f77e17c66b5fbaecb0133ed659852796f333ee"
         }
       },
-      "path": "skills/engineering/audit-tests",
+      "path": "skills/review/audit-tests",
       "source": "dzhng/skills",
       "vend": true
     },
@@ -41,7 +41,7 @@
           "sha256": "73da6a4e28275666816dbdd37f52c7bd3324b9b90a298c061b3335604cef3dbd"
         }
       },
-      "path": "skills/engineering/auto-research",
+      "path": "skills/plan/auto-research",
       "source": "dzhng/skills",
       "vend": false
     },
@@ -49,10 +49,10 @@
       "files": {
         "SKILL.md": {
           "mode": "100644",
-          "sha256": "5b7c5de0b735d8788466bc575e8877843c08b1ea02de29fc50fb6124bad03012"
+          "sha256": "fcdd30274aef083dd35ed942cf3eb8cb257e3d6e7c28f4f35bead120446d99a7"
         }
       },
-      "path": "skills/engineering/code-review",
+      "path": "skills/review/code-review",
       "source": "dzhng/skills",
       "vend": false
     },
@@ -63,7 +63,7 @@
           "sha256": "268c996bcc62796e31ca74105929c77907e4b4e1abda3341b9a01b9cd2059004"
         }
       },
-      "path": "skills/engineering/eli5",
+      "path": "skills/review/eli5",
       "source": "dzhng/skills",
       "vend": true
     },
@@ -109,7 +109,7 @@
           "sha256": "ff7cab21490e898903fb708c8bcbadea17815975261bfeaf5abe7cf51dc1e8bf"
         }
       },
-      "path": "skills/engineering/explore-unknowns",
+      "path": "skills/plan/explore-unknowns",
       "source": "dzhng/skills",
       "vend": false
     },
@@ -120,7 +120,7 @@
           "sha256": "3d163c45ef9bf57b7dd5fc75b14ea97056017b6066f8fa86fe5b57e82b1d7654"
         }
       },
-      "path": "skills/engineering/find-overengineering",
+      "path": "skills/review/find-overengineering",
       "source": "dzhng/skills",
       "vend": false
     },
@@ -131,7 +131,7 @@
           "sha256": "3a56d325ba257b86da0c2bfca909369b01b72e7bc7fd9e8a1dcca0c41a1e9f39"
         }
       },
-      "path": "skills/engineering/find-state-machines",
+      "path": "skills/review/find-state-machines",
       "source": "dzhng/skills",
       "vend": true
     },
@@ -142,18 +142,18 @@
           "sha256": "22adfedaef95c943e86fed39253f8c04a74ff50b17034a2c045ac6fe260fc691"
         }
       },
-      "path": "skills/engineering/port-features",
+      "path": "skills/implement/port-features",
       "source": "dzhng/skills",
       "vend": false
     },
-    "refactor-clean": {
+    "refactor-change": {
       "files": {
         "SKILL.md": {
           "mode": "100644",
-          "sha256": "03e70a60e2d83d0c84ce92e8d199935bc8e0aef2bf57ef263aa0da7599c1fd41"
+          "sha256": "fbf199606e5961cd7a4c4b18a5984d1384f6d82fdeb8b1e170c713c78186b8e1"
         }
       },
-      "path": "skills/engineering/refactor-clean",
+      "path": "skills/review/refactor-change",
       "source": "dzhng/skills",
       "vend": true
     },
@@ -161,10 +161,10 @@
       "files": {
         "SKILL.md": {
           "mode": "100644",
-          "sha256": "793308592d5603b83a1aad9a34f710ce808ea074382f096075080e62c4408552"
+          "sha256": "e639e48d08caa258c3aeda4b27de922a1dec31ae84ae2c662890a8154c83dd21"
         }
       },
-      "path": "skills/engineering/review",
+      "path": "skills/review/review",
       "source": "dzhng/skills",
       "vend": false
     },
@@ -175,7 +175,7 @@
           "sha256": "522d8171a7067b20880b17f389009d7aaa8d38ec4ffdc46af9ae4147e5353eb7"
         }
       },
-      "path": "skills/engineering/write-docs",
+      "path": "skills/implement/write-docs",
       "source": "dzhng/skills",
       "vend": true
     },
@@ -194,10 +194,10 @@
       "files": {
         "SKILL.md": {
           "mode": "100644",
-          "sha256": "56a08e2276b2aa64e666ad184f768b53d89668b25da21c3d38ec01dd5779955e"
+          "sha256": "895031a147731b993e366f64a680e516c2884a0213746c5b95e3e601818664f7"
         }
       },
-      "path": "skills/engineering/write-tests",
+      "path": "skills/implement/write-tests",
       "source": "dzhng/skills",
       "vend": true
     }
@@ -206,7 +206,7 @@
     "dzhng/skills": {
       "license_path": "LICENSE",
       "license_sha256": "653bb41fb060605c0e01fd72e6e6be72bffef192e0ab6ae8b0cd4abf9ba8d040",
-      "sha": "828e386301530b406b2fbd6d48136eae75720262",
+      "sha": "c363ed386ec75756d6cbd0a3d0d9e8d4427f3a5a",
       "url": "https://github.com/dzhng/skills.git"
     }
   }

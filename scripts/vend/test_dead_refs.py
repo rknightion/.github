@@ -66,7 +66,7 @@ class TestConsumerWithoutReleasePlease(RealKitCase):
         rc, err = self.vend()
         self.assertEqual(rc, 0, err)
         skills = self.tgt / ".agents" / "skills"
-        text = (skills / "refactor-clean" / "SKILL.md").read_text()
+        text = (skills / "refactor-change" / "SKILL.md").read_text()
         self.assertNotIn("find-overengineering", text)
         vended = {d.name for d in skills.iterdir()}
         for f in skills.rglob("*.md"):
@@ -76,7 +76,7 @@ class TestConsumerWithoutReleasePlease(RealKitCase):
                 self.assertIn(target, vended, f"{f} links {target}")
 
     def test_the_source_skill_stays_pinned(self) -> None:
-        raw = (REAL_VENDED / "skills" / "refactor-clean" / "SKILL.md").read_text()
+        raw = (REAL_VENDED / "skills" / "refactor-change" / "SKILL.md").read_text()
         self.assertIn("(../find-overengineering/SKILL.md)", raw)
 
     def test_the_nine_types_are_the_default_not_a_closed_list(self) -> None:
