@@ -2,7 +2,7 @@
 """Align every owned repo's GitHub settings to fleet/repo-settings-standard.json.
 
 One code path for both uses: a human runs it in waves (--dry-run first), and
-n8n runs it on a schedule. It prints one JSON report on stdout and exits:
+the scheduled job runs the same script. It prints one JSON report on stdout and exits:
   0  run completed (changes may or may not have been made; read the report)
   2  one or more API errors; the report lists them
 
@@ -43,8 +43,14 @@ Safety rules, each one a way this could otherwise break the fleet:
 - Content is never hidden: a wiki with pages, discussions with threads, or
   private issues with open human-authored issues keep their feature on.
 
+- Labels follow the standard. A mapped label is renamed in place where possible;
+  when its target already exists, the target is added before deleting the old
+  label. Unmapped labels still on open issues or pull requests are reported and
+  held for triage, not deleted.
+
 Token: GITHUB_TOKEN, else `gh auth token`. Needs repo administration and
-actions write on every repo, plus org administration for the org-level pass.
+Actions and Issues write on every repo, plus org administration for the org-level pass.
+Review the dry-run report and resolve held labels before a first live run.
 
   fleet/align-repo-settings.py --dry-run
   fleet/align-repo-settings.py --owner rknightion --dry-run
@@ -465,10 +471,62 @@ ALLOW_BYPASS_MODES = ("always", "pull_request")
 
 
 RELEASE_PLEASE_CONFIGS = ("release-please-config.json", ".release-please-config.json")
+LABEL_STATUSES = {"needs-triage", "ready", "queued", "in-progress", "blocked", "blocked-upstream", "needs-owner"}
+LABEL_PRIORITIES = {"p1", "p2", "p3"}
+
+
+def label_name_ok(name) -> bool:
+    # Dot segments must not become a DELETE on a parent URL. Names may otherwise contain / or spaces.
+    return isinstance(name, str) and bool(name) and name == name.strip() and name not in (".", "..") \
+        and not any(ord(c) < 32 or ord(c) == 127 for c in name)
+
+
+def validate_label_standard(cfg, owners: dict) -> None:
+    if not isinstance(cfg, dict) or set(cfg) != {"managed", "renames", "keep", "repo_local"}:
+        raise ValueError("labels needs exactly managed, renames, keep and repo_local")
+    managed = cfg["managed"]
+    if not isinstance(managed, list) or not managed:
+        raise ValueError("labels.managed must be a non-empty list")
+    names: dict[str, str] = {}
+    for label in managed:
+        if not isinstance(label, dict) or set(label) != {"name", "color", "description"} \
+                or not label_name_ok(label["name"]) or not isinstance(label["color"], str) \
+                or not re.fullmatch(r"[0-9a-fA-F]{6}", label["color"]) \
+                or not isinstance(label["description"], str) or len(label["description"]) > 100:
+            raise ValueError("labels.managed entries need a name, a six-digit hex color and a short description")
+        name = label["name"]
+        if name.casefold() in names:
+            raise ValueError(f"labels.managed repeats {name!r} (case-insensitive)")
+        names[name.casefold()] = name
+    renames = cfg["renames"]
+    if not isinstance(renames, dict) or any(
+        not label_name_ok(source) or not label_name_ok(target) or names.get(target.casefold()) != target
+        or names.get(source.casefold(), target) != target or source == target for source, target in renames.items()
+    ):
+        raise ValueError("labels.renames must map legacy names to managed names without moving managed labels")
+    keep = cfg["keep"]
+    if not isinstance(keep, list) or not all(label_name_ok(p) for p in keep):
+        raise ValueError("labels.keep must be a list of label names or globs")
+    if any(fnmatch.fnmatchcase(name, p.casefold()) for name in names for p in keep):
+        raise ValueError("labels.keep must not match managed labels")
+    repo_local = cfg["repo_local"]
+    if not isinstance(repo_local, dict):
+        raise ValueError("labels.repo_local must be an object of owner/repo -> label list")
+    owners_folded = {o.casefold() for o in owners}
+    repos_seen = set()
+    for full, local in repo_local.items():
+        if not isinstance(full, str) or not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", full) \
+                or full.split("/")[0].casefold() not in owners_folded or full.casefold() in repos_seen:
+            raise ValueError("labels.repo_local keys must be unique owner/repo names under configured owners")
+        if not isinstance(local, list) or not all(label_name_ok(n) and n.casefold() not in names for n in local):
+            raise ValueError(f"labels.repo_local[{full!r}] must list only names outside the managed set")
+        repos_seen.add(full.casefold())
 
 
 def validate_standard(std: dict) -> None:
     """Reject malformed per-repository settings before reading or writing any repository."""
+    if "labels" in std:  # Older custom standards opt out by omitting the entire block.
+        validate_label_standard(std["labels"], std["owners"])
     required = std.get("required_check") or {}
     if "expansion" in required:
         raise ValueError("required_check.expansion was replaced by required_check.metadata")
@@ -987,6 +1045,127 @@ class Aligner:
             for k, v in diff.items():
                 self.change(full, "general", f"{k}: {repo.get(k)} -> {v}")
 
+    def align_labels(self, repo: dict):
+        cfg = self.std["labels"]
+        full = repo["full_name"]
+        base = f"/repos/{full}"
+        path = f"{base}/labels"
+        current = {}
+        seen = set()
+        for label in self.gh.paginate(f"{path}?per_page=100"):
+            name = label.get("name") if isinstance(label, dict) else None
+            if not label_name_ok(name) or name.casefold() in seen:
+                raise ApiError("GET", path, 200, {"message": "invalid or ambiguous label name; no label writes made"})
+            seen.add(name.casefold())
+            current[name] = label
+        managed = {label["name"]: label for label in cfg["managed"]}
+        canonical = {name.casefold(): name for name in managed}
+        local = next((names for key, names in cfg["repo_local"].items() if key.casefold() == full.casefold()), [])
+        keep = [p.casefold() for p in cfg["keep"]]
+        local = {n.casefold() for n in local}
+        aliases = {}
+        extras = []
+        for name in sorted(current.keys() - managed.keys()):
+            folded = name.casefold()
+            if folded in local or any(fnmatch.fnmatchcase(folded, p) for p in keep):
+                continue
+            target = canonical.get(folded) or cfg["renames"].get(name)
+            if target:
+                aliases[name] = target
+            else:
+                extras.append(name)
+
+        # Snapshot all pages before writing. The issues endpoint includes pull requests.
+        # Need closed history only when migrating an alias; otherwise check open uses for pruning.
+        items = {}
+        if aliases or extras:
+            state = "all" if aliases else "open"
+            items = {item["number"]: ({l["name"] for l in item["labels"]}, item["state"] == "open",
+                                      "pull_request" in item)
+                     for item in self.gh.paginate(f"{base}/issues?state={state}&per_page=100&direction=asc")}
+
+        def label_path(name):
+            return f"{path}/{urllib.parse.quote(name, safe='')}"
+
+        def create(name):
+            self.gh.write("POST", path, managed[name])
+            current[name] = managed[name]
+            self.change(full, "labels", f"created {managed[name]!r}")
+
+        def delete(name):
+            self.gh.write("DELETE", label_path(name))
+            self.change(full, "labels", f"deleted {name!r}")
+
+        # Case-only corrections first; thereafter canonical priorities win over imported ones.
+        def alias_order(pair):
+            source, target = pair
+            return source.casefold() != target.casefold(), target, source
+
+        areas = {name for name in managed if name.startswith("area:")}
+        ordered_items = sorted(items.items())
+        for source, target in sorted(aliases.items(), key=alias_order):
+            case_only = source.casefold() == target.casefold()
+            refs, add, conflicts = [], [], []
+            for number, (names, opened, is_pr) in ordered_items:
+                if source not in names:
+                    continue
+                refs.append(number)
+                if target in names:
+                    continue
+                if not case_only:
+                    if target in LABEL_PRIORITIES and names & LABEL_PRIORITIES:
+                        continue  # don't replace an already assigned standard priority
+                    if opened and not is_pr and (
+                        (target in LABEL_STATUSES and names & LABEL_STATUSES)
+                        or (target in areas and len(names & areas) >= 2)
+                    ):
+                        conflicts.append(number)
+                        continue
+                add.append(number)
+            if conflicts:
+                self.finding(full, "label-migration-held", f"{source!r} -> {target!r} needs triage on "
+                             + ", ".join(f"#{n}" for n in conflicts) + "; source kept")
+                continue
+            want = managed[target]
+            if target not in current and len(add) == len(refs):
+                self.gh.write("PATCH", label_path(source), {"new_name": target, "color": want["color"],
+                                                              "description": want["description"]})
+                current[target] = want
+                self.change(full, "labels", f"renamed {source!r} -> {want!r}")
+            else:
+                if target not in current:
+                    create(target)
+                for number in add:
+                    endpoint = f"{base}/issues/{number}/labels"
+                    applied = self.gh.write("POST", endpoint, {"labels": [target]})
+                    if not self.gh.dry_run and not (isinstance(applied, list) and any(
+                        isinstance(label, dict) and label.get("name") == target for label in applied
+                    )):
+                        raise ApiError("POST", endpoint, 200, {"message": "target label not applied; source kept"})
+                    self.change(full, "labels", f"added {target!r} to #{number} before removing {source!r}")
+                delete(source)
+            for number in refs:
+                items[number][0].discard(source)
+            for number in add:
+                items[number][0].add(target)
+
+        for name, want in managed.items():
+            if name not in current:
+                create(name)
+                continue
+            label = current[name]
+            if label["color"].lower() != want["color"].lower() or (label.get("description") or "") != want["description"]:
+                body = {"color": want["color"], "description": want["description"]}
+                self.gh.write("PATCH", label_path(name), body)
+                self.change(full, "labels", f"corrected {name!r} -> {body!r}")
+        for name in extras:
+            open_uses = sorted(n for n, (names, opened, _) in items.items() if opened and name in names)
+            if open_uses:
+                self.finding(full, "label-deletion-held", f"unmapped {name!r} still used on open items "
+                             + ", ".join(f"#{n}" for n in open_uses) + "; label kept")
+            else:
+                delete(name)
+
     def align_graphql(self, repo: dict, profile: dict):
         want = profile.get("graphql") or {}
         if not want:
@@ -1365,6 +1544,8 @@ class Aligner:
         full, profile = repo["full_name"], self.std["profiles"][profile_name]
         self.guarded(full, "general", self.align_general, repo, profile)
         self.guarded(full, "general", self.align_graphql, repo, profile)
+        if "labels" in self.std:
+            self.guarded(full, "labels", self.align_labels, repo)
         self.guarded(full, "actions", self.align_actions, repo, profile)
         self.guarded(full, "security", self.align_security, repo, profile)
         try:
@@ -1456,8 +1637,9 @@ def token_for(owner: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--standard", default=os.path.join(HERE, "repo-settings-standard.json"))
-    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--standard", default=os.path.join(HERE, "repo-settings-standard.json"),
+                    help="read a complete standard from this path (including any repo-local label exceptions)")
+    ap.add_argument("--dry-run", action="store_true", help="report changes without writing to GitHub")
     ap.add_argument("--owner", action="append", help="limit to an owner (repeatable)")
     ap.add_argument("--repo", action="append", help="limit to owner/name (repeatable)")
     ap.add_argument("--no-org", action="store_true", help="skip the org-level pass")
