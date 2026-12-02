@@ -38,6 +38,16 @@ enable_auto_merge() {
 
 # Stage the sync's changes in the current repository.
 stage_changes() {
+  local summary="${1:-}" ruff_base='.github/python/ruff.toml' ruff_changed
+  if [ -n "${summary}" ]; then
+    ruff_changed="$(jq -r --arg path "${ruff_base}" '(.changed | index($path)) != null' "${summary}")"
+    if [ "${ruff_changed}" = true ]; then
+      # A restored ignored base can be the only change and would be hidden from git status.
+      git add -f -- "${ruff_base}"
+    fi
+  fi
+  if [ -z "$(git status --porcelain)" ]; then return 0; fi
+
   # -f: a repository that gitignores .claude/, .vended.json or .github/privacy/ must still
   # commit the vended skill links, the record and the sweep. The clone is fresh, so nothing
   # else ignored is in the tree to be swept up with them.
@@ -79,12 +89,11 @@ main() {
     exit 1
   fi
 
-  if [ -z "$(git status --porcelain)" ]; then
+  stage_changes "${work}/summary.json"
+  if git diff --cached --quiet; then
     echo "${repo}: already current, nothing to push"
     exit 0
   fi
-
-  stage_changes
   git -c user.name="${BOT_NAME}" -c user.email="${BOT_EMAIL}" -c commit.gpgsign=false \
     commit --quiet -m "${title}"
 

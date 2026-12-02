@@ -139,6 +139,7 @@ Add the badge to the repo README:
 | Action | Purpose |
 |---|---|
 | `setup-just` | Install a pinned `just`. Use inside your own job when `just-check.yml` is too rigid (matrices, toolchain caching, extra steps). |
+| `setup-uv` | Install pinned uv with a lockfile-keyed cache. See the [shared Python standard](docs/python-standard.md) for opt-in vending and the consumer gate. |
 | `broker-token` | Mint a short-lived, permission-scoped GitHub App installation token from the OpenBao broker. |
 | `bao-secret` | Read a KV v2 secret from OpenBao into masked env vars. |
 | `next-rc-tag` | Compute the next `vX.Y.Z-rc.N` tag for a pending release-please version. |

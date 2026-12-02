@@ -133,6 +133,34 @@ class SyncRepoTest(unittest.TestCase):
                                 check=True, timeout=60).stdout.split()
         self.assertEqual(sorted(staged), sorted([".gitignore", ".claude/skills/demo", *vended]))
 
+    def test_staging_force_adds_only_the_planned_ignored_ruff_base(self) -> None:
+        repo = Path(self.tmp.name) / "target"
+        repo.mkdir()
+        git = ["git", "-C", str(repo)]
+        subprocess.run([*git, "init", "-q"], check=True, timeout=60)
+        (repo / ".git/info/exclude").write_text("/.github/python/\n")
+        rel = ".github/python/ruff.toml"
+        (repo / rel).parent.mkdir(parents=True)
+        (repo / rel).write_text("line-length = 100\n")
+        (repo / f"{rel}.extra").write_text("Repository-owned file.\n")
+        status = subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True,
+                                check=True, timeout=60).stdout
+        self.assertEqual(status, "")
+        summary = Path(self.tmp.name) / "summary.json"
+
+        for changed, expected in (([], []), ([rel], [rel])):
+            with self.subTest(changed=changed):
+                summary.write_text(json.dumps({"changed": changed, "removed": []}))
+                done = subprocess.run(
+                    ["bash", "-c", 'source "$1"; cd "$2"; stage_changes "$3"',
+                     "bash", str(SCRIPT), str(repo), str(summary)],
+                    env=self.env, capture_output=True, text=True, check=False, timeout=60,
+                )
+                self.assertEqual(done.returncode, 0, done.stderr)
+                staged = subprocess.run([*git, "diff", "--cached", "--name-only"], capture_output=True,
+                                        text=True, check=True, timeout=60).stdout.splitlines()
+                self.assertEqual(staged, expected)
+
 
 if __name__ == "__main__":
     unittest.main()
