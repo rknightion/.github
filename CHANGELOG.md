@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.41.0](https://github.com/rknightion/.github/compare/v1.40.1...v1.41.0) (2026-12-02)
+
+
+### Features
+
+* **privacy-sweep:** let a repository exempt one vendored public file ([#462](https://github.com/rknightion/.github/issues/462)) ([28bdd49](https://github.com/rknightion/.github/commit/28bdd491afa7dcfdc9ee5315efa61ebddcb16326))
+
+
+### Build & CI
+
+* **deps:** update actions/setup-node action to v7.2.0 ([#460](https://github.com/rknightion/.github/issues/460)) ([9cd6530](https://github.com/rknightion/.github/commit/9cd6530efe57d411128ee442d718fa70b07bae64))
+
 ## [1.40.1](https://github.com/rknightion/.github/compare/v1.40.0...v1.40.1) (2026-12-02)
 
 
