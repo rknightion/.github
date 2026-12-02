@@ -133,7 +133,7 @@ failing run.
   headers, consumer mailbox domains and the repository's own patterns. The path is relative to the
   repository root and compared exactly, with no globs and no directories. A renamed or copied file is a
   different path. There is no class that switches off a whole file or all patterns. An unknown class, a
-  path outside that form or a path listed twice stops the sweep with exit 2, so a bad entry on the base
+  path outside that form, a carriage return anywhere but before a newline or a path listed twice stops the sweep with exit 2, so a bad entry on the base
   branch fails every pull request until it is fixed.
 
   Exemptions apply to branch and staged sweeps, not to `--files`, and not to the finding on a file name.

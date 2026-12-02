@@ -41,7 +41,8 @@ email, address and public-pem (the pattern finding on a PEM header, only when th
 CERTIFICATE or an X509 CRL). Every other rule still applies to the file, and a private key header is
 still reported. PATH is relative to the repository root and is compared exactly: no globs and no
 directories. Exemptions apply to branch and staged sweeps only, never to --files or to the finding on a
-file name. An entry in any other form, or a path listed twice, refuses (exit 2).
+file name. An entry in any other form, a carriage return anywhere but before a newline, or a path listed
+twice, refuses (exit 2).
 
 --no-repo-files ignores the repository's .github/privacy/ files; CI passes it with the base
 commit's copies so a pull request cannot loosen its own sweep.
@@ -294,12 +295,14 @@ def load_exempt(path):
     An entry switches rules off, so nothing is guessed or skipped: see the module docstring.
     """
     try:
-        lines = Path(path).read_text(encoding="utf-8").split("\n")
+        # Bytes, not read_text: universal newlines would turn a lone carriage return into a line break.
+        text = Path(path).read_bytes().decode("utf-8")
     except (OSError, UnicodeDecodeError) as unreadable:
         raise CannotSweep(f"the exempt file {path} cannot be read ({type(unreadable).__name__})") from None
     entries = {}
-    for number, line in enumerate(lines, 1):
-        line = line.removesuffix("\r")
+    for number, line in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
+        if "\r" in line:  # checked before comments: one visible line must not hide a second one
+            raise CannotSweep(f"line {number} of the exempt file {path} holds a carriage return that does not end it")
         if not line.strip() or line.startswith("#"):
             continue
         listed, _, target = line.partition(" ")

@@ -803,6 +803,33 @@ class ExemptTest(unittest.TestCase):
                 self.assertEqual((code, out), (2, ""), err)
                 self.assertIn("exempt", err)
 
+    def test_a_carriage_return_inside_a_line_cannot_sweep(self):
+        cr, lf = bytes([13]), bytes([10])
+        entry = (ALL_CLASSES + " " + SPEC).encode()
+        bad = {
+            "a second entry": entry + cr + b"address other" + lf,
+            "after a comment": b"# note" + cr + entry + lf,
+            "before CRLF": entry + cr + cr + lf,
+            "at the end of the file": entry + cr,
+        }
+        self.add("notes.md", "a plain line" + chr(10))
+        (self.repo.path / EXEMPT).parent.mkdir(parents=True)
+        for label, data in bad.items():
+            with self.subTest(label):
+                self.repo.write(EXEMPT, data)
+                code, out, err = self.branch_sweep()
+                self.assertEqual((code, out), (2, ""), err)
+                self.assertIn("carriage return", err)
+
+    def test_public_pem_covers_only_a_match_of_the_pem_opening(self):
+        # A repository pattern that starts on a certificate header but matches other text than the PEM
+        # opening. The portable syntax has no space, so such a match can only be shorter, never longer.
+        self.repo.write(".github/privacy/patterns.txt", "-----BEG" + chr(10))
+        self.repo.commit("patterns")
+        self.exempt_on_base("public-pem " + SPEC + chr(10))
+        self.add(SPEC, CERTIFICATE + chr(10))
+        self.assertEqual(self.rules(self.branch_sweep()), ["pattern:patterns.txt:1"])
+
     def test_a_malformed_entry_on_the_base_fails_ci(self):
         self.exempt_on_base("all " + SPEC + "\n")
         self.add("notes.md", "a plain line\n")
