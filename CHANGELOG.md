@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.42.1](https://github.com/rknightion/.github/compare/v1.42.0...v1.42.1) (2026-12-03)
+
+
+### Miscellaneous
+
+* **vend:** enrol the first two verified Python canaries ([#490](https://github.com/rknightion/.github/issues/490)) ([9cbab96](https://github.com/rknightion/.github/commit/9cbab96dea942b937df78a54b1ef12fc92bba85a))
+* **vend:** enrol the verified Poly Lens Python canary ([#493](https://github.com/rknightion/.github/issues/493)) ([e8b3bca](https://github.com/rknightion/.github/commit/e8b3bca48185d4f93678d4124fe1a7d1d1212e1b))
+* **vend:** enrol the verified Sagemcom Python pilot ([#492](https://github.com/rknightion/.github/issues/492)) ([2b3258e](https://github.com/rknightion/.github/commit/2b3258e03f81b87077705b70816c4508668234a7))
+
 ## [1.42.0](https://github.com/rknightion/.github/compare/v1.41.4...v1.42.0) (2026-12-02)
 
 
