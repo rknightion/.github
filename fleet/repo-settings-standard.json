@@ -259,7 +259,6 @@
       "m7kni/factory": ["engine"],
       "m7kni/m7kni-net-site": ["fleet"],
       "m7kni/rkps-awsinfra": ["fleet", "portina-platform", "realism"],
-      "m7kni/synthkit-hosted": ["fleet", "operator", "portal", "seam"],
       "rknightion/.github": ["fleet"],
       "rknightion/cf2otel": ["parity", "seam"],
       "rknightion/grafana-cloud-org-insights": ["parity"],
