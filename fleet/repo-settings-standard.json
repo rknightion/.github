@@ -143,6 +143,8 @@
       "e2e": "area:testing",
       "enrich": "area:data",
       "enrichment": "area:data",
+      "feature": "enhancement",
+      "feature-request": "enhancement",
       "fixtures": "area:testing",
       "followup": "follow-up",
       "followup-v1": "follow-up",
@@ -156,6 +158,7 @@
       "infrastructure": "area:infra",
       "integration": "area:integrations",
       "integrations": "area:integrations",
+      "kind/feature": "enhancement",
       "later": "needs-triage",
       "log-streaming": "area:observability",
       "logs": "area:observability",
@@ -243,6 +246,21 @@
         "unit:alloy", "unit:arcane", "unit:grafana-irm", "unit:grafana-pdc", "unit:ntp",
         "unit:openbao-secrets", "unit:poly-phone", "unit:repo", "unit:sm-shared", "unit:traefik"
       ],
+      "m7kni/agents": [
+        "agent-docs", "agent-files", "agent-history", "agent-skills", "agent-workflows", "loop-pi", "policy"
+      ],
+      "m7kni/brewmdm-control-plane": [
+        "ade", "ddm", "enrollment", "fleet", "mdm", "parity", "policy", "production-worker"
+      ],
+      "m7kni/brewmdm-environments": ["mdm"],
+      "m7kni/brewmdm-macos-agent": ["enrollment", "policy"],
+      "m7kni/brewmdm-protocol": ["enrollment", "policy"],
+      "m7kni/dmarc-reporties": ["mta-sts", "policy", "seam", "spf", "tlsrpt"],
+      "m7kni/factory": ["engine"],
+      "m7kni/m7kni-net-site": ["fleet"],
+      "m7kni/rkps-awsinfra": ["fleet", "portina-platform", "realism"],
+      "m7kni/synthkit-hosted": ["fleet", "operator", "portal", "seam"],
+      "rknightion/.github": ["fleet"],
       "rknightion/cf2otel": ["parity", "seam"],
       "rknightion/grafana-cloud-org-insights": ["parity"],
       "rknightion/graph2otel": ["area/defender", "area/entra", "area/intune", "area/m365", "area/purview"],
