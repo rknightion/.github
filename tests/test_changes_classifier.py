@@ -74,11 +74,7 @@ def load(name):
 
 def pins_only():
     """The grouped Renovate bump without the two files that move composite pins."""
-    files = [
-        f
-        for f in load("renovate-hub-group.json")
-        if "/.github/actions/" not in f["patch"]
-    ]
+    files = [f for f in load("renovate-hub-group.json") if "/.github/actions/" not in f["patch"]]
     assert len(files) == 13, len(files)
     return files
 
@@ -109,9 +105,7 @@ def counted(files):
     out = copy.deepcopy(files)
     for f in out:
         if isinstance(f.get("patch"), str):
-            body = [
-                line for line in f["patch"].split("\n") if not line.startswith("@@")
-            ]
+            body = [line for line in f["patch"].split("\n") if not line.startswith("@@")]
             f["additions"] = sum(line.startswith("+") for line in body)
             f["deletions"] = sum(line.startswith("-") for line in body)
     return out
@@ -195,9 +189,7 @@ class HubPinsOnly(unittest.TestCase):
         self.assertEqual(run([f])["hub_pins_only"], "false")
 
     def test_swapping_which_reusable_is_called_is_not(self):
-        f = pin_file(
-            pin_line(OLD, file="zizmor.yml"), pin_line(NEW, file="binaries.yml")
-        )
+        f = pin_file(pin_line(OLD, file="zizmor.yml"), pin_line(NEW, file="binaries.yml"))
         self.assertEqual(run([f])["hub_pins_only"], "false")
 
     def test_a_lookalike_repository_is_not(self):
@@ -249,18 +241,14 @@ class HubPinsOnly(unittest.TestCase):
         self.assertEqual(run([f])["hub_pins_only"], "false")
 
     def test_quoted_and_uncommented_pins_count(self):
-        f = pin_file(
-            pin_line(OLD, q='"', comment=""), pin_line(NEW, q='"', comment=" # v1.35.0")
-        )
+        f = pin_file(pin_line(OLD, q='"', comment=""), pin_line(NEW, q='"', comment=" # v1.35.0"))
         out = run([f])
         self.assertEqual(out["hub_pins_only"], "true", out["reason"])
         self.assertEqual(out["hub_workflows"], '["privacy-sweep.yml"]')
 
     def test_another_author_or_a_fork_is_not(self):
         self.assertEqual(run(pins_only(), author="someone")["hub_pins_only"], "false")
-        self.assertEqual(
-            run(pins_only(), author="renovate[bot]")["hub_pins_only"], "false"
-        )
+        self.assertEqual(run(pins_only(), author="renovate[bot]")["hub_pins_only"], "false")
         self.assertEqual(run(pins_only(), same_repo=False)["hub_pins_only"], "false")
 
     def test_a_file_without_a_diff_or_not_modified_is_not(self):
@@ -341,11 +329,7 @@ class ReleaseOnly(unittest.TestCase):
         self.assertEqual(run(load("release-please-hub.json"))["release_only"], "true")
 
     def test_changelog_only(self):
-        files = [
-            f
-            for f in load("release-please-hub.json")
-            if f["filename"] == "CHANGELOG.md"
-        ]
+        files = [f for f in load("release-please-hub.json") if f["filename"] == "CHANGELOG.md"]
         self.assertEqual(run(files)["release_only"], "true")
 
     def test_dependency_bump_in_a_version_file_is_not(self):
@@ -378,9 +362,7 @@ class ReleaseOnly(unittest.TestCase):
                 chart = next(f for f in files if f["filename"].endswith("Chart.yaml"))
                 self.assertIn(old, chart["patch"])
                 chart["patch"] = chart["patch"].replace(old, new)
-                self.assertEqual(
-                    run(files, version_files=self.CHART)["release_only"], "false"
-                )
+                self.assertEqual(run(files, version_files=self.CHART)["release_only"], "false")
 
     def test_version_files_without_the_manifest_are_not(self):
         files = [
@@ -394,9 +376,7 @@ class ReleaseOnly(unittest.TestCase):
 
     def test_manifest_with_more_than_versions_is_not(self):
         files = load("release-please-hub.json")
-        manifest = next(
-            f for f in files if f["filename"] == ".release-please-manifest.json"
-        )
+        manifest = next(f for f in files if f["filename"] == ".release-please-manifest.json")
         manifest["patch"] = manifest["patch"].replace(
             '+  ".": "1.35.0"', '+  ".": "1.35.0",\n+  "x": "1.0.0"'
         )
@@ -464,10 +444,7 @@ class ReleaseVersionFieldsOnly(unittest.TestCase):
                 self.assertIn("Chart.yaml", out["reason"])
 
     def test_only_the_designated_field_counts(self):
-        chart = (
-            "@@ -1,8 +1,8 @@\n name: app\n"
-            "-version: 1.34.1\n+version: 1.35.0\n description: x"
-        )
+        chart = "@@ -1,8 +1,8 @@\n name: app\n-version: 1.34.1\n+version: 1.35.0\n description: x"
         self.assertEqual(
             run(
                 self.hub_release_plus("Chart.yaml", chart),
@@ -481,9 +458,7 @@ class ReleaseVersionFieldsOnly(unittest.TestCase):
             ["Chart.yaml:$.a.version"],
         ):
             with self.subTest(spec=spec):
-                out = run(
-                    self.hub_release_plus("Chart.yaml", chart), version_files=spec
-                )
+                out = run(self.hub_release_plus("Chart.yaml", chart), version_files=spec)
                 self.assertEqual(out["release_only"], "false", out["reason"])
         quoted = chart.replace("+version: 1.35.0", '+version: "1.35.0" # x-release')
         quoted = quoted.replace("-version: 1.34.1", '-version: "1.34.1" # x-release')
@@ -516,8 +491,7 @@ class ReleaseVersionFieldsOnly(unittest.TestCase):
             "@@ -40,1 +40,1 @@\n-Install 1.34.1.\n+Install 1.35.0."
         )
         no_start = (
-            "@@ -9,2 +9,2 @@\n-Install 1.34.1.\n+Install 1.35.0.\n"
-            " <!-- x-release-please-end -->"
+            "@@ -9,2 +9,2 @@\n-Install 1.34.1.\n+Install 1.35.0.\n <!-- x-release-please-end -->"
         )
         for name, patch, want in (
             ("version.go", inline, "true"),
@@ -539,10 +513,7 @@ class ReleaseVersionFieldsOnly(unittest.TestCase):
             "a field selector does not allow markers in a non-YAML file",
         )
 
-    PACKAGE = (
-        '{\n  "name": "app",\n  "version": "%s",\n'
-        '  "dependencies": {"left-pad": "%s"}\n}\n'
-    )
+    PACKAGE = '{\n  "name": "app",\n  "version": "%s",\n  "dependencies": {"left-pad": "%s"}\n}\n'
 
     def package(self, old, new):
         files = self.hub_release_plus("package.json", "@@ -1,3 +1,3 @@\n-x\n+y")
@@ -562,9 +533,7 @@ class ReleaseVersionFieldsOnly(unittest.TestCase):
         files, read = self.package(("1.34.1", "1.34.1"), ("1.35.0", "1.35.0"))
         out = run(files, version_files=["package.json:$.version"], read_file=read)
         self.assertEqual(out["release_only"], "false", out["reason"])
-        self.assertIn(
-            "package.json changes more than its version fields", out["reason"]
-        )
+        self.assertIn("package.json changes more than its version fields", out["reason"])
         self.assertEqual(out["app"], "true")
 
     def test_json_field_must_move_to_a_manifest_version(self):
@@ -578,32 +547,24 @@ class ReleaseVersionFieldsOnly(unittest.TestCase):
         cases = {
             "no reader": None,
             "API failure": reader({}),
-            "not JSON": reader(
-                {("package.json", BASE): "{", ("package.json", HEAD): "{}"}
-            ),
+            "not JSON": reader({("package.json", BASE): "{", ("package.json", HEAD): "{}"}),
             "duplicate key": reader(
                 {
                     ("package.json", BASE): '{"version": "1.34.1"}',
                     ("package.json", HEAD): dup,
                 }
             ),
-            "field missing": reader(
-                {("package.json", BASE): "{}", ("package.json", HEAD): "{}"}
-            ),
+            "field missing": reader({("package.json", BASE): "{}", ("package.json", HEAD): "{}"}),
         }
         for name, read in cases.items():
             with self.subTest(name):
-                out = run(
-                    files, version_files=["package.json:$.version"], read_file=read
-                )
+                out = run(files, version_files=["package.json:$.version"], read_file=read)
                 self.assertEqual(out["release_only"], "false", out["reason"])
         out = run(files, version_files=["package.json"], read_file=reader({}))
         self.assertIn("no version field named", out["reason"])
 
     def test_json_paths(self):
-        self.assertEqual(
-            c.parse_json_path('$.packages[""].version'), ("packages", "", "version")
-        )
+        self.assertEqual(c.parse_json_path('$.packages[""].version'), ("packages", "", "version"))
         self.assertEqual(c.parse_json_path("$['a.b'].c"), ("a.b", "c"))
         for bad in ("version", "$", "$.a[0]", "$..a", "$.a b"):
             with self.subTest(bad=bad), self.assertRaises(c.Closed):
@@ -612,9 +573,7 @@ class ReleaseVersionFieldsOnly(unittest.TestCase):
 
 class VendedOnly(unittest.TestCase):
     def test_vend_sync_pull_request(self):
-        out = run(
-            load("vend-sync.json"), author="rknightion-token-broker[bot]", vended=VENDED
-        )
+        out = run(load("vend-sync.json"), author="rknightion-token-broker[bot]", vended=VENDED)
         self.assertEqual(out["vended_only"], "true", out["reason"])
         self.assertEqual(out["app"], "false")
 
@@ -723,9 +682,7 @@ class EndToEnd(unittest.TestCase):
                 payload = {
                     "pull_request": {
                         "number": 7,
-                        "changed_files": len(files or [])
-                        if changed is None
-                        else changed,
+                        "changed_files": len(files or []) if changed is None else changed,
                         "user": {"login": author},
                         "base": {
                             "sha": base,
@@ -937,9 +894,7 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(out["release_only"], "true", out["reason"])
         files = load("vend-sync.json")
         api = self.serve(body={"files": files})
-        out, _ = self.script(
-            files, api=api.url, env_extra={"INPUT_VENDED_PATHS": VENDED}
-        )
+        out, _ = self.script(files, api=api.url, env_extra={"INPUT_VENDED_PATHS": VENDED})
         self.assertEqual(out["vended_only"], "true", out["reason"])
 
 
@@ -948,16 +903,14 @@ class DocumentedCiSuccess(unittest.TestCase):
 
     def gate(self):
         text = (ROOT / "docs/changes/README.md").read_text()
-        lines = text.split(
-            "- name: Fail if an application suite was skipped without a verdict\n"
-        )[1].splitlines()
+        lines = text.split("- name: Fail if an application suite was skipped without a verdict\n")[
+            1
+        ].splitlines()
         start = next(i for i, line in enumerate(lines) if line.strip() == "run: |") + 1
         indent = len(lines[start]) - len(lines[start].lstrip())
         body = []
         for line in lines[start:]:
-            if line.startswith("```") or (
-                line.strip() and len(line) - len(line.lstrip()) < indent
-            ):
+            if line.startswith("```") or (line.strip() and len(line) - len(line.lstrip()) < indent):
                 break
             body.append(line[indent:])
         return "\n".join(body)
@@ -1015,9 +968,7 @@ class Workflow(unittest.TestCase):
             re.MULTILINE,
         )
         self.assertEqual(job, [(n, n) for n in self.names])
-        self.assertEqual(
-            sorted(c.run({"GITHUB_EVENT_NAME": "push"})), sorted(self.names)
-        )
+        self.assertEqual(sorted(c.run({"GITHUB_EVENT_NAME": "push"})), sorted(self.names))
 
     def test_classifier_is_pinned_and_no_pull_request_code_is_checked_out(self):
         checkouts = re.findall(
@@ -1029,16 +980,12 @@ class Workflow(unittest.TestCase):
         self.assertIn("repository: rknightion/.github\n", checkouts[0])
         self.assertIn("ref: ${{ job.workflow_sha }}\n", checkouts[0])
         self.assertIn("path: changes-classifier\n", checkouts[0])
-        self.assertIn(
-            "run: python3 -I changes-classifier/scripts/changes/classify.py", self.text
-        )
+        self.assertIn("run: python3 -I changes-classifier/scripts/changes/classify.py", self.text)
 
     def test_least_privilege(self):
         self.assertIn("\npermissions: {}\n", self.text)
         self.assertEqual(
-            re.findall(
-                r"^    permissions:\n((?:      .*\n)+)", self.text, re.MULTILINE
-            ),
+            re.findall(r"^    permissions:\n((?:      .*\n)+)", self.text, re.MULTILINE),
             ["      contents: read\n"],
         )
 

@@ -72,11 +72,25 @@ class VendCase(unittest.TestCase):
         self.tmp.cleanup()
 
     def set_manifest(self, repos: list[dict]) -> None:
-        (self.src / "vended" / "manifest.json").write_text(json.dumps({"schema": 1, "repos": repos}))
+        (self.src / "vended" / "manifest.json").write_text(
+            json.dumps({"schema": 1, "repos": repos})
+        )
 
     def run_vend(self, *extra: str, repo: str = "owner/demo", sha: str = SHA, ref: str = "v1.0.0"):
-        argv = ["--source", str(self.src), "apply", "--target", str(self.tgt), "--repo", repo,
-                "--sha", sha, "--ref", ref, *extra]
+        argv = [
+            "--source",
+            str(self.src),
+            "apply",
+            "--target",
+            str(self.tgt),
+            "--repo",
+            repo,
+            "--sha",
+            sha,
+            "--ref",
+            ref,
+            *extra,
+        ]
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             rc = vend.main(argv)
@@ -101,17 +115,26 @@ class TestApply(VendCase):
         rc, summary, _ = self.run_vend()
         self.assertEqual(rc, 0)
         t = self.tgt
-        self.assertEqual((t / ".agents/skills/alpha-skill/SKILL.md").read_bytes(),
-                         (self.src / "vended/skills/alpha-skill/SKILL.md").read_bytes())
+        self.assertEqual(
+            (t / ".agents/skills/alpha-skill/SKILL.md").read_bytes(),
+            (self.src / "vended/skills/alpha-skill/SKILL.md").read_bytes(),
+        )
         self.assertTrue(os.access(t / ".agents/skills/alpha-skill/references/tool.sh", os.X_OK))
-        self.assertEqual(os.readlink(t / ".claude/skills/alpha-skill"), "../../.agents/skills/alpha-skill")
+        self.assertEqual(
+            os.readlink(t / ".claude/skills/alpha-skill"), "../../.agents/skills/alpha-skill"
+        )
         self.assertTrue((t / ".claude/skills/alpha-skill/SKILL.md").is_file())
-        self.assertFalse((t / ".agents/skills/opt-skill").exists(), "opt-in skill must not be default")
+        self.assertFalse(
+            (t / ".agents/skills/opt-skill").exists(), "opt-in skill must not be default"
+        )
         self.assertFalse((t / ".claude/skills/opt-skill").exists())
         self.assertEqual((t / "CONTRIBUTING.md").read_text(), TEMPLATE)
-        self.assertEqual((t / "AGENTS.md").read_text(),
-                         "# demo\n\n<!-- BEGIN vended: rknightion/.github -->\n" + BLOCK
-                         + "<!-- END vended: rknightion/.github -->\n")
+        self.assertEqual(
+            (t / "AGENTS.md").read_text(),
+            "# demo\n\n<!-- BEGIN vended: rknightion/.github -->\n"
+            + BLOCK
+            + "<!-- END vended: rknightion/.github -->\n",
+        )
         self.assertTrue(os.access(t / ".github/privacy/sweep", os.X_OK))
         rec_raw = (t / ".vended.json").read_text()
         rec = json.loads(rec_raw)
@@ -141,7 +164,9 @@ class TestApply(VendCase):
 
     def test_content_change_updates_record_ref(self) -> None:
         self.run_vend()
-        (self.src / "vended/skills/beta-skill/SKILL.md").write_text(skill_md("beta-skill") + "More.\n")
+        (self.src / "vended/skills/beta-skill/SKILL.md").write_text(
+            skill_md("beta-skill") + "More.\n"
+        )
         rc, summary, _ = self.run_vend(sha=SHA2, ref="v1.1.0")
         self.assertEqual(rc, 0)
         self.assertEqual(summary["changed"], [".agents/skills/beta-skill/SKILL.md", ".vended.json"])
@@ -171,8 +196,16 @@ class TestApply(VendCase):
         self.assertEqual(self.run_vend(repo="../evil")[0], 2)
 
     def test_flags_off(self) -> None:
-        self.set_manifest([{"repo": "owner/demo", "contributing": False, "agents_block": False,
-                            "privacy_sweep": False}])
+        self.set_manifest(
+            [
+                {
+                    "repo": "owner/demo",
+                    "contributing": False,
+                    "agents_block": False,
+                    "privacy_sweep": False,
+                }
+            ]
+        )
         self.assertEqual(self.run_vend()[0], 0)
         for p in ("CONTRIBUTING.md", "AGENTS.md", ".github/privacy/sweep"):
             self.assertFalse((self.tgt / p).exists(), p)
@@ -186,7 +219,9 @@ class TestApply(VendCase):
         self.assertEqual(rc, 0)
         self.assertIn(".github/privacy/sweep", summary["changed"])
         self.assertEqual((self.tgt / "CONTRIBUTING.md").read_text(), TEMPLATE)
-        self.assertIn("<!-- BEGIN vended: rknightion/.github -->", (self.tgt / "AGENTS.md").read_text())
+        self.assertIn(
+            "<!-- BEGIN vended: rknightion/.github -->", (self.tgt / "AGENTS.md").read_text()
+        )
 
     def test_missing_privacy_source_is_skipped_with_note(self) -> None:
         (self.src / "vended/privacy/sweep").unlink()
@@ -217,7 +252,9 @@ class TestLocalEdits(VendCase):
         self.run_vend()
         f = self.tgt / ".agents/skills/beta-skill/SKILL.md"
         f.write_text("local fix\n")
-        (self.src / "vended/skills/beta-skill/SKILL.md").write_text(skill_md("beta-skill") + "New.\n")
+        (self.src / "vended/skills/beta-skill/SKILL.md").write_text(
+            skill_md("beta-skill") + "New.\n"
+        )
         before = self.snapshot()
         rc, summary, err = self.run_vend()
         self.assertEqual(rc, 1)
@@ -292,8 +329,11 @@ class TestLocalEdits(VendCase):
 
     def test_forged_record_cannot_delete_outside_the_vended_set(self) -> None:
         self.run_vend()
-        victims = {"README.md": b"readme\n", ".github/workflows/ci.yml": b"on: push\n",
-                   ".git/config": b"[core]\n"}
+        victims = {
+            "README.md": b"readme\n",
+            ".github/workflows/ci.yml": b"on: push\n",
+            ".git/config": b"[core]\n",
+        }
         for rel, data in victims.items():
             p = self.tgt / rel
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -310,18 +350,39 @@ class TestLocalEdits(VendCase):
         for rel, data in victims.items():
             self.assertEqual((self.tgt / rel).read_bytes(), data, rel)
             self.assertNotIn(rel, summary["removed"])
-        self.assertFalse(any(k in victims for k in json.loads((self.tgt / ".vended.json").read_text())["files"]))
+        self.assertFalse(
+            any(k in victims for k in json.loads((self.tgt / ".vended.json").read_text())["files"])
+        )
 
     def test_recordable_paths(self) -> None:
-        for good in (".agents/skills/alpha-skill/SKILL.md", ".agents/skills/x/references/a.sh",
-                     ".github/privacy/sweep", ".github/privacy/identifier-patterns.txt",
-                     "CONTRIBUTING.md", "AGENTS.md", ".github/pull_request_template.md",
-                     ".github/PULL_REQUEST_TEMPLATE.md", "pull_request_template.md", "docs/Pull_Request_Template.md"):
+        for good in (
+            ".agents/skills/alpha-skill/SKILL.md",
+            ".agents/skills/x/references/a.sh",
+            ".github/privacy/sweep",
+            ".github/privacy/identifier-patterns.txt",
+            "CONTRIBUTING.md",
+            "AGENTS.md",
+            ".github/pull_request_template.md",
+            ".github/PULL_REQUEST_TEMPLATE.md",
+            "pull_request_template.md",
+            "docs/Pull_Request_Template.md",
+        ):
             self.assertTrue(vend.recordable(good), good)
-        for bad in ("README.md", ".github/workflows/ci.yml", ".git/config", ".github/privacy/patterns.txt",
-                    ".github/privacy/allow.txt", ".github/privacy/exempt.txt", ".agents/skills/x", ".agents/skills/Bad_Name/SKILL.md",
-                    ".agents/other/x", ".claude/skills/x", ".github/other/pull_request_template.md",
-                    ".github/pull_request_template.txt", "src/pull_request_template.md"):
+        for bad in (
+            "README.md",
+            ".github/workflows/ci.yml",
+            ".git/config",
+            ".github/privacy/patterns.txt",
+            ".github/privacy/allow.txt",
+            ".github/privacy/exempt.txt",
+            ".agents/skills/x",
+            ".agents/skills/Bad_Name/SKILL.md",
+            ".agents/other/x",
+            ".claude/skills/x",
+            ".github/other/pull_request_template.md",
+            ".github/pull_request_template.txt",
+            "src/pull_request_template.md",
+        ):
             self.assertFalse(vend.recordable(bad), bad)
 
 
@@ -352,7 +413,9 @@ class TestGrafanaSandbox(VendCase):
         self.assertEqual(rc, 0)
         self.assertEqual((self.tgt / ".grafana/Dockerfile").read_text(), self.DOCKERFILE)
         self.assertIn(".grafana/Dockerfile", summary["changed"])
-        self.assertIn(".grafana/Dockerfile", json.loads((self.tgt / ".vended.json").read_text())["files"])
+        self.assertIn(
+            ".grafana/Dockerfile", json.loads((self.tgt / ".vended.json").read_text())["files"]
+        )
 
     def test_first_grafana_sync_adopts_original_hub_copy(self) -> None:
         self.assertEqual(self.run_vend()[0], 0)  # Other vended files are already recorded.
@@ -364,7 +427,9 @@ class TestGrafanaSandbox(VendCase):
         self.assertEqual(summary["removed"], [])
         self.assertEqual(dockerfile.read_bytes(), self.DOCKERFILE.encode())
         record = json.loads((self.tgt / ".vended.json").read_text())
-        self.assertEqual(record["files"][".grafana/Dockerfile"], vend.sha256(self.DOCKERFILE.encode()))
+        self.assertEqual(
+            record["files"][".grafana/Dockerfile"], vend.sha256(self.DOCKERFILE.encode())
+        )
         rc, summary, _ = self.run_vend()
         self.assertEqual((rc, summary["changed"], summary["removed"]), (0, [], []))
 
@@ -475,7 +540,9 @@ class TestPythonStandard(VendCase):
         self.assertIn(rel, summary["changed"])
         self.assertEqual(config.read_bytes(), (self.python_templates / "ruff.toml").read_bytes())
         self.assertIn(rel, json.loads(record.read_text())["files"])
-        self.assertEqual(agents.read_text(), baseline.replace(vend.AGENTS_END, f"\n{fragment}{vend.AGENTS_END}"))
+        self.assertEqual(
+            agents.read_text(), baseline.replace(vend.AGENTS_END, f"\n{fragment}{vend.AGENTS_END}")
+        )
 
         self.set_manifest([{"repo": "owner/demo", "python_standard": False}])
         rc, summary, err = self.run_vend()
@@ -546,14 +613,18 @@ class TestSymlinks(VendCase):
 
 class TestContributing(VendCase):
     def test_malformed_template_is_a_usage_error(self) -> None:
-        (self.src / "vended/CONTRIBUTING.md").write_text(TEMPLATE.replace("<!-- vended:repo-facts:end -->", ""))
+        (self.src / "vended/CONTRIBUTING.md").write_text(
+            TEMPLATE.replace("<!-- vended:repo-facts:end -->", "")
+        )
         self.assertEqual(self.run_vend()[0], 2)
 
     def test_repo_facts_kept_and_rest_replaced(self) -> None:
         mine = TEMPLATE.replace("PLACEHOLDER", "Needs Go 1.25.\nSlow tier: just e2e.")
         (self.tgt / "CONTRIBUTING.md").write_text(mine)
         self.run_vend()  # adopts: markers present
-        (self.src / "vended/CONTRIBUTING.md").write_text(TEMPLATE.replace("Tail text.", "New tail."))
+        (self.src / "vended/CONTRIBUTING.md").write_text(
+            TEMPLATE.replace("Tail text.", "New tail.")
+        )
         rc, _, _ = self.run_vend()
         self.assertEqual(rc, 0)
         got = (self.tgt / "CONTRIBUTING.md").read_text()
@@ -575,7 +646,10 @@ class TestContributing(VendCase):
         rc, summary, _ = self.run_vend()
         self.assertEqual(rc, 1)
         self.assertEqual(summary["refused"][0]["path"], "CONTRIBUTING.md")
-        self.assertIn("differs from the template outside the repo-facts region", summary["refused"][0]["reason"])
+        self.assertIn(
+            "differs from the template outside the repo-facts region",
+            summary["refused"][0]["reason"],
+        )
         self.assertEqual((self.tgt / "CONTRIBUTING.md").read_text(), theirs)
         self.assertEqual(self.run_vend("--force")[0], 0)
         got = (self.tgt / "CONTRIBUTING.md").read_text()
@@ -615,7 +689,9 @@ class TestContributing(VendCase):
         mine = TEMPLATE.replace("PLACEHOLDER", "Ours.").replace("\n", "\r\n")
         (self.tgt / "CONTRIBUTING.md").write_bytes(mine.encode())
         self.run_vend()
-        (self.src / "vended/CONTRIBUTING.md").write_text(TEMPLATE.replace("Tail text.", "New tail."))
+        (self.src / "vended/CONTRIBUTING.md").write_text(
+            TEMPLATE.replace("Tail text.", "New tail.")
+        )
         self.assertEqual(self.run_vend()[0], 0)
         got = (self.tgt / "CONTRIBUTING.md").read_bytes()
         self.assertIn(b"New tail.\r\n", got)
@@ -635,26 +711,35 @@ class TestAgents(VendCase):
         (self.tgt / "AGENTS.md").write_text(orig)
         self.run_vend()
         got = (self.tgt / "AGENTS.md").read_text()
-        self.assertEqual(got, "# Demo\n\nFirst para line one.\nline two.\n\n" + self.block()
-                         + "\n\n## Facts\n\nKeep me.\n")
+        self.assertEqual(
+            got,
+            "# Demo\n\nFirst para line one.\nline two.\n\n"
+            + self.block()
+            + "\n\n## Facts\n\nKeep me.\n",
+        )
 
     def test_insert_after_h1_when_heading_follows(self) -> None:
         (self.tgt / "AGENTS.md").write_text("# Demo\n## Next\nx\n")
         self.run_vend()
-        self.assertEqual((self.tgt / "AGENTS.md").read_text(),
-                         "# Demo\n\n" + self.block() + "\n\n## Next\nx\n")
+        self.assertEqual(
+            (self.tgt / "AGENTS.md").read_text(), "# Demo\n\n" + self.block() + "\n\n## Next\nx\n"
+        )
 
     def test_insert_at_top_without_h1(self) -> None:
         (self.tgt / "AGENTS.md").write_text("Some notes.\n```\n# not a heading\n```\n")
         self.run_vend()
-        self.assertEqual((self.tgt / "AGENTS.md").read_text(),
-                         self.block() + "\n\nSome notes.\n```\n# not a heading\n```\n")
+        self.assertEqual(
+            (self.tgt / "AGENTS.md").read_text(),
+            self.block() + "\n\nSome notes.\n```\n# not a heading\n```\n",
+        )
 
     def test_h1_inside_fence_is_ignored(self) -> None:
         (self.tgt / "AGENTS.md").write_text("```\n# fake\n```\n\n# Real\n\nPara.\n")
         self.run_vend()
-        self.assertEqual((self.tgt / "AGENTS.md").read_text(),
-                         "```\n# fake\n```\n\n# Real\n\nPara.\n\n" + self.block() + "\n")
+        self.assertEqual(
+            (self.tgt / "AGENTS.md").read_text(),
+            "```\n# fake\n```\n\n# Real\n\nPara.\n\n" + self.block() + "\n",
+        )
 
     def test_markers_replaced_and_rest_preserved_byte_for_byte(self) -> None:
         pre = "# Demo\n\nIntro.\n\n"
@@ -697,7 +782,9 @@ class TestAgents(VendCase):
         self.run_vend()
         got = (self.tgt / "AGENTS.md").read_bytes()
         self.assertNotIn(b"\n", got.replace(b"\r\n", b""))
-        self.assertTrue(got.startswith(b"# Demo\r\n\r\nPara.\r\n\r\n" + self.BEGIN.encode() + b"\r\n"))
+        self.assertTrue(
+            got.startswith(b"# Demo\r\n\r\nPara.\r\n\r\n" + self.BEGIN.encode() + b"\r\n")
+        )
         self.assertTrue(got.endswith(b"\r\n\r\n## Facts\r\n"))
         before = self.snapshot()
         self.assertEqual(self.run_vend()[1]["changed"], [])
@@ -710,7 +797,9 @@ class TestFrontmatter(unittest.TestCase):
         return vend.parse_frontmatter(lines)
 
     def test_nested_opt_in(self) -> None:
-        self.assertTrue(vend.is_opt_in(self.parse("---\nname: x\nmetadata:\n  vended: opt-in\n---\n")))
+        self.assertTrue(
+            vend.is_opt_in(self.parse("---\nname: x\nmetadata:\n  vended: opt-in\n---\n"))
+        )
 
     def test_flow_opt_in_and_quotes(self) -> None:
         self.assertTrue(vend.is_opt_in(self.parse("---\nmetadata: {vended: 'opt-in'}\n---\n")))

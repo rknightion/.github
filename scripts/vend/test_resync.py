@@ -16,17 +16,27 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import resync  # noqa: E402
 
-GIT_ENV = {**{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
-           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
-           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
-           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com",
-           # The fixture's own commits must not leave a detached maintenance run in the scratch dir.
-           "GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "maintenance.auto", "GIT_CONFIG_VALUE_0": "false",
-           "GIT_CONFIG_KEY_1": "gc.auto", "GIT_CONFIG_VALUE_1": "0"}
+GIT_ENV = {
+    **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_AUTHOR_NAME": "t",
+    "GIT_AUTHOR_EMAIL": "t@example.com",
+    "GIT_COMMITTER_NAME": "t",
+    "GIT_COMMITTER_EMAIL": "t@example.com",
+    # The fixture's own commits must not leave a detached maintenance run in the scratch dir.
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "maintenance.auto",
+    "GIT_CONFIG_VALUE_0": "false",
+    "GIT_CONFIG_KEY_1": "gc.auto",
+    "GIT_CONFIG_VALUE_1": "0",
+}
 
 
 def sh(*args: str, cwd: Path) -> str:
-    return subprocess.run(args, cwd=cwd, env=GIT_ENV, check=True, capture_output=True, text=True).stdout
+    return subprocess.run(
+        args, cwd=cwd, env=GIT_ENV, check=True, capture_output=True, text=True
+    ).stdout
 
 
 class ResyncCase(unittest.TestCase):
@@ -44,10 +54,19 @@ class ResyncCase(unittest.TestCase):
         self.sha1 = self.commit("v1")
         self.root = base / "vended"
         (self.root / "skills").mkdir(parents=True)
-        lock = {"schema": 1,
-                "sources": {"ex/skills": {"url": str(self.up), "license_path": "LICENSE"}},
-                "skills": {"one": {"source": "ex/skills", "path": "skills/eng/one", "vend": True, "files": {}},
-                           "two": {"source": "ex/skills", "path": "skills/eng/two", "vend": False, "files": {}}}}
+        lock = {
+            "schema": 1,
+            "sources": {"ex/skills": {"url": str(self.up), "license_path": "LICENSE"}},
+            "skills": {
+                "one": {"source": "ex/skills", "path": "skills/eng/one", "vend": True, "files": {}},
+                "two": {
+                    "source": "ex/skills",
+                    "path": "skills/eng/two",
+                    "vend": False,
+                    "files": {},
+                },
+            },
+        }
         (self.root / "upstream.lock.json").write_text(json.dumps(lock))
 
     def tearDown(self) -> None:
@@ -66,8 +85,18 @@ class ResyncCase(unittest.TestCase):
     def commit_via_index(self, files: dict[str, str], msg: str) -> str:
         """Commit exact paths through the index, so case-only twins survive a case-insensitive disk."""
         for rel, text in files.items():
-            blob = subprocess.run(["git", "hash-object", "-w", "--stdin"], cwd=self.up, env=GIT_ENV,
-                                  input=text.encode(), check=True, capture_output=True).stdout.decode().strip()
+            blob = (
+                subprocess.run(
+                    ["git", "hash-object", "-w", "--stdin"],
+                    cwd=self.up,
+                    env=GIT_ENV,
+                    input=text.encode(),
+                    check=True,
+                    capture_output=True,
+                )
+                .stdout.decode()
+                .strip()
+            )
             sh("git", "update-index", "--add", "--cacheinfo", f"100644,{blob},{rel}", cwd=self.up)
         sh("git", "commit", "-q", "-m", msg, cwd=self.up)
         return sh("git", "rev-parse", "HEAD", cwd=self.up).strip()
@@ -88,9 +117,13 @@ class TestResync(ResyncCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("one: changed", out)
         self.assertIn("two: changed (not vended)", out)
-        self.assertEqual((self.root / "skills/one/SKILL.md").read_bytes(),
-                         (self.up / "skills/eng/one/SKILL.md").read_bytes())
-        self.assertEqual((self.root / "skills/one/LICENSE").read_bytes(), (self.up / "LICENSE").read_bytes())
+        self.assertEqual(
+            (self.root / "skills/one/SKILL.md").read_bytes(),
+            (self.up / "skills/eng/one/SKILL.md").read_bytes(),
+        )
+        self.assertEqual(
+            (self.root / "skills/one/LICENSE").read_bytes(), (self.up / "LICENSE").read_bytes()
+        )
         self.assertFalse((self.root / "skills/two").exists())
         lock = self.lock()
         self.assertEqual(lock["sources"]["ex/skills"]["sha"], self.sha1)
@@ -160,7 +193,9 @@ class TestResync(ResyncCase):
 
     def test_no_lock_bootstraps_one_from_url_and_adds(self) -> None:
         (self.root / "upstream.lock.json").unlink()
-        rc, out, err = self.run_resync("--sha", self.sha1, "--url", str(self.up), "--add", "one=skills/eng/one")
+        rc, out, err = self.run_resync(
+            "--sha", self.sha1, "--url", str(self.up), "--add", "one=skills/eng/one"
+        )
         self.assertEqual(rc, 0, err)
         self.assertIn("one: added (not vended)", out)
         lock = self.lock()
@@ -224,8 +259,13 @@ class TestResync(ResyncCase):
     def test_unsafe_paths_are_refused(self) -> None:
         for path in ("../outside", "/abs/path", "skills/../x", "skills//x"):
             with self.subTest(path=path):
-                self.assertRefusedClean("--sha", self.sha1, "--add", f"bad={path}",
-                                        needle="not a safe repository-relative path")
+                self.assertRefusedClean(
+                    "--sha",
+                    self.sha1,
+                    "--add",
+                    f"bad={path}",
+                    needle="not a safe repository-relative path",
+                )
 
     def test_commit_off_the_default_branch_is_refused(self) -> None:
         sh("git", "checkout", "-q", "-b", "side", cwd=self.up)
@@ -239,27 +279,48 @@ class TestResync(ResyncCase):
         scratch repo (ENOTEMPTY), so no git call of the tool may spawn one."""
         trace = Path(self.tmp.name) / "trace.log"
         # Thresholds forced to 1 so a spawned maintenance run has real work to do.
-        forced = {"GIT_TRACE": str(trace), "GIT_CONFIG_COUNT": "3",
-                  "GIT_CONFIG_KEY_0": "gc.auto", "GIT_CONFIG_VALUE_0": "1",
-                  "GIT_CONFIG_KEY_1": "gc.autoPackLimit", "GIT_CONFIG_VALUE_1": "1",
-                  "GIT_CONFIG_KEY_2": "fetch.unpackLimit", "GIT_CONFIG_VALUE_2": "1"}
+        forced = {
+            "GIT_TRACE": str(trace),
+            "GIT_CONFIG_COUNT": "3",
+            "GIT_CONFIG_KEY_0": "gc.auto",
+            "GIT_CONFIG_VALUE_0": "1",
+            "GIT_CONFIG_KEY_1": "gc.autoPackLimit",
+            "GIT_CONFIG_VALUE_1": "1",
+            "GIT_CONFIG_KEY_2": "fetch.unpackLimit",
+            "GIT_CONFIG_VALUE_2": "1",
+        }
         with mock.patch.dict(resync.GIT_ENV, forced):
             rc, _, err = self.run_resync("--sha", self.sha1)
         self.assertEqual(rc, 0, err)
-        spawned = [ln for ln in trace.read_text().splitlines()
-                   if "run_command" in ln and ("maintenance" in ln or " gc " in ln or ln.endswith(" gc"))]
+        spawned = [
+            ln
+            for ln in trace.read_text().splitlines()
+            if "run_command" in ln and ("maintenance" in ln or " gc " in ln or ln.endswith(" gc"))
+        ]
         self.assertEqual(spawned, [])
 
     def hostile_commit(self, bad_name: bytes) -> str:
         """A commit on main whose skill tree holds an entry git itself would never write."""
+
         def obj(kind: str, data: bytes) -> str:
-            return subprocess.run(["git", "hash-object", "-w", "--literally", "-t", kind, "--stdin"],
-                                  cwd=self.up, env=GIT_ENV, input=data, check=True,
-                                  capture_output=True).stdout.decode().strip()
+            return (
+                subprocess.run(
+                    ["git", "hash-object", "-w", "--literally", "-t", kind, "--stdin"],
+                    cwd=self.up,
+                    env=GIT_ENV,
+                    input=data,
+                    check=True,
+                    capture_output=True,
+                )
+                .stdout.decode()
+                .strip()
+            )
 
         def tree(*items: tuple[bytes, bytes, str]) -> str:
-            body = b"".join(mode + b" " + name + b"\0" + bytes.fromhex(sha)
-                            for mode, name, sha in sorted(items, key=lambda i: i[1]))
+            body = b"".join(
+                mode + b" " + name + b"\0" + bytes.fromhex(sha)
+                for mode, name, sha in sorted(items, key=lambda i: i[1])
+            )
             return obj("tree", body)
 
         payload = obj("blob", b"PWNED\n")
@@ -277,15 +338,28 @@ class TestResync(ResyncCase):
     def test_hostile_tree_names_write_nothing_outside(self) -> None:
         import tempfile as _tempfile
         from unittest import mock
+
         target = Path(self.tmp.name) / "pwned"
         escape = Path(_tempfile.gettempdir()) / "pwned"  # where `../../../pwned` lands from staging
         self.assertFalse(escape.exists(), "a stray pwned file predates the test")
-        names = (str(target).encode(), b"../../../pwned", b".git", b".GIT", b"git~1", b".git.",
-                 b"a\\..\\x", b"CON:x", b"new\nline")
+        names = (
+            str(target).encode(),
+            b"../../../pwned",
+            b".git",
+            b".GIT",
+            b"git~1",
+            b".git.",
+            b"a\\..\\x",
+            b"CON:x",
+            b"new\nline",
+        )
         # With fetch-time fsck on, and off so the in-tool path checks are what refuses.
         for fsck in (resync.FSCK, ()):
             for bad in names:
-                with self.subTest(name=bad, fsck=bool(fsck)), mock.patch.object(resync, "FSCK", fsck):
+                with (
+                    self.subTest(name=bad, fsck=bool(fsck)),
+                    mock.patch.object(resync, "FSCK", fsck),
+                ):
                     sha = self.hostile_commit(bad)
                     for mode in ((), ("--dry-run",)):
                         rc, _, err = self.run_resync("--sha", sha, *mode)
@@ -298,15 +372,34 @@ class TestResync(ResyncCase):
     def test_safe_rel_accepts_portable_paths_only(self) -> None:
         for good in ("SKILL.md", "references/rules.md", "a_b/c-d.v2.txt", "scripts/run.sh"):
             self.assertEqual(resync.safe_rel(good), good)
-        for bad in ("/abs", "../x", "a/../b", ".", "..", "", "a//b", ".git", ".GIT", "git~1",
-                    ".gitmodules", "x.", "a b", "a\\b", "CON:x", "new\nline", "\u2025", "x.md\n",
-                    "dir\n/x.md"):
+        for bad in (
+            "/abs",
+            "../x",
+            "a/../b",
+            ".",
+            "..",
+            "",
+            "a//b",
+            ".git",
+            ".GIT",
+            "git~1",
+            ".gitmodules",
+            "x.",
+            "a b",
+            "a\\b",
+            "CON:x",
+            "new\nline",
+            "\u2025",
+            "x.md\n",
+            "dir\n/x.md",
+        ):
             with self.subTest(path=bad), self.assertRaises(resync.Refused):
                 resync.safe_rel(bad)
 
     def test_stage_refuses_a_write_outside_its_directory(self) -> None:
         dest = Path(self.tmp.name) / "stage" / "one"
         from unittest import mock
+
         with mock.patch.object(resync, "safe_rel", lambda p: p), self.assertRaises(resync.Refused):
             resync.stage_skill(dest, {"../../escape": ("100644", b"x")}, b"L")
         self.assertFalse((Path(self.tmp.name) / "escape").exists())
@@ -314,15 +407,29 @@ class TestResync(ResyncCase):
     def test_unsafe_lock_skill_name_is_refused(self) -> None:
         for name in ("../escape", "foo\n"):
             with self.subTest(name=name):
-                self.assertRefusedClean("--sha", self.sha1, "--add", f"{name}=skills/eng/one",
-                                        needle="a skill name is lower-case")
+                self.assertRefusedClean(
+                    "--sha",
+                    self.sha1,
+                    "--add",
+                    f"{name}=skills/eng/one",
+                    needle="a skill name is lower-case",
+                )
 
     def test_unsafe_source_urls_are_refused_and_run_nothing(self) -> None:
         marker = Path(self.tmp.name) / "ran"
-        for url in (f"ext::sh -c touch% {marker}", "--upload-pack=touch", "ssh://h/x", "git@h:x",
-                    "http://h/x", "relative/path", "https://h/x y"):
+        for url in (
+            f"ext::sh -c touch% {marker}",
+            "--upload-pack=touch",
+            "ssh://h/x",
+            "git@h:x",
+            "http://h/x",
+            "relative/path",
+            "https://h/x y",
+        ):
             with self.subTest(url=url):
-                self.assertRefusedClean("--sha", self.sha1, f"--url={url}", needle="source url must be")
+                self.assertRefusedClean(
+                    "--sha", self.sha1, f"--url={url}", needle="source url must be"
+                )
                 self.assertFalse(marker.exists())
 
     def test_flipping_to_vend_false_removes_the_vended_copy(self) -> None:
@@ -340,7 +447,12 @@ class TestResync(ResyncCase):
         self.assertEqual(self.run_resync("--sha", self.sha1)[0], 0)
         (self.root / "skills/one/SKILL.md").write_text("local edit\n")
         lock = self.lock()
-        lock["skills"]["zz"] = {"source": "ex/skills", "path": "skills/eng/two", "vend": True, "files": {}}
+        lock["skills"]["zz"] = {
+            "source": "ex/skills",
+            "path": "skills/eng/two",
+            "vend": True,
+            "files": {},
+        }
         (self.root / "upstream.lock.json").write_text(json.dumps(lock))
         outside = Path(self.tmp.name) / "outside"
         outside.mkdir()
@@ -355,8 +467,13 @@ class TestResync(ResyncCase):
         three = self.root / "skills/three"
         three.mkdir(parents=True)
         (three / "SKILL.md").write_text("ours\n")
-        self.assertRefusedClean("--sha", self.sha1, "--add", "three=skills/eng/two",
-                                needle="already exists and is not pinned")
+        self.assertRefusedClean(
+            "--sha",
+            self.sha1,
+            "--add",
+            "three=skills/eng/two",
+            needle="already exists and is not pinned",
+        )
         own = self.root / "skills/two"
         own.mkdir(parents=True)
         (own / "SKILL.md").write_text("ours\n")
@@ -373,8 +490,12 @@ class TestResync(ResyncCase):
         self.assertEqual((own / "SKILL.md").read_text(), "ours\n")
 
     def test_malformed_lock_refuses_cleanly(self) -> None:
-        for text in ("{not json", "[]", '{"schema": 1, "sources": null, "skills": {}}',
-                     '{"schema": 1, "sources": {}, "skills": {"one": {"path": "x"}}}'):
+        for text in (
+            "{not json",
+            "[]",
+            '{"schema": 1, "sources": null, "skills": {}}',
+            '{"schema": 1, "sources": {}, "skills": {"one": {"path": "x"}}}',
+        ):
             with self.subTest(text=text):
                 (self.root / "upstream.lock.json").write_text(text)
                 rc, _, err = self.run_resync("--sha", self.sha1)
@@ -384,7 +505,9 @@ class TestResync(ResyncCase):
 
     def test_ownership_refusal_touches_nothing(self) -> None:
         self.assertEqual(self.run_resync("--sha", self.sha1)[0], 0)
-        (self.root / "skills/one/SKILL.md").write_bytes((self.root / "skills/one/SKILL.md").read_bytes())
+        (self.root / "skills/one/SKILL.md").write_bytes(
+            (self.root / "skills/one/SKILL.md").read_bytes()
+        )
         before = (self.root / "skills/one/SKILL.md").stat().st_ino
         own = self.root / "skills/two"
         own.mkdir()
@@ -406,11 +529,15 @@ class TestResync(ResyncCase):
         self.assertTrue(own.exists())
 
     def test_licence_case_variant_and_reserved_names_are_refused(self) -> None:
-        for name, needle in (("license", "collide with the root LICENSE"), ("License.md", None),
-                             ("license/x.md", "collide with the root LICENSE"),
-                             ("LICENSE/x.md", "collide with the root LICENSE"),
-                             ("con.txt", "Windows device name"), ("NUL", "Windows device name"),
-                             ("com1.md", "Windows device name")):
+        for name, needle in (
+            ("license", "collide with the root LICENSE"),
+            ("License.md", None),
+            ("license/x.md", "collide with the root LICENSE"),
+            ("LICENSE/x.md", "collide with the root LICENSE"),
+            ("con.txt", "Windows device name"),
+            ("NUL", "Windows device name"),
+            ("com1.md", "Windows device name"),
+        ):
             with self.subTest(name=name):
                 self.write_up(f"skills/eng/one/{name}", "x\n")
                 sha2 = self.commit(f"add {name}")
@@ -421,9 +548,11 @@ class TestResync(ResyncCase):
                 sh("git", "reset", "-q", "--hard", self.sha1, cwd=self.up)
 
     def test_source_without_url_or_with_null_licence_path_refuses_cleanly(self) -> None:
-        for src, needle in (({"license_path": None, "url": str(self.up)}, "must be objects"),
-                            ({"url": 3}, "must be objects"),
-                            ({"license_path": "LICENSE"}, "has no url")):
+        for src, needle in (
+            ({"license_path": None, "url": str(self.up)}, "must be objects"),
+            ({"url": 3}, "must be objects"),
+            ({"license_path": "LICENSE"}, "has no url"),
+        ):
             with self.subTest(src=src):
                 lock = self.lock()
                 lock["sources"]["ex/skills"] = src
@@ -434,20 +563,26 @@ class TestResync(ResyncCase):
                 self.assertNotIn("Traceback", err)
 
     def test_names_differing_only_by_case_are_refused(self) -> None:
-        sha2 = self.commit_via_index({"skills/eng/one/README.md": "a\n",
-                                      "skills/eng/one/readme.md": "b\n"}, "case pair")
+        sha2 = self.commit_via_index(
+            {"skills/eng/one/README.md": "a\n", "skills/eng/one/readme.md": "b\n"}, "case pair"
+        )
         self.assertRefusedClean("--sha", sha2, needle="differ only by case")
 
     def test_directories_differing_only_by_case_are_refused(self) -> None:
-        sha2 = self.commit_via_index({"skills/eng/one/Ref/a.md": "a\n",
-                                      "skills/eng/one/ref/b.md": "b\n"}, "directory case pair")
+        sha2 = self.commit_via_index(
+            {"skills/eng/one/Ref/a.md": "a\n", "skills/eng/one/ref/b.md": "b\n"},
+            "directory case pair",
+        )
         self.assertRefusedClean("--sha", sha2, needle="differ only by case")
 
     def test_device_name_skill_name_is_refused(self) -> None:
-        self.assertRefusedClean("--sha", self.sha1, "--add", "con=skills/eng/one", needle="Windows device name")
+        self.assertRefusedClean(
+            "--sha", self.sha1, "--add", "con=skills/eng/one", needle="Windows device name"
+        )
 
     def test_result_passes_check_skills(self) -> None:
         import check_skills
+
         self.run_resync("--sha", self.sha1)
         for guide in ("CONTRIBUTING.md", "AGENTS-block.md"):
             (self.root / guide).write_text("A plain guide.\n")

@@ -10,8 +10,14 @@ from pathlib import Path
 COMMIT = re.compile(rb"[0-9a-f]{40}")
 DEFAULT_ZIZMOR_CONFIG = Path(".github/zizmor.yml")
 ZIZMOR_INPUT_NAMES = {
-    b"action.yml", b"action.yaml", b"dependabot.yml", b"dependabot.yaml",
-    b".pre-commit-config.yml", b".pre-commit-config.yaml", b".pre-commit-hooks.yml", b".pre-commit-hooks.yaml",
+    b"action.yml",
+    b"action.yaml",
+    b"dependabot.yml",
+    b"dependabot.yaml",
+    b".pre-commit-config.yml",
+    b".pre-commit-config.yaml",
+    b".pre-commit-hooks.yml",
+    b".pre-commit-hooks.yaml",
 }
 
 
@@ -34,8 +40,21 @@ def changed_files(repository, base, head):
     # Keep both sides of a move as separate paths. A workflow moved out of .github still
     # needs lint, while a frozen file moved out of backlog/ is a permitted removal.
     # Override .gitmodules and local config: ignoring a gitlink change can hide a lint input.
-    diff = git(repository, "diff", "--raw", "--no-abbrev", "-z", "--no-renames", "--ignore-submodules=none",
-               "--no-ext-diff", "--no-textconv", "--no-color", merge_bases[0].decode("ascii"), head, "--")
+    diff = git(
+        repository,
+        "diff",
+        "--raw",
+        "--no-abbrev",
+        "-z",
+        "--no-renames",
+        "--ignore-submodules=none",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        merge_bases[0].decode("ascii"),
+        head,
+        "--",
+    )
     if not diff:
         return []
     items = diff.split(b"\0")
@@ -69,12 +88,16 @@ def has_unverified_zizmor_input(repository, revision):
         header, path = entry.split(b"\t", 1)
         # The collector reports non-UTF-8 paths before filtering by file name.
         path.decode("utf-8")
-        if path == os.fsencode(DEFAULT_ZIZMOR_CONFIG) and not header.startswith((b"100644 ", b"100755 ")):
+        if path == os.fsencode(DEFAULT_ZIZMOR_CONFIG) and not header.startswith(
+            (b"100644 ", b"100755 ")
+        ):
             return True
         if not header.startswith(b"120000 "):
             continue
         parts = path.split(b"/")
-        workflow = parts[-3:-1] == [b".github", b"workflows"] and parts[-1].endswith((b".yml", b".yaml"))
+        workflow = parts[-3:-1] == [b".github", b"workflows"] and parts[-1].endswith(
+            (b".yml", b".yaml")
+        )
         workflow_directory = parts[-1] == b".github" or parts[-2:] == [b".github", b"workflows"]
         if workflow or workflow_directory or parts[-1] in ZIZMOR_INPUT_NAMES:
             return True
@@ -93,20 +116,36 @@ def classify(repository, base, head, *, zizmor_policy=None):
         print(f"Frozen backlog path added or changed: {name!a}")
     # Custom policy paths can overlap the documentation paths, including after a rename.
     default_policy = zizmor_policy is not None and Path(zizmor_policy) == DEFAULT_ZIZMOR_CONFIG
-    skip_zizmor = default_policy and bool(files) and all(regular and is_documentation(name) for _, name, regular in files)
+    skip_zizmor = (
+        default_policy
+        and bool(files)
+        and all(regular and is_documentation(name) for _, name, regular in files)
+    )
     if skip_zizmor:
         try:
-            skip_zizmor = not any(has_unverified_zizmor_input(repository, ref) for ref in (base, head))
+            skip_zizmor = not any(
+                has_unverified_zizmor_input(repository, ref) for ref in (base, head)
+            )
         except (OSError, subprocess.CalledProcessError, ValueError) as error:
-            print(f"Zizmor inputs could not be verified. Running Zizmor. ({error})", file=sys.stderr)
+            print(
+                f"Zizmor inputs could not be verified. Running Zizmor. ({error})", file=sys.stderr
+            )
             skip_zizmor = False
     print(f"Classified {len(files)} changed paths from the pinned pull request commits.")
-    return {"skip-zizmor": str(skip_zizmor).lower(), "backlog": "modified" if offending else "frozen"}
+    return {
+        "skip-zizmor": str(skip_zizmor).lower(),
+        "backlog": "modified" if offending else "frozen",
+    }
 
 
 def zizmor_config(tree, name):
     relative = Path(name)
-    if relative.is_absolute() or relative == Path(".") or ".." in relative.parts or any(c in name for c in "\r\n"):
+    if (
+        relative.is_absolute()
+        or relative == Path(".")
+        or ".." in relative.parts
+        or any(c in name for c in "\r\n")
+    ):
         raise ValueError("zizmor-config must be a relative file path in the lint checkout")
     candidate = tree / relative
     if candidate.resolve() != tree.resolve() / relative:

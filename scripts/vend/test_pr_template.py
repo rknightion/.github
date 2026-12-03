@@ -47,13 +47,18 @@ class TestLegacyTail(PrTemplateCase):
         self.assertEqual(self.tpl().read_text().count("## Acceptance evidence"), 1)
 
     def test_tail_with_prose_in_it_is_appended_to_not_replaced(self) -> None:
-        text = G2O_REPO_PART + "## Issue\n\nCloses #4 because reasons.\n\n## Acceptance evidence\n\nMy own words.\n"
+        text = (
+            G2O_REPO_PART
+            + "## Issue\n\nCloses #4 because reasons.\n\n## Acceptance evidence\n\nMy own words.\n"
+        )
         self.seed(text)
         self.assertEqual(self.run_vend()[0], 0)
         self.assertEqual(self.tpl().read_text(), text.rstrip("\n") + "\n\n" + MANAGED + "\n")
 
     def test_tail_in_the_middle_is_not_a_tail(self) -> None:
-        text = "## Issue\n\n<!-- c -->\n\n## Acceptance evidence\n\n<!-- c -->\n\n## Notes\n\nMine.\n"
+        text = (
+            "## Issue\n\n<!-- c -->\n\n## Acceptance evidence\n\n<!-- c -->\n\n## Notes\n\nMine.\n"
+        )
         self.seed(text)
         self.assertEqual(self.run_vend()[0], 0)
         self.assertEqual(self.tpl().read_text(), text + "\n" + MANAGED + "\n")
@@ -65,11 +70,11 @@ class TestOddShape(PrTemplateCase):
         self.seed(text)
         self.assertEqual(self.run_vend()[0], 0)
         got = self.tpl().read_text()
-        self.assertIn("Refs #<number> (or \"Task: none, <reason>\")", got)
+        self.assertIn('Refs #<number> (or "Task: none, <reason>")', got)
         self.assertEqual(got, text[: text.index("## Issue")] + MANAGED + "\n")
 
     def test_odd_shape_gets_the_block_appended_and_nothing_else_changes(self) -> None:
-        text = "# Pull Request\n\n## Description\n\nRefs #<number> (or \"Task: none, <reason>\")\n\n- [ ] Done\n"
+        text = '# Pull Request\n\n## Description\n\nRefs #<number> (or "Task: none, <reason>")\n\n- [ ] Done\n'
         self.seed(text)
         self.assertEqual(self.run_vend()[0], 0)
         self.assertEqual(self.tpl().read_text(), text + "\n" + MANAGED + "\n")
@@ -111,7 +116,10 @@ class TestMissingAndNames(PrTemplateCase):
         self.assertEqual(self.tpl(rel).read_text(), "## Notes\n\nMine.\n\n" + MANAGED + "\n")
         self.assertIn(rel, summary["changed"])
         names = [p.name for p in (self.tgt / ".github").iterdir()]
-        self.assertEqual([n for n in names if n.lower() == "pull_request_template.md"], ["PULL_REQUEST_TEMPLATE.md"])
+        self.assertEqual(
+            [n for n in names if n.lower() == "pull_request_template.md"],
+            ["PULL_REQUEST_TEMPLATE.md"],
+        )
         self.assertIn(rel, self.record())
         self.assertNotIn(REL, self.record())
 
@@ -232,9 +240,13 @@ class TestHubSources(unittest.TestCase):
         block = (REPO / "vended" / "pull-request-block.md").read_text()
         full = (REPO / vend.PR_TEMPLATE_FULL).read_text()
         span = vend.find_region(full, vend.AGENTS_BEGIN, vend.AGENTS_END, "template")
-        self.assertIsNotNone(span, "docs/ac-evidence/pull_request_template.md needs the vended markers")
+        self.assertIsNotNone(
+            span, "docs/ac-evidence/pull_request_template.md needs the vended markers"
+        )
         self.assertEqual(full[span[0] : span[1]], vend.render_agents_block(block))
-        self.assertEqual(full[span[1] :].strip(), "", "nothing follows the block in the hub template")
+        self.assertEqual(
+            full[span[1] :].strip(), "", "nothing follows the block in the hub template"
+        )
 
     def test_block_follows_the_prose_rules_of_the_other_vended_text(self) -> None:
         block = (REPO / "vended" / "pull-request-block.md").read_text()

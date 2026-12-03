@@ -13,7 +13,8 @@ ROOT = Path(__file__).resolve().parent.parent
 VENDED = ROOT / "vended" / "grafana" / "Dockerfile"
 HUB_COPY = ROOT / ".grafana" / "Dockerfile"
 TOOLS_FROM = re.compile(
-    r"^FROM ghcr\.io/rknightion/assistant-sandbox-tools:main@sha256:[0-9a-f]{64} AS tools$", re.MULTILINE
+    r"^FROM ghcr\.io/rknightion/assistant-sandbox-tools:main@sha256:[0-9a-f]{64} AS tools$",
+    re.MULTILINE,
 )
 
 

@@ -5,6 +5,7 @@
 Identifiers are assembled at run time so this file never holds one the sweep would report.
 PRIVACY_SWEEP_SCRIPT points the suite at another copy of the sweep (used to show a test red).
 """
+
 import codecs
 import gzip
 import importlib.machinery
@@ -47,17 +48,35 @@ class Repo:
     def __init__(self, scratch):
         self.path = Path(scratch) / "repo"
         self.path.mkdir()
-        self.env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
-                    "PRIVACY_SWEEP_GH": str(Path(scratch) / "no-gh")}
+        self.env = {
+            **os.environ,
+            "GIT_CONFIG_GLOBAL": os.devnull,
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "PRIVACY_SWEEP_GH": str(Path(scratch) / "no-gh"),
+        }
         self.git("init", "-q", "-b", "main")
         self.write("README.md", "hello\n")
         self.commit("base")
         self.base = self.git("rev-parse", "HEAD").strip()
 
     def git(self, *args):
-        done = subprocess.run(["git", "-c", "user.name=export", "-c", "user.email=export" + AT + "example.com",
-                               "-c", "commit.gpgsign=false", *args],
-                              cwd=self.path, env=self.env, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(
+            [
+                "git",
+                "-c",
+                "user.name=export",
+                "-c",
+                "user.email=export" + AT + "example.com",
+                "-c",
+                "commit.gpgsign=false",
+                *args,
+            ],
+            cwd=self.path,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         if done.returncode != 0:
             raise AssertionError(f"git {args} failed: {done.stderr}")
         return done.stdout
@@ -72,8 +91,15 @@ class Repo:
         self.git("commit", "-q", "-m", message)
 
     def sweep(self, *args, script=SWEEP):
-        done = subprocess.run([sys.executable, "-I", str(script), *args], cwd=self.path, env=self.env,
-                              capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        done = subprocess.run(
+            [sys.executable, "-I", str(script), *args],
+            cwd=self.path,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            stdin=subprocess.DEVNULL,
+        )
         return done.returncode, done.stdout, done.stderr
 
 
@@ -89,11 +115,19 @@ class SweepTest(unittest.TestCase):
     def assert_finding(self, result, path, rule, secret):
         code, out, err = result
         self.assertEqual(code, 1, out + err)
-        self.assertTrue(any(line.startswith(F + path + ":") and line.endswith(": " + rule) for line in out.splitlines()), out)
+        self.assertTrue(
+            any(
+                line.startswith(F + path + ":") and line.endswith(": " + rule)
+                for line in out.splitlines()
+            ),
+            out,
+        )
         self.assertNotIn(secret, out + err)
 
     def test_clean_diff_passes(self):
-        self.repo.write("notes.md", "a plain line\nmail admin" + AT + "example.com about 192.0.2.10\n")
+        self.repo.write(
+            "notes.md", "a plain line\nmail admin" + AT + "example.com about 192.0.2.10\n"
+        )
         self.repo.commit("clean")
         code, out, err = self.branch_sweep()
         self.assertEqual(code, 0, out + err)
@@ -125,12 +159,16 @@ class SweepTest(unittest.TestCase):
         self.assertEqual(code, 1, out + err)
         self.assertEqual(out.strip(), F + "net.md:1:5: address")
         code, out, err = self.branch_sweep("--strict-addresses")
-        self.assertEqual(out.strip().splitlines(), [F + "net.md:1:5: address", F + "net.md:2:5: address"])
+        self.assertEqual(
+            out.strip().splitlines(), [F + "net.md:1:5: address", F + "net.md:2:5: address"]
+        )
         self.assertNotIn(PUBLIC_IP, out + err)
         self.assertNotIn(LAN_IP, out + err)
 
     def test_version_strings_not_addresses(self):
-        self.repo.write("deps.txt", f"pkg=={PUBLIC_IP}\nv{PUBLIC_IP}\nversion: {PUBLIC_IP}\n{PUBLIC_IP}.1\n")
+        self.repo.write(
+            "deps.txt", f"pkg=={PUBLIC_IP}\nv{PUBLIC_IP}\nversion: {PUBLIC_IP}\n{PUBLIC_IP}.1\n"
+        )
         self.repo.commit("versions")
         code, out, err = self.branch_sweep()
         self.assertEqual(code, 0, out + err)
@@ -139,7 +177,10 @@ class SweepTest(unittest.TestCase):
         self.repo.write("net.md", "modem default " + PUBLIC_IP + " and " + EMAIL + "\n")
         self.repo.commit("documented defaults")
         self.assertEqual(self.branch_sweep()[0], 1)
-        self.repo.write(".github/privacy/allow.txt", "# documented vendor defaults\n" + PUBLIC_IP + "\n" + EMAIL.upper() + "\n")
+        self.repo.write(
+            ".github/privacy/allow.txt",
+            "# documented vendor defaults\n" + PUBLIC_IP + "\n" + EMAIL.upper() + "\n",
+        )
         code, out, err = self.branch_sweep()
         self.assertEqual(code, 0, out + err)
         # --no-repo-files ignores the working tree's allow file, as CI does.
@@ -163,7 +204,10 @@ class SweepTest(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
 
     def allow_sweep(self, content, allow_bytes):
-        if not (self.repo.path / "net.md").is_file() or (self.repo.path / "net.md").read_text() != content:
+        if (
+            not (self.repo.path / "net.md").is_file()
+            or (self.repo.path / "net.md").read_text() != content
+        ):
             self.repo.write("net.md", content)
             self.repo.commit("allow probe")
         allow = Path(self.scratch) / "allow.txt"
@@ -174,33 +218,46 @@ class SweepTest(unittest.TestCase):
         # str.splitlines() also breaks on \v, \f, \x1c-\x1e, \x85 and U+2028/2029, so one visible line
         # carried a second, unseen allow entry.
         for separator in ("\v", "\f", "\x1c", "\x85", "\u2028"):
-            code, out, err = self.allow_sweep("dns " + PUBLIC_IP + "\n", ("vendor default" + separator + PUBLIC_IP + "\n").encode())
+            code, out, err = self.allow_sweep(
+                "dns " + PUBLIC_IP + "\n",
+                ("vendor default" + separator + PUBLIC_IP + "\n").encode(),
+            )
             self.assertEqual(code, 2, (repr(separator), out, err))
             self.assertIn("allow", err)
 
     def test_indented_comment_in_allow_file_cannot_sweep(self):
-        code, out, err = self.allow_sweep("dns " + PUBLIC_IP + "\n", ("  # note\n" + PUBLIC_IP + "\n").encode())
+        code, out, err = self.allow_sweep(
+            "dns " + PUBLIC_IP + "\n", ("  # note\n" + PUBLIC_IP + "\n").encode()
+        )
         self.assertEqual(code, 2, out + err)
 
     def test_allow_folds_ascii_case_only(self):
         # Unicode case folding reads U+017F (long s) as s, so the allowed address matched text holding a
         # different address, one letter shorter, and hid it.
-        code, out, err = self.allow_sweep("contact \u017f" + EMAIL[1:] + "\n", (EMAIL + "\n").encode())
+        code, out, err = self.allow_sweep(
+            "contact \u017f" + EMAIL[1:] + "\n", (EMAIL + "\n").encode()
+        )
         self.assertEqual((code, out.strip()), (1, F + "net.md:1:10: email"), err)
-        code, out, err = self.allow_sweep("contact " + EMAIL.upper() + "\n", (EMAIL + "\n").encode())
+        code, out, err = self.allow_sweep(
+            "contact " + EMAIL.upper() + "\n", (EMAIL + "\n").encode()
+        )
         self.assertEqual(code, 0, out + err)
 
     def test_overlapping_allow_entries_never_combine(self):
         # Each finding must lie inside one occurrence of one entry; two entries that overlap or touch and
         # together cover the finding do not suppress it.
         half, rest = EMAIL[:12], EMAIL[8:]
-        code, out, err = self.allow_sweep("contact " + EMAIL + "\n", (half + "\n" + rest + "\n").encode())
+        code, out, err = self.allow_sweep(
+            "contact " + EMAIL + "\n", (half + "\n" + rest + "\n").encode()
+        )
         self.assertEqual((code, out.strip()), (1, F + "net.md:1:9: email"), err)
 
     def test_overlapping_occurrences_of_one_entry_each_allow(self):
         # An entry that occurs twice, overlapping, allows a finding inside the second occurrence too.
         entry = EMAIL + " " + EMAIL
-        code, out, err = self.allow_sweep("x " + entry + " " + EMAIL + "\n", (entry + "\n").encode())
+        code, out, err = self.allow_sweep(
+            "x " + entry + " " + EMAIL + "\n", (entry + "\n").encode()
+        )
         self.assertEqual((code, out.strip()), (0, ""), out + err)
 
     def test_repo_patterns_file_applied(self):
@@ -224,7 +281,12 @@ class SweepTest(unittest.TestCase):
     def test_credential_shape_found(self):
         self.repo.write("config.env", "TOKEN=" + TOKEN + "\n")
         self.repo.commit("token")
-        self.assert_finding(self.branch_sweep(), "config.env", "pattern:identifier-patterns.txt:" + self.default_line("gh[pousr]_"), TOKEN)
+        self.assert_finding(
+            self.branch_sweep(),
+            "config.env",
+            "pattern:identifier-patterns.txt:" + self.default_line("gh[pousr]_"),
+            TOKEN,
+        )
 
     def default_line(self, prefix):
         lines = (SWEEP.parent / "identifier-patterns.txt").read_text().splitlines()
@@ -266,7 +328,9 @@ class SweepTest(unittest.TestCase):
             code, out, err = result
             self.assertEqual(code, 1, out + err)
             self.assertTrue(out.strip(), out)
-            self.assertFalse(any(line.lstrip().startswith("::") for line in (out + err).splitlines()), out + err)
+            self.assertFalse(
+                any(line.lstrip().startswith("::") for line in (out + err).splitlines()), out + err
+            )
 
     def test_empty_added_file_name_is_swept(self):
         name = "contact-" + EMAIL + ".txt"
@@ -335,8 +399,11 @@ class SweepTest(unittest.TestCase):
         self.repo.write("notes.txt", codecs.BOM_UTF16_LE + ("first line\n" * 3).encode("utf-16-le"))
         self.repo.commit("utf-16 base")
         base = self.repo.git("rev-parse", "HEAD").strip()
-        self.repo.write("notes.txt", codecs.BOM_UTF16_LE
-                        + ("first line\n" * 3 + "中文" * 200 + " " + EMAIL + "\n").encode("utf-16-le"))
+        self.repo.write(
+            "notes.txt",
+            codecs.BOM_UTF16_LE
+            + ("first line\n" * 3 + "中文" * 200 + " " + EMAIL + "\n").encode("utf-16-le"),
+        )
         self.repo.commit("append cjk and an email")
         code, out, err = self.repo.sweep("--base", base)
         self.assertEqual((code, out.strip()), (1, F + "notes.txt:4:402: email"), err)
@@ -416,8 +483,12 @@ class SweepTest(unittest.TestCase):
 
     def test_gzip_header_fields_are_swept(self):
         secret = EMAIL.encode()
-        for blob in (self.gz_fields("clean\n", name=secret), self.gz_fields("clean\n", comment=secret),
-                     self.gz_fields("clean\n", extra=secret), self.gz("clean\n") + self.gz_fields("clean\n", name=secret)):
+        for blob in (
+            self.gz_fields("clean\n", name=secret),
+            self.gz_fields("clean\n", comment=secret),
+            self.gz_fields("clean\n", extra=secret),
+            self.gz("clean\n") + self.gz_fields("clean\n", name=secret),
+        ):
             self.repo.write("dump.gz", blob)
             self.repo.git("add", "-A")
             for result in (self.repo.sweep("--files", "dump.gz"), self.repo.sweep("--staged")):
@@ -437,13 +508,21 @@ class SweepTest(unittest.TestCase):
         # nor a NUL; the email is in the payload, which no added row holds.
         def blob(middle):
             return self.gz_fields("contact " + EMAIL + "\n", comment=b"a\n" + middle + b"\nb")
+
         self.repo.write("snap.gz", blob(b"one"))
         self.repo.commit("gz base")
         base = self.repo.git("rev-parse", "HEAD").strip()
         self.repo.write("snap.gz", blob(b"two"))
         self.repo.commit("edit a comment line")
-        added = subprocess.run(["git", "diff", "--text", "--unified=0", base, "HEAD"], cwd=self.repo.path, capture_output=True).stdout
-        self.assertEqual([r for r in added.split(b"\n") if r.startswith(b"+") and not r.startswith(b"+++")], [b"+two"])
+        added = subprocess.run(
+            ["git", "diff", "--text", "--unified=0", base, "HEAD"],
+            cwd=self.repo.path,
+            capture_output=True,
+        ).stdout
+        self.assertEqual(
+            [r for r in added.split(b"\n") if r.startswith(b"+") and not r.startswith(b"+++")],
+            [b"+two"],
+        )
         code, out, err = self.repo.sweep("--base", base)
         self.assertEqual(code, 1, out + err)
         self.assertNotIn(EMAIL, out + err)
@@ -470,16 +549,58 @@ class SweepTest(unittest.TestCase):
         self.assertIn("0:notes.txt:2:9: email", out)
 
     def test_reserved_label_counts_only_before_a_known_end(self):
-        goes_on = [".xn--p1ai", "_y.com", ".1com", chr(0xE9) + ".com", "e" + chr(0x301) + ".com", chr(0x200D) + ".com", chr(0xAD) + ".com",
-                   chr(0x3002) + "com", chr(0xFF0E) + "com", chr(92) + ".corp-mail.io", "[.]corp-mail.io", "%2ecorp-mail.io",
-                   "&#46;corp-mail.io", "&period;com", "." * 9 + "com", chr(0x7F) + ".corp-mail.io", AT + "mail.corp-mail.io"]
+        goes_on = [
+            ".xn--p1ai",
+            "_y.com",
+            ".1com",
+            chr(0xE9) + ".com",
+            "e" + chr(0x301) + ".com",
+            chr(0x200D) + ".com",
+            chr(0xAD) + ".com",
+            chr(0x3002) + "com",
+            chr(0xFF0E) + "com",
+            chr(92) + ".corp-mail.io",
+            "[.]corp-mail.io",
+            "%2ecorp-mail.io",
+            "&#46;corp-mail.io",
+            "&period;com",
+            "." * 9 + "com",
+            chr(0x7F) + ".corp-mail.io",
+            AT + "mail.corp-mail.io",
+        ]
         for label in ("test", "invalid", "localhost"):
             for tail in goes_on:
-                self.repo.write("mail.txt", ("mail a" + AT + "corp." + label + tail + "\n").encode())
+                self.repo.write(
+                    "mail.txt", ("mail a" + AT + "corp." + label + tail + "\n").encode()
+                )
                 self.assertEqual(self.repo.sweep("--files", "mail.txt")[0], 1, (label, tail))
-            self.repo.write("mail.txt", b"mail a" + AT.encode() + b"corp." + label.encode() + b"\xe9.com\n")
+            self.repo.write(
+                "mail.txt", b"mail a" + AT.encode() + b"corp." + label.encode() + b"\xe9.com\n"
+            )
             self.assertEqual(self.repo.sweep("--files", "mail.txt")[0], 1, "latin-1")
-        ends = ["", ".", ", next", ")", '"', "'", chr(96), "<br>", ">", ";", ":5432/db", "/path", chr(92) + 'n"', "]", "}", "|", "*", "!", "?x=1", ". Next", "." + chr(9) + "x"]
+        ends = [
+            "",
+            ".",
+            ", next",
+            ")",
+            '"',
+            "'",
+            chr(96),
+            "<br>",
+            ">",
+            ";",
+            ":5432/db",
+            "/path",
+            chr(92) + 'n"',
+            "]",
+            "}",
+            "|",
+            "*",
+            "!",
+            "?x=1",
+            ". Next",
+            "." + chr(9) + "x",
+        ]
         for tail in ends:
             self.repo.write("mail.txt", "mail a" + AT + "corp.test" + tail + "\n")
             self.assertEqual(self.repo.sweep("--files", "mail.txt")[0], 0, tail)
@@ -488,7 +609,10 @@ class SweepTest(unittest.TestCase):
         return b"clean line\n" * 80 + ("x" + EMAIL + " y").encode("utf-16-le") + b"\n"
 
     def test_gzip_payload_row_holding_nuls_gets_both_views(self):
-        for blob in (gzip.compress(self.nul_row(), compresslevel=0, mtime=0), gzip.compress(self.nul_row(), mtime=0)):
+        for blob in (
+            gzip.compress(self.nul_row(), compresslevel=0, mtime=0),
+            gzip.compress(self.nul_row(), mtime=0),
+        ):
             self.repo.write("n.gz", blob)
             self.repo.git("add", "-A")
             for result in (self.repo.sweep("--files", "n.gz"), self.repo.sweep("--staged")):
@@ -545,16 +669,29 @@ class SweepTest(unittest.TestCase):
     def test_nul_next_to_a_letter_does_not_hide_an_address(self):
         # Stripping NULs glues A to the address (A8.8.4.4, a version-like token); a NUL read as a
         # line break keeps it apart. An email both views see is reported once.
-        self.repo.write("blob.dat", b"\0" * 100 + b"A\0" + PUBLIC_IP.encode() + b"\n"
-                        + b"\0" * 50 + b" " + EMAIL.encode() + b"\n")
+        self.repo.write(
+            "blob.dat",
+            b"\0" * 100
+            + b"A\0"
+            + PUBLIC_IP.encode()
+            + b"\n"
+            + b"\0" * 50
+            + b" "
+            + EMAIL.encode()
+            + b"\n",
+        )
         self.repo.commit("probe")
         for result in (self.branch_sweep(), self.repo.sweep("--files", "blob.dat")):
             code, out, err = result
             self.assertEqual(code, 1, out + err)
             found = out.strip().splitlines()
             self.assertEqual(len(found), 2, out)
-            self.assertTrue(found[0].startswith(F + "blob.dat:1:") and found[0].endswith(": address"), out)
-            self.assertTrue(found[1].startswith(F + "blob.dat:2:") and found[1].endswith(": email"), out)
+            self.assertTrue(
+                found[0].startswith(F + "blob.dat:1:") and found[0].endswith(": address"), out
+            )
+            self.assertTrue(
+                found[1].startswith(F + "blob.dat:2:") and found[1].endswith(": email"), out
+            )
             self.assertNotIn(PUBLIC_IP, out + err)
 
     def test_nul_heavy_rows_in_a_text_file_are_swept(self):
@@ -684,13 +821,17 @@ class ExemptTest(unittest.TestCase):
         self.repo.base = self.repo.git("rev-parse", "HEAD").strip()
 
     def add(self, path, text):
-        self.repo.write(path, gzip.compress(text.encode(), mtime=0) if path.endswith(".gz") else text)
+        self.repo.write(
+            path, gzip.compress(text.encode(), mtime=0) if path.endswith(".gz") else text
+        )
         self.repo.commit("add " + path)
 
     def rules(self, result, path=SPEC):
         code, out, err = result
         self.assertIn(code, (0, 1), out + err)
-        return [line.rsplit(": ", 1)[1] for line in out.splitlines() if line.startswith(F + path + ":")]
+        return [
+            line.rsplit(": ", 1)[1] for line in out.splitlines() if line.startswith(F + path + ":")
+        ]
 
     def workflow_step(self):
         """Run the reusable workflow's sweep step as CI does, with the sweep beside the checkout."""
@@ -703,10 +844,22 @@ class ExemptTest(unittest.TestCase):
         shutil.copy(SWEEP, judge / "sweep")
         shutil.copy(SWEEP.parent / "identifier-patterns.txt", judge / "identifier-patterns.txt")
         runner = tempfile.mkdtemp(dir=self.scratch)
-        env = {**self.repo.env, "BASE_SHA": self.repo.base, "HEAD_SHA": self.repo.git("rev-parse", "HEAD").strip(),
-               "STRICT_ADDRESSES": "false", "RUNNER_TEMP": runner}
-        done = subprocess.run(["bash", "-c", script], cwd=self.repo.path, env=env, capture_output=True,
-                              text=True, timeout=120, stdin=subprocess.DEVNULL)
+        env = {
+            **self.repo.env,
+            "BASE_SHA": self.repo.base,
+            "HEAD_SHA": self.repo.git("rev-parse", "HEAD").strip(),
+            "STRICT_ADDRESSES": "false",
+            "RUNNER_TEMP": runner,
+        }
+        done = subprocess.run(
+            ["bash", "-c", script],
+            cwd=self.repo.path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=120,
+            stdin=subprocess.DEVNULL,
+        )
         return done.returncode, done.stdout, done.stderr
 
     def test_listed_classes_are_not_reported_in_the_exempt_file(self):
@@ -724,14 +877,22 @@ class ExemptTest(unittest.TestCase):
 
     def test_other_paths_are_still_reported(self):
         self.exempt_on_base(ALL_CLASSES + " " + SPEC + "\n")
-        others = ["other.json.gz", "spec/other.json.gz", "x/" + SPEC, SPEC + ".bak", "openapi.json.gz"]
+        others = [
+            "other.json.gz",
+            "spec/other.json.gz",
+            "x/" + SPEC,
+            SPEC + ".bak",
+            "openapi.json.gz",
+        ]
         for path in others:
             self.add(path, self.PUBLIC)
         self.add(SPEC, self.PUBLIC)
         result = self.branch_sweep()
         self.assertEqual(self.rules(result), [])
         for path in others:
-            self.assertEqual(self.rules(result, path), ["email", "address", PEM_RULE, PEM_RULE], path)
+            self.assertEqual(
+                self.rules(result, path), ["email", "address", PEM_RULE, PEM_RULE], path
+            )
 
     def test_only_the_listed_classes_are_switched_off(self):
         self.exempt_on_base("email " + SPEC + "\n")
@@ -740,8 +901,21 @@ class ExemptTest(unittest.TestCase):
 
     def test_credentials_are_still_reported_in_the_exempt_file(self):
         self.exempt_on_base(ALL_CLASSES + " " + SPEC + "\n")
-        self.add(SPEC, TOKEN + "\n" + PRIVATE_KEY + "\n" + CERTIFICATE + " " + PRIVATE_KEY + "\n" + MAILBOX + "\n"
-                 + PEM + "CERTIFICATE REQUEST KEY-----\n")
+        self.add(
+            SPEC,
+            TOKEN
+            + "\n"
+            + PRIVATE_KEY
+            + "\n"
+            + CERTIFICATE
+            + " "
+            + PRIVATE_KEY
+            + "\n"
+            + MAILBOX
+            + "\n"
+            + PEM
+            + "CERTIFICATE REQUEST KEY-----\n",
+        )
         code, out, err = self.branch_sweep()
         found = [line.split(":")[2] for line in out.splitlines()]
         self.assertEqual((code, found), (1, ["1", "2", "3", "4", "5"]), out + err)
@@ -752,7 +926,10 @@ class ExemptTest(unittest.TestCase):
         self.add(SPEC, self.PUBLIC)
         code, out, err = self.workflow_step()
         self.assertEqual((code, len(self.rules((code, out, err)))), (1, 4), out + err)
-        self.assertEqual(self.rules(self.branch_sweep("--no-repo-files")), ["email", "address", PEM_RULE, PEM_RULE])
+        self.assertEqual(
+            self.rules(self.branch_sweep("--no-repo-files")),
+            ["email", "address", PEM_RULE, PEM_RULE],
+        )
 
     def test_without_an_exempt_file_ci_reports_everything(self):
         self.add(SPEC, self.PUBLIC)
@@ -764,12 +941,16 @@ class ExemptTest(unittest.TestCase):
         given.write_bytes((ALL_CLASSES + " " + SPEC).encode() + bytes([13, 10]))
         code, out, err = self.branch_sweep("--no-repo-files", "--exempt", str(given))
         self.assertEqual(code, 0, out + err)
-        self.assertEqual(self.branch_sweep("--exempt", str(Path(self.scratch) / "absent.txt"))[0], 2)
+        self.assertEqual(
+            self.branch_sweep("--exempt", str(Path(self.scratch) / "absent.txt"))[0], 2
+        )
 
     def test_files_mode_is_not_exempted(self):
         self.exempt_on_base(ALL_CLASSES + " " + SPEC + "\n")
         self.add(SPEC, self.PUBLIC)
-        self.assertEqual(self.rules(self.repo.sweep("--files", SPEC)), ["email", "address", PEM_RULE, PEM_RULE])
+        self.assertEqual(
+            self.rules(self.repo.sweep("--files", SPEC)), ["email", "address", PEM_RULE, PEM_RULE]
+        )
 
     def test_a_malformed_entry_cannot_sweep(self):
         bad = {

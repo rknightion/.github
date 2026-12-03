@@ -21,11 +21,21 @@ DASH_EM = "—"
 DASH_EN = "–"
 MIT_TEXT = "MIT License\n\nCopyright (c) 2026 Example\n\nPermission is hereby granted, free of charge, ...\n"
 APACHE_TEXT = "                                 Apache License\n                           Version 2.0, January 2004\n"
-LICENSE_TEXTS = {"MIT": MIT_TEXT, "Apache-2.0": APACHE_TEXT, "Apache-2.0 AND MIT": APACHE_TEXT + MIT_TEXT}
+LICENSE_TEXTS = {
+    "MIT": MIT_TEXT,
+    "Apache-2.0": APACHE_TEXT,
+    "Apache-2.0 AND MIT": APACHE_TEXT + MIT_TEXT,
+}
 
 
-def skill_text(name: str, *, license: str = "MIT", extra_meta: str = "", body: str = "",
-               description: str = "Use it before testing the lint.") -> str:
+def skill_text(
+    name: str,
+    *,
+    license: str = "MIT",
+    extra_meta: str = "",
+    body: str = "",
+    description: str = "Use it before testing the lint.",
+) -> str:
     return (
         f"---\nname: {name}\ndescription: {description}\nlicense: {license}\n{extra_meta}---\n\n"
         f"# {name}\n\nSource: https://example.com/{name}\n\n"
@@ -45,8 +55,15 @@ class LintCase(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def add_skill(self, name: str, text: str | None = None, *, license_file: bool = True,
-                  license_text: str | None = None, **kw) -> Path:
+    def add_skill(
+        self,
+        name: str,
+        text: str | None = None,
+        *,
+        license_file: bool = True,
+        license_text: str | None = None,
+        **kw,
+    ) -> Path:
         d = self.root / "skills" / name
         d.mkdir(parents=True, exist_ok=True)
         (d / "SKILL.md").write_text(text if text is not None else skill_text(name, **kw))
@@ -101,6 +118,7 @@ class TestStructure(LintCase):
 
     def test_missing_skills_directory_is_a_finding(self) -> None:
         import shutil
+
         shutil.rmtree(self.root / "skills")
         self.assertFinding("skills:0: missing")
 
@@ -131,7 +149,10 @@ class TestStructure(LintCase):
         self.assertFinding("description is missing or empty")
 
     def test_plain_description_with_colon_space_is_invalid_yaml(self) -> None:
-        self.add_skill("colon-skill", description="Review a diff. Not for proving work is done: AGENTS.md covers it.")
+        self.add_skill(
+            "colon-skill",
+            description="Review a diff. Not for proving work is done: AGENTS.md covers it.",
+        )
         self.assertFinding("not valid YAML")
 
     def test_plain_value_with_space_hash_is_cut_short(self) -> None:
@@ -139,7 +160,9 @@ class TestStructure(LintCase):
         self.assertFinding("reads as a comment")
 
     def test_quoted_description_with_colon_space_passes(self) -> None:
-        self.add_skill("quoted-skill", description='"Not for proving work is done: AGENTS.md covers it."')
+        self.add_skill(
+            "quoted-skill", description='"Not for proving work is done: AGENTS.md covers it."'
+        )
         rc, out = self.lint()
         self.assertEqual(rc, 0, out)
 
@@ -152,10 +175,12 @@ class TestStructure(LintCase):
         self.assertEqual(self.lint()[0], 0)
 
     def test_license_text_must_match_frontmatter(self) -> None:
-        for name, lic, text in (("mit-apache-skill", "MIT", APACHE_TEXT),
-                                ("apache-mit-skill", "Apache-2.0", MIT_TEXT),
-                                ("both-mit-only-skill", "Apache-2.0 AND MIT", MIT_TEXT),
-                                ("both-apache-only-skill", "Apache-2.0 AND MIT", APACHE_TEXT)):
+        for name, lic, text in (
+            ("mit-apache-skill", "MIT", APACHE_TEXT),
+            ("apache-mit-skill", "Apache-2.0", MIT_TEXT),
+            ("both-mit-only-skill", "Apache-2.0 AND MIT", MIT_TEXT),
+            ("both-apache-only-skill", "Apache-2.0 AND MIT", APACHE_TEXT),
+        ):
             with self.subTest(name=name):
                 d = self.add_skill(name, license=lic, license_text=text)
                 try:
@@ -185,26 +210,34 @@ class TestStructure(LintCase):
         self.assertFinding("must not carry allowed-tools")
 
     def test_no_source_line(self) -> None:
-        self.add_skill("nosrc-skill",
-                       "---\nname: nosrc-skill\ndescription: d\nlicense: MIT\n---\n\n"
-                       "Changes from the source: y\n")
+        self.add_skill(
+            "nosrc-skill",
+            "---\nname: nosrc-skill\ndescription: d\nlicense: MIT\n---\n\n"
+            "Changes from the source: y\n",
+        )
         self.assertFinding("no 'Source:' line")
 
     def test_source_only_in_frontmatter_does_not_count(self) -> None:
-        self.add_skill("fmsrc-skill",
-                       "---\nname: fmsrc-skill\ndescription: d\nlicense: MIT\nSource: x\n---\n\n"
-                       "Changes from the source: y\n")
+        self.add_skill(
+            "fmsrc-skill",
+            "---\nname: fmsrc-skill\ndescription: d\nlicense: MIT\nSource: x\n---\n\n"
+            "Changes from the source: y\n",
+        )
         self.assertFinding("no 'Source:' line")
 
     def test_source_only_inside_a_code_block_does_not_count(self) -> None:
-        self.add_skill("codesrc-skill",
-                       "---\nname: codesrc-skill\ndescription: d\nlicense: MIT\n---\n\n"
-                       "```\nSource: x\n```\n\nChanges from the source: y\n")
+        self.add_skill(
+            "codesrc-skill",
+            "---\nname: codesrc-skill\ndescription: d\nlicense: MIT\n---\n\n"
+            "```\nSource: x\n```\n\nChanges from the source: y\n",
+        )
         self.assertFinding("no 'Source:' line")
 
     def test_no_changes_note(self) -> None:
-        self.add_skill("nochg-skill",
-                       "---\nname: nochg-skill\ndescription: d\nlicense: MIT\n---\n\nSource: x\n")
+        self.add_skill(
+            "nochg-skill",
+            "---\nname: nochg-skill\ndescription: d\nlicense: MIT\n---\n\nSource: x\n",
+        )
         self.assertFinding("no 'Changes from the source' note")
 
 
@@ -235,10 +268,18 @@ class TestTextRules(LintCase):
         # content; read as a closer, it flipped every later fence and hid the prose after the block.
         self.block("```\nexample\n```bash title\nstill code -- here\n```\n\nafter -- fence\n")
         out = check_skills.run(self.root)
-        self.assertEqual([f for f in out if "double hyphen" in f], [f"{self.root / 'AGENTS-block.md'}:7: double hyphen outside code; rewrite the sentence"], out)
+        self.assertEqual(
+            [f for f in out if "double hyphen" in f],
+            [
+                f"{self.root / 'AGENTS-block.md'}:7: double hyphen outside code; rewrite the sentence"
+            ],
+            out,
+        )
 
     def test_shorter_or_other_fence_does_not_close(self) -> None:
-        lines = list(check_skills.prose_lines("````md\n```\nin -- code\n````\nout\n~~~\n```\nx\n~~~\nlast\n"))
+        lines = list(
+            check_skills.prose_lines("````md\n```\nin -- code\n````\nout\n~~~\n```\nx\n~~~\nlast\n")
+        )
         self.assertEqual(lines, [(5, "out"), (10, "last")])
 
     def test_opener_with_info_string_opens_and_bare_fence_closes(self) -> None:
@@ -259,9 +300,21 @@ class TestTextRules(LintCase):
 
     def test_public_list_is_exactly_the_generic_terms(self) -> None:
         # Estate-specific names go in VENDED_EXTRA_TERMS_FILE, never in this public list.
-        self.assertEqual(set(check_skills.FORBIDDEN_TERMS), {
-            "portina", "copilot", "dsreview", "coderabbit", "kodus", "merge-hold", "gaterun", "synthkit",
-            "/Users/", "~/repos"})
+        self.assertEqual(
+            set(check_skills.FORBIDDEN_TERMS),
+            {
+                "portina",
+                "copilot",
+                "dsreview",
+                "coderabbit",
+                "kodus",
+                "merge-hold",
+                "gaterun",
+                "synthkit",
+                "/Users/",
+                "~/repos",
+            },
+        )
 
     def test_extra_terms_file(self) -> None:
         terms = Path(self.tmp.name) / "terms.txt"
@@ -306,8 +359,11 @@ class TestReferences(LintCase):
         self.assertFinding("default-set skill cites opt-in skill 'opt-skill'")
 
     def test_opt_in_may_cite_default(self) -> None:
-        self.add_skill("opt2-skill", extra_meta="metadata:\n  vended: opt-in\n",
-                       body="Use good-skill and opt-skill.\n")
+        self.add_skill(
+            "opt2-skill",
+            extra_meta="metadata:\n  vended: opt-in\n",
+            body="Use good-skill and opt-skill.\n",
+        )
         self.assertEqual(self.lint()[0], 0)
 
     def test_name_inside_longer_word_is_not_a_reference(self) -> None:
@@ -323,8 +379,17 @@ class TestReferences(LintCase):
 
 class TestPortableNames(LintCase):
     def test_unportable_file_names_are_findings(self) -> None:
-        for bad in ("a b.md", "CON:x.md", ".hidden", "trail.", "back\\slash.md", "x.md\n", "con.txt",
-                    "NUL", "lpt9.md"):
+        for bad in (
+            "a b.md",
+            "CON:x.md",
+            ".hidden",
+            "trail.",
+            "back\\slash.md",
+            "x.md\n",
+            "con.txt",
+            "NUL",
+            "lpt9.md",
+        ):
             with self.subTest(name=bad):
                 d = self.add_skill("names-skill")
                 (d / bad).write_text("x\n")
@@ -340,8 +405,15 @@ class TestPortableNames(LintCase):
 
     def test_device_name_lock_name_is_a_finding(self) -> None:
         # No device-named skill dir here: the finding must come from the lock name alone.
-        (self.root / "upstream.lock.json").write_text(json.dumps({"schema": 1, "sources": {}, "skills": {
-            "nul": {"source": "s", "path": "p", "vend": False, "files": {}}}}))
+        (self.root / "upstream.lock.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "sources": {},
+                    "skills": {"nul": {"source": "s", "path": "p", "vend": False, "files": {}}},
+                }
+            )
+        )
         self.assertFinding("skill name 'nul' may not be a Windows device name")
 
     def test_case_colliding_names_are_a_finding(self) -> None:
@@ -355,10 +427,13 @@ class TestPortableNames(LintCase):
         self.assertEqual(self.lint()[0], 0)
 
     def test_non_object_lock_parts_are_a_finding(self) -> None:
-        for lock in ({"schema": 1, "skills": []}, {"schema": 1, "sources": {"s": "x"}},
-                     {"schema": 1, "skills": {"a": "x"}},
-                     {"schema": 1, "skills": {"a": {"files": {"SKILL.md": "x"}}}},
-                     {"schema": 1, "skills": {"a": {"files": []}}}):
+        for lock in (
+            {"schema": 1, "skills": []},
+            {"schema": 1, "sources": {"s": "x"}},
+            {"schema": 1, "skills": {"a": "x"}},
+            {"schema": 1, "skills": {"a": {"files": {"SKILL.md": "x"}}}},
+            {"schema": 1, "skills": {"a": {"files": []}}},
+        ):
             with self.subTest(lock=lock):
                 (self.root / "upstream.lock.json").write_text(json.dumps(lock))
                 self.assertFinding("sources and skills must be objects of objects")
@@ -366,8 +441,11 @@ class TestPortableNames(LintCase):
     def test_unsafe_lock_skill_name_is_a_finding(self) -> None:
         for name in ("Bad..Name", "foo\n"):
             with self.subTest(name=name):
-                lock = {"schema": 1, "sources": {"ex/s": {"url": "u", "sha": "a" * 40}},
-                        "skills": {name: {"source": "ex/s", "path": "p", "vend": False, "files": {}}}}
+                lock = {
+                    "schema": 1,
+                    "sources": {"ex/s": {"url": "u", "sha": "a" * 40}},
+                    "skills": {name: {"source": "ex/s", "path": "p", "vend": False, "files": {}}},
+                }
                 (self.root / "upstream.lock.json").write_text(json.dumps(lock))
                 self.assertFinding("must be lower-case letters, digits and hyphens")
 
@@ -399,11 +477,14 @@ class TestDeadReferences(LintCase):
 
     def test_guide_link_to_a_missing_path_is_a_finding(self) -> None:
         (self.root / "CONTRIBUTING.md").write_text("See [the docs](docs/guide.md).\n")
-        self.assertFinding("CONTRIBUTING.md:1: links 'docs/guide.md', which does not exist in a consumer")
+        self.assertFinding(
+            "CONTRIBUTING.md:1: links 'docs/guide.md', which does not exist in a consumer"
+        )
 
     def test_guide_link_to_a_file_a_consumer_has_passes(self) -> None:
         (self.root / "CONTRIBUTING.md").write_text(
-            "See [agents](AGENTS.md) and [a skill](.agents/skills/good-skill/SKILL.md).\n")
+            "See [agents](AGENTS.md) and [a skill](.agents/skills/good-skill/SKILL.md).\n"
+        )
         self.assertEqual(self.lint(), (0, ""))
 
     def test_agents_block_is_read_as_agents_md(self) -> None:
@@ -414,7 +495,9 @@ class TestDeadReferences(LintCase):
         for guide in ("CONTRIBUTING.md", "AGENTS-block.md"):
             with self.subTest(guide=guide):
                 (self.root / guide).write_text("Use a type from `release-please-config.json`.\n")
-                self.assertFinding("names 'release-please-config.json', which a consumer may not have")
+                self.assertFinding(
+                    "names 'release-please-config.json', which a consumer may not have"
+                )
                 (self.root / guide).write_text("A plain guide.\n")
 
     def test_conditional_file_bare_in_prose_is_a_finding_but_not_in_a_fence(self) -> None:
@@ -430,13 +513,16 @@ class TestDeadReferences(LintCase):
         self.assertFinding("CONTRIBUTING.md:3: links 'docs/missing.md'")
         (self.root / "CONTRIBUTING.md").write_text("See [d](<docs/a b.md>).\n")
         self.assertFinding("links 'docs/a b.md'")
-        (self.root / "CONTRIBUTING.md").write_text("See [d](<AGENTS.md>) and [x][d].\n\n[d]: AGENTS.md\n")
+        (self.root / "CONTRIBUTING.md").write_text(
+            "See [d](<AGENTS.md>) and [x][d].\n\n[d]: AGENTS.md\n"
+        )
         self.assertEqual(self.lint(), (0, ""))
 
     def test_conditional_file_inside_the_repo_facts_region_is_not_checked(self) -> None:
         (self.root / "CONTRIBUTING.md").write_text(
             "# C\n\n<!-- vended:repo-facts:begin -->\nSee `release-please-config.json` and "
-            "[x](nowhere.md).\n<!-- vended:repo-facts:end -->\n")
+            "[x](nowhere.md).\n<!-- vended:repo-facts:end -->\n"
+        )
         self.assertEqual(self.lint(), (0, ""))
 
     def test_skill_link_to_a_missing_file_in_the_skill_is_a_finding(self) -> None:
@@ -455,8 +541,10 @@ class TestDeadReferences(LintCase):
         self.assertFinding("links '../../../../etc/hosts'")
 
     def test_links_in_code_and_urls_are_not_paths(self) -> None:
-        self.add_skill("caller-skill", body="[w](https://example.com/x) `[a](nope.md)`\n\n"
-                       "```\n[a](nope.md)\n```\n")
+        self.add_skill(
+            "caller-skill",
+            body="[w](https://example.com/x) `[a](nope.md)`\n\n```\n[a](nope.md)\n```\n",
+        )
         self.assertEqual(self.lint()[0], 0)
 
 
@@ -478,10 +566,24 @@ class TestPinned(LintCase):
         (self.up / "LICENSE").write_text(MIT_TEXT)
         self.lock = {
             "schema": 1,
-            "sources": {"ex/skills": {"url": "https://example.com/skills.git", "sha": "a" * 40,
-                                      "license_path": "LICENSE", "license_sha256": sha(MIT_TEXT.encode())}},
-            "skills": {"up-skill": {"source": "ex/skills", "path": "skills/up-skill", "vend": True,
-                                    "files": {"SKILL.md": {"sha256": sha(UPSTREAM_SKILL.encode()), "mode": "100644"}}}},
+            "sources": {
+                "ex/skills": {
+                    "url": "https://example.com/skills.git",
+                    "sha": "a" * 40,
+                    "license_path": "LICENSE",
+                    "license_sha256": sha(MIT_TEXT.encode()),
+                }
+            },
+            "skills": {
+                "up-skill": {
+                    "source": "ex/skills",
+                    "path": "skills/up-skill",
+                    "vend": True,
+                    "files": {
+                        "SKILL.md": {"sha256": sha(UPSTREAM_SKILL.encode()), "mode": "100644"}
+                    },
+                }
+            },
         }
         self.write_lock()
 
@@ -500,7 +602,10 @@ class TestPinned(LintCase):
         self.assertFinding("up-skill/notes.md:0: not in upstream.lock.json")
 
     def test_missing_file(self) -> None:
-        self.lock["skills"]["up-skill"]["files"]["references/a.md"] = {"sha256": "0" * 64, "mode": "100644"}
+        self.lock["skills"]["up-skill"]["files"]["references/a.md"] = {
+            "sha256": "0" * 64,
+            "mode": "100644",
+        }
         self.write_lock()
         self.assertFinding("up-skill/references/a.md:0: missing; upstream.lock.json pins it")
 
@@ -517,7 +622,12 @@ class TestPinned(LintCase):
         self.assertFinding("up-skill:0: missing LICENSE")
 
     def test_vend_true_without_dir(self) -> None:
-        self.lock["skills"]["gone-skill"] = {"source": "ex/skills", "path": "skills/gone-skill", "vend": True, "files": {}}
+        self.lock["skills"]["gone-skill"] = {
+            "source": "ex/skills",
+            "path": "skills/gone-skill",
+            "vend": True,
+            "files": {},
+        }
         self.write_lock()
         self.assertFinding("gone-skill:0: missing; upstream.lock.json vends it")
 
@@ -527,7 +637,12 @@ class TestPinned(LintCase):
         self.assertFinding("marks 'up-skill' vend false; it must not be here")
 
     def test_vend_false_without_dir_is_fine(self) -> None:
-        self.lock["skills"]["plugin-only"] = {"source": "ex/skills", "path": "skills/plugin-only", "vend": False, "files": {}}
+        self.lock["skills"]["plugin-only"] = {
+            "source": "ex/skills",
+            "path": "skills/plugin-only",
+            "vend": False,
+            "files": {},
+        }
         self.write_lock()
         self.assertEqual(self.lint()[0], 0)
 
@@ -561,13 +676,16 @@ class TestPinned(LintCase):
         link = "[fo](../find-overengineering/SKILL.md)"
         self.pin(UPSTREAM_SKILL + f"Done. Roll back with {link}.\n")
         self.assertFinding("links 'find-overengineering', which is not a vended skill")
-        with unittest.mock.patch.dict(check_skills.SKILL_REWRITES,
-                                      {("up-skill", "SKILL.md"): ((f" Roll back with {link}.", ""),)}):
+        with unittest.mock.patch.dict(
+            check_skills.SKILL_REWRITES,
+            {("up-skill", "SKILL.md"): ((f" Roll back with {link}.", ""),)},
+        ):
             self.assertEqual(self.lint()[0], 0)
 
     def test_a_rewrite_that_no_longer_matches_is_a_finding(self) -> None:
-        with unittest.mock.patch.dict(check_skills.SKILL_REWRITES,
-                                      {("up-skill", "SKILL.md"): (("not in the file", ""),)}):
+        with unittest.mock.patch.dict(
+            check_skills.SKILL_REWRITES, {("up-skill", "SKILL.md"): (("not in the file", ""),)}
+        ):
             self.assertFinding("up-skill/SKILL.md:0: SKILL_REWRITES edit does not match")
 
     def test_name_mentions_not_checked_in_pinned(self) -> None:

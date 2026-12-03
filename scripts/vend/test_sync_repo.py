@@ -50,12 +50,21 @@ class SyncRepoTest(unittest.TestCase):
         gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
         self.json = base / "prs.json"
         self.log = base / "gh.log"
-        self.env = {**os.environ, "PATH": f"{base / 'bin'}:{os.environ['PATH']}",
-                    "FAKE_GH_JSON": str(self.json), "FAKE_GH_LOG": str(self.log)}
+        self.env = {
+            **os.environ,
+            "PATH": f"{base / 'bin'}:{os.environ['PATH']}",
+            "FAKE_GH_JSON": str(self.json),
+            "FAKE_GH_LOG": str(self.log),
+        }
 
     def run_function(self, *words: str) -> subprocess.CompletedProcess:
-        return subprocess.run(["bash", "-c", 'source "$1"; shift; "$@"', "bash", str(SCRIPT), *words],
-                              env=self.env, capture_output=True, text=True, timeout=60)
+        return subprocess.run(
+            ["bash", "-c", 'source "$1"; shift; "$@"', "bash", str(SCRIPT), *words],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
 
     def call(self, *words: str) -> str:
         done = self.run_function(*words)
@@ -95,8 +104,9 @@ class SyncRepoTest(unittest.TestCase):
         self.assertIn("::warning::", output)
         self.assertIn("pull request #9 awaits manual merge", output)
         self.assertNotIn("has auto-merge on", output)
-        self.assertEqual(self.log.read_text().splitlines(),
-                         ["api repos/owner/demo --jq .allow_auto_merge"])
+        self.assertEqual(
+            self.log.read_text().splitlines(), ["api repos/owner/demo --jq .allow_auto_merge"]
+        )
 
     def test_repository_api_failure_still_fails(self) -> None:
         self.env["FAKE_GH_FAIL_COMMAND"] = "api"
@@ -116,21 +126,43 @@ class SyncRepoTest(unittest.TestCase):
     def test_staging_force_adds_vended_paths_the_repository_ignores(self) -> None:
         repo = Path(self.tmp.name) / "target"
         repo.mkdir()
-        git = ["git", "-C", str(repo), "-c", "user.name=export", "-c", "user.email=export@example.com"]
+        git = [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=export",
+            "-c",
+            "user.email=export@example.com",
+        ]
         subprocess.run([*git, "init", "-q"], check=True, timeout=60)
         (repo / ".gitignore").write_text(".vended.json\n.github/privacy/\n.claude/\n.agents/\n")
-        vended = [".vended.json", ".github/privacy/sweep", ".github/privacy/identifier-patterns.txt",
-                  ".agents/skills/demo/SKILL.md"]
+        vended = [
+            ".vended.json",
+            ".github/privacy/sweep",
+            ".github/privacy/identifier-patterns.txt",
+            ".agents/skills/demo/SKILL.md",
+        ]
         for rel in vended:
             (repo / rel).parent.mkdir(parents=True, exist_ok=True)
             (repo / rel).write_text("x\n")
         (repo / ".claude" / "skills").mkdir(parents=True)
         (repo / ".claude" / "skills" / "demo").symlink_to("../../.agents/skills/demo")
-        done = subprocess.run(["bash", "-c", 'source "$1"; cd "$2"; stage_changes', "bash", str(SCRIPT), str(repo)],
-                              env=self.env, capture_output=True, text=True, timeout=60)
+        done = subprocess.run(
+            ["bash", "-c", 'source "$1"; cd "$2"; stage_changes', "bash", str(SCRIPT), str(repo)],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
         self.assertEqual(done.returncode, 0, done.stderr)
-        staged = subprocess.run([*git, "diff", "--cached", "--name-only"], capture_output=True, text=True,
-                                check=True, timeout=60).stdout.split()
+        staged = subprocess.run(
+            [*git, "diff", "--cached", "--name-only"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout.split()
         self.assertEqual(sorted(staged), sorted([".gitignore", ".claude/skills/demo", *vended]))
 
     def test_staging_force_adds_only_the_planned_ignored_ruff_base(self) -> None:
@@ -143,8 +175,9 @@ class SyncRepoTest(unittest.TestCase):
         (repo / rel).parent.mkdir(parents=True)
         (repo / rel).write_text("line-length = 100\n")
         (repo / f"{rel}.extra").write_text("Repository-owned file.\n")
-        status = subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True,
-                                check=True, timeout=60).stdout
+        status = subprocess.run(
+            [*git, "status", "--porcelain"], capture_output=True, text=True, check=True, timeout=60
+        ).stdout
         self.assertEqual(status, "")
         summary = Path(self.tmp.name) / "summary.json"
 
@@ -152,13 +185,29 @@ class SyncRepoTest(unittest.TestCase):
             with self.subTest(changed=changed):
                 summary.write_text(json.dumps({"changed": changed, "removed": []}))
                 done = subprocess.run(
-                    ["bash", "-c", 'source "$1"; cd "$2"; stage_changes "$3"',
-                     "bash", str(SCRIPT), str(repo), str(summary)],
-                    env=self.env, capture_output=True, text=True, check=False, timeout=60,
+                    [
+                        "bash",
+                        "-c",
+                        'source "$1"; cd "$2"; stage_changes "$3"',
+                        "bash",
+                        str(SCRIPT),
+                        str(repo),
+                        str(summary),
+                    ],
+                    env=self.env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                    timeout=60,
                 )
                 self.assertEqual(done.returncode, 0, done.stderr)
-                staged = subprocess.run([*git, "diff", "--cached", "--name-only"], capture_output=True,
-                                        text=True, check=True, timeout=60).stdout.splitlines()
+                staged = subprocess.run(
+                    [*git, "diff", "--cached", "--name-only"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                    timeout=60,
+                ).stdout.splitlines()
                 self.assertEqual(staged, expected)
 
 

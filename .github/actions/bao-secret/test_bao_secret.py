@@ -28,7 +28,7 @@ def reader_script():
     return "\n".join(lines) + "\n"
 
 
-FAKE_CURL = r'''#!/usr/bin/env python3
+FAKE_CURL = r"""#!/usr/bin/env python3
 import json, os, pathlib, stat, sys
 args = sys.argv[1:]
 out = pathlib.Path(args[args.index('-o') + 1])
@@ -104,7 +104,7 @@ print(code, end='')
 if stage == 'denial' and os.environ.get('DENIAL_TRANSPORT_FAILURE'):
     print('denial_body_fixture_marker', file=sys.stderr)
     raise SystemExit(28)
-'''
+"""
 
 
 def exports(text):
@@ -137,28 +137,46 @@ class ReaderTests(unittest.TestCase):
             # Keep the allocator process edge inside the fixture on both BSD
             # and GNU systems; the actual reader still owns file creation/mode.
             allocator = root / "bin/mktemp"
-            allocator.write_text("#!/usr/bin/env python3\nimport os, sys, tempfile\n"
-                                 "assert sys.argv[1:] == ['-d']\n"
-                                 "print(tempfile.mkdtemp(dir=os.environ['TMPDIR']))\n")
+            allocator.write_text(
+                "#!/usr/bin/env python3\nimport os, sys, tempfile\n"
+                "assert sys.argv[1:] == ['-d']\n"
+                "print(tempfile.mkdtemp(dir=os.environ['TMPDIR']))\n"
+            )
             allocator.chmod(0o700)
             env = dict(
                 PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
-                HOME=str(root), TMPDIR=str(root / "work"), FIXTURE_ROOT=str(root),
+                HOME=str(root),
+                TMPDIR=str(root / "work"),
+                FIXTURE_ROOT=str(root),
                 FIXTURE_VALUES=json.dumps(values or {"sample_key": "value_fixture"}),
-                GITHUB_ENV=str(root / "environment"), GITHUB_OUTPUT=str(root / "outputs"),
+                GITHUB_ENV=str(root / "environment"),
+                GITHUB_OUTPUT=str(root / "outputs"),
                 ACTIONS_ID_TOKEN_REQUEST_TOKEN="request_fixture",
                 ACTIONS_ID_TOKEN_REQUEST_URL="https://identity.invalid/token?test=1",
-                BAO_ADDR="https://secret.invalid", BAO_ROLE="consumer-fixture",
-                KV_MOUNT="secret", KV_PATH="consumer-fixture", BAO_RESOLVE="",
+                BAO_ADDR="https://secret.invalid",
+                BAO_ROLE="consumer-fixture",
+                KV_MOUNT="secret",
+                KV_PATH="consumer-fixture",
+                BAO_RESOLVE="",
             )
             env.update(options)
             if options.get("EXPORT_FAILURE"):
                 env["GITHUB_ENV"] = str(root / "missing/environment")
             # A deliberately permissive caller must not control secret-file modes.
-            result = subprocess.run(["bash", "-c", "umask 022\n" + reader_script()],
-                                    cwd=root, env=env, text=True, capture_output=True, timeout=20)
+            result = subprocess.run(
+                ["bash", "-c", "umask 022\n" + reader_script()],
+                cwd=root,
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=20,
+            )
             trace = root / "calls"
-            calls = [json.loads(line) for line in trace.read_text().splitlines()] if trace.exists() else []
+            calls = (
+                [json.loads(line) for line in trace.read_text().splitlines()]
+                if trace.exists()
+                else []
+            )
             remaining = list((root / "work").iterdir())
             content = (root / "environment").read_text() if (root / "environment").is_file() else ""
             keys = (root / "outputs").read_text() if (root / "outputs").is_file() else ""
@@ -173,14 +191,20 @@ class ReaderTests(unittest.TestCase):
             self.assertEqual(call["directory_mode"], 0o700, call)
 
     def assert_session_not_published(self, result, content, keys):
-        self.assertFalse(SESSION_MARKER in result.stdout + result.stderr + content + keys,
-                         "session leaked to runner logs or exports")
+        self.assertFalse(
+            SESSION_MARKER in result.stdout + result.stderr + content + keys,
+            "session leaked to runner logs or exports",
+        )
 
     def assert_contained_session_request(self, call):
-        self.assertTrue(call["authenticated"] and call["get"], "request was not an authenticated GET")
+        self.assertTrue(
+            call["authenticated"] and call["get"], "request was not an authenticated GET"
+        )
         self.assertTrue(call["protected_config"], "request lacked a private session config")
-        self.assertFalse(call["token_in_argv"] or call["token_in_env"],
-                         "session leaked into command arguments or process environment")
+        self.assertFalse(
+            call["token_in_argv"] or call["token_in_env"],
+            "session leaked into command arguments or process environment",
+        )
 
     def test_success_private_files_and_multiline_export(self):
         value = "first_line\n__BAO_EOF__\nINJECTED=yes\nlast%line"
@@ -193,8 +217,12 @@ class ReaderTests(unittest.TestCase):
         self.assertTrue(exports(content) == {"SAMPLE_KEY": value}, "unexpected environment export")
         self.assertEqual(keys, "keys=SAMPLE_KEY\n")
         # Secret lines may appear only as runner-consumed mask commands.
-        self.assertTrue(all(line.startswith("::add-mask::") or line.startswith("read 1 key(s):")
-                            for line in result.stdout.splitlines()))
+        self.assertTrue(
+            all(
+                line.startswith("::add-mask::") or line.startswith("read 1 key(s):")
+                for line in result.stdout.splitlines()
+            )
+        )
         self.assertTrue("last%25line" in result.stdout, "expected escaped mask command")
         self.assertFalse(result.stderr, "unexpected reader diagnostics")
 
@@ -202,7 +230,9 @@ class ReaderTests(unittest.TestCase):
         for setting in ("false", "true"):
             with self.subTest(assert_denial=setting):
                 result, calls, remaining, content, keys = self.execute(
-                    ASSERT_DENIAL=setting, KV_PATH="fixtures/canary", BLOCK_SESSION_CONFIG="1",
+                    ASSERT_DENIAL=setting,
+                    KV_PATH="fixtures/canary",
+                    BLOCK_SESSION_CONFIG="1",
                 )
                 self.assert_session_not_published(result, content, keys)
                 self.assertNotEqual(result.returncode, 0)
@@ -214,20 +244,27 @@ class ReaderTests(unittest.TestCase):
         for denial in ("permission denied", "1 error occurred:\n\t* permission denied\n\n"):
             with self.subTest(denial=denial):
                 result, calls, remaining, content, keys = self.execute(
-                    ASSERT_DENIAL="true", KV_PATH="fixtures/canary",
+                    ASSERT_DENIAL="true",
+                    KV_PATH="fixtures/canary",
                     DENIAL_BODY=json.dumps({"errors": [denial]}),
                 )
                 self.assert_session_not_published(result, content, keys)
-                self.assertEqual([call["stage"] for call in calls], ["oidc", "auth", "denial", "kv"])
+                self.assertEqual(
+                    [call["stage"] for call in calls], ["oidc", "auth", "denial", "kv"]
+                )
                 for call in calls[2:]:
                     self.assert_contained_session_request(call)
                 self.assertEqual(result.returncode, 0, "opt-in read failed")
                 self.assert_contained(calls, remaining)
-                self.assertTrue(exports(content) == {"SAMPLE_KEY": "value_fixture"},
-                                "unexpected environment export")
+                self.assertTrue(
+                    exports(content) == {"SAMPLE_KEY": "value_fixture"},
+                    "unexpected environment export",
+                )
                 self.assertEqual(keys, "keys=SAMPLE_KEY\n")
-                self.assertTrue("authenticated OpenBao policy denial confirmed" in result.stdout,
-                                "expected denial confirmation")
+                self.assertTrue(
+                    "authenticated OpenBao policy denial confirmed" in result.stdout,
+                    "expected denial confirmation",
+                )
 
     def test_non_policy_denial_never_passes_or_exposes_bodies(self):
         failure_cases = (
@@ -258,13 +295,21 @@ class ReaderTests(unittest.TestCase):
                 self.assertEqual((content, keys), ("", ""))
                 output = result.stdout + result.stderr
                 self.assertFalse(DENIAL_MARKER in output, "denial response leaked to runner logs")
-                self.assertFalse("authenticated OpenBao policy denial confirmed" in output,
-                                 "failed denial was reported as confirmed")
+                self.assertFalse(
+                    "authenticated OpenBao policy denial confirmed" in output,
+                    "failed denial was reported as confirmed",
+                )
 
     def test_opt_in_refuses_unsafe_or_coincident_fixture_address_before_requests(self):
-        for path in ("fixtures/../canary", "fixtures/canary?version=1", "fixtures/_bao-denial-fixture"):
+        for path in (
+            "fixtures/../canary",
+            "fixtures/canary?version=1",
+            "fixtures/_bao-denial-fixture",
+        ):
             with self.subTest(path=path):
-                result, calls, remaining, content, keys = self.execute(ASSERT_DENIAL="true", KV_PATH=path)
+                result, calls, remaining, content, keys = self.execute(
+                    ASSERT_DENIAL="true", KV_PATH=path
+                )
                 self.assertNotEqual(result.returncode, 0)
                 self.assertEqual((calls, remaining, content, keys), ([], [], "", ""))
 
@@ -280,8 +325,10 @@ class ReaderTests(unittest.TestCase):
                 self.assertTrue("HTTP 500" in output, "expected HTTP error status")
 
     def test_malformed_responses_and_tokens_always_clean(self):
-        for option, stages in (("BAD_STAGE", ("oidc", "auth", "kv")),
-                               ("BAD_TOKEN_STAGE", ("oidc", "auth"))):
+        for option, stages in (
+            ("BAD_STAGE", ("oidc", "auth", "kv")),
+            ("BAD_TOKEN_STAGE", ("oidc", "auth")),
+        ):
             for stage in stages:
                 with self.subTest(option=option, stage=stage):
                     result, calls, remaining, content, keys = self.execute(**{option: stage})
@@ -289,8 +336,14 @@ class ReaderTests(unittest.TestCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assert_contained(calls, remaining)
                     output = result.stdout + result.stderr
-                    for private in ("malformed_secret_fixture_marker", "sensitive_token_fixture_marker", "Traceback"):
-                        self.assertFalse(private in output, "malformed response diagnostics were not redacted")
+                    for private in (
+                        "malformed_secret_fixture_marker",
+                        "sensitive_token_fixture_marker",
+                        "Traceback",
+                    ):
+                        self.assertFalse(
+                            private in output, "malformed response diagnostics were not redacted"
+                        )
 
     def test_export_failure_cleans_secret_response(self):
         result, calls, remaining, content, keys = self.execute(EXPORT_FAILURE="1")
@@ -300,9 +353,12 @@ class ReaderTests(unittest.TestCase):
         self.assertFalse("value_fixture" in result.stderr, "value leaked on export failure")
 
     def test_reserved_and_colliding_environment_keys_are_rejected(self):
-        for values in ({"sample-key": "first", "sample_key": "second"},
-                       {"NODE_OPTIONS": "unsafe"}, {"GITHUB_ENV": "unsafe"},
-                       {"bad\nname": "unsafe"}):
+        for values in (
+            {"sample-key": "first", "sample_key": "second"},
+            {"NODE_OPTIONS": "unsafe"},
+            {"GITHUB_ENV": "unsafe"},
+            {"bad\nname": "unsafe"},
+        ):
             with self.subTest(keys=list(values)):
                 result, calls, remaining, content, keys = self.execute(values)
                 self.assert_session_not_published(result, content, keys)

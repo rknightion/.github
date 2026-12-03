@@ -30,9 +30,7 @@ jobs:
 class PinDrift(unittest.TestCase):
     def test_scan_finds_only_hub_refs(self):
         refs = pd.scan(SAMPLE)
-        self.assertEqual(
-            [r["version"] for r in refs], ["v1.35.0", "v1.23.0", None, "v1.30.2"]
-        )
+        self.assertEqual([r["version"] for r in refs], ["v1.35.0", "v1.23.0", None, "v1.30.2"])
         self.assertEqual(refs[0]["path"], ".github/workflows/actionlint.yml")
 
     def test_stale_reports_older_and_unreadable(self):
@@ -55,18 +53,13 @@ def fake_run(failing):
     def run(cmd, **_):
         path = cmd[2]
         if any(f in path for f in failing):
-            return subprocess.CompletedProcess(
-                cmd, 1, "", "gh: Service Unavailable (HTTP 503)"
-            )
+            return subprocess.CompletedProcess(cmd, 1, "", "gh: Service Unavailable (HTTP 503)")
         if path.endswith("/releases/latest"):
             body = json.dumps({"tag_name": "v1.35.0"})
         elif path.endswith(".github/workflows"):
             body = json.dumps([{"name": "ci.yml", "path": ".github/workflows/ci.yml"}])
         else:
-            body = (
-                "    uses: rknightion/.github/.github/workflows/x.yml"
-                "@aaaaaaaa # v1.35.0\n"
-            )
+            body = "    uses: rknightion/.github/.github/workflows/x.yml@aaaaaaaa # v1.35.0\n"
         return subprocess.CompletedProcess(cmd, 0, body, "")
 
     return run
@@ -100,9 +93,7 @@ class FetchFailures(unittest.TestCase):
     def test_missing_workflows_directory_is_not_a_failure(self):
         def run(cmd, **kw):
             if cmd[2].endswith(".github/workflows") and "/a/" in cmd[2]:
-                return subprocess.CompletedProcess(
-                    cmd, 1, "", "gh: Not Found (HTTP 404)"
-                )
+                return subprocess.CompletedProcess(cmd, 1, "", "gh: Not Found (HTTP 404)")
             return fake_run([])(cmd, **kw)
 
         with mock.patch.object(pd.subprocess, "run", run):
