@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.42.2](https://github.com/rknightion/.github/compare/v1.42.1...v1.42.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **vend:** make the pull request template Prettier-compatible ([#498](https://github.com/rknightion/.github/issues/498)) ([fa44cca](https://github.com/rknightion/.github/commit/fa44ccae2403b20be47de1ad1a4739b0317abc17))
+
 ## [1.42.1](https://github.com/rknightion/.github/compare/v1.42.0...v1.42.1) (2026-12-03)
 
 
