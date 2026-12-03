@@ -11,6 +11,7 @@
   {"repo": "rknightion/rfc6035-2otel", "grafana_sandbox": true},
   {"repo": "rknightion/genai-otel-bridge", "grafana_sandbox": true},
   {"repo": "rknightion/cf2otel", "grafana_sandbox": true},
+  {"repo": "rknightion/cardiscope", "grafana_sandbox": true},
   {"repo": "m7kni/gc-gitsync-m7kni", "privacy_sweep": false},
   {"repo": "rknightion/grafana-cloud-org-insights", "grafana_sandbox": true},
   {"repo": "rknightion/meraki-dashboard-ha", "grafana_sandbox": true},
