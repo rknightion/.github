@@ -113,5 +113,5 @@ jobs:
           if [ -n "${existing}" ]; then
             gh issue edit "${existing}" --repo "${REPO}" --body-file "${body}"
           else
-            gh issue create --repo "${REPO}" --title "Release train status" --body-file "${body}"
+            gh issue create --repo "${REPO}" --title "Release train status" --label needs-triage --body-file "${body}"
           fi
