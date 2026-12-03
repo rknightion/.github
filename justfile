@@ -13,7 +13,8 @@ actionlint_version := "1.7.12"
 zizmor_version := "1.33.1"
 
 tools := justfile_directory() / ".tools"
-venv_bin := tools / "venv" / "bin"
+zizmor_venv := tools / "python3.15-venv"
+venv_bin := zizmor_venv / "bin"
 
 export PATH := tools + ":" + venv_bin + ":" + env('PATH')
 
@@ -27,72 +28,81 @@ setup:
     @command -v shellcheck >/dev/null || { echo "shellcheck is required (brew install shellcheck / apt-get install -y shellcheck)" >&2; exit 1; }
     mkdir -p "{{ tools }}"
     GOBIN="{{ tools }}" go install github.com/rhysd/actionlint/cmd/actionlint@v{{ actionlint_version }}
-    test -x "{{ venv_bin }}/zizmor" || python3 -m venv "{{ tools }}/venv"
+    test -x "{{ venv_bin }}/zizmor" || uv run --locked python -m venv "{{ zizmor_venv }}"
     "{{ venv_bin }}/pip" install --quiet --disable-pip-version-check "zizmor=={{ zizmor_version }}"
     @actionlint --version
     @zizmor --version
 
-# format the justfile in place
+# format the justfile and Python sources in place
 [group('check')]
 fmt:
     just --fmt
+    uv run --locked ruff format .
 
 # verify formatting; never mutates
 [group('check')]
 [no-exit-message]
 fmt-check:
     just --fmt --check
+    uv run --locked ruff format --check .
 
-# lint workflows, composite actions and shell scripts
+# lint Python, workflows, composite actions and shell scripts
 [group('check')]
 [no-exit-message]
 lint:
+    uv run --locked ruff check .
     actionlint -color
     zizmor --no-exit-codes .github/workflows/ .github/actions/
     shellcheck $(git ls-files '*.sh')
 
-# run the shell, fleet aligner and acceptance-evidence checker unit tests
+# type-check Python sources without changing files
+[group('check')]
+[no-exit-message]
+typecheck:
+    uv run --locked ty check
+
+# run the shell, Python, Node, vend and standalone privacy sweep tests
 [group('check')]
 [no-exit-message]
 test:
     bash .github/actions/next-rc-tag/next-rc-tag_test.sh
-    python3 -m unittest discover -s fleet -p 'test_*.py'
-    python3 -m unittest discover -s .github/actions/bao-secret -p 'test_*.py'
-    python3 -m unittest discover -s tests -p 'test_*.py'
+    uv run --locked python -m unittest discover -s fleet -p 'test_*.py'
+    uv run --locked python -m unittest discover -s .github/actions/bao-secret -p 'test_*.py'
+    uv run --locked python -m unittest discover -s tests -p 'test_*.py'
     node --test scripts/ac-evidence/ac-evidence-check.test.mjs
     just vend-test
-    python3 -m unittest discover -s scripts/privacy -p 'test_*.py'
-    python3 vended/privacy/sweep --self-test
+    uv run --locked python -m unittest discover -s scripts/privacy -p 'test_*.py'
+    uv run --locked python -I vended/privacy/sweep --self-test
 
 # run vended sync tests (optionally select a test filename with -p)
 [group('check')]
 [no-exit-message]
 vend-test *args:
-    python3 -m unittest discover -s scripts/vend -p 'test_*.py' {{ args }}
+    uv run --locked python -m unittest discover -s scripts/vend -p 'test_*.py' {{ args }}
 
 # lint the vended skills, contributor guide and AGENTS block
 [group('check')]
 [no-exit-message]
 check-vended:
-    @python3 scripts/vend/vend.py list >/dev/null 2>&1 || { echo 'Invalid vend manifest. Run python3 scripts/vend/vend.py list locally for details.' >&2; exit 1; }
-    python3 scripts/vend/check_skills.py
+    uv run --locked python scripts/vend/vend.py list >/dev/null
+    uv run --locked python scripts/vend/check_skills.py
 
 # pin the upstream skills in vended/upstream.lock.json at an upstream commit, then lint
 [group('gen')]
 [positional-arguments]
 vend-resync sha *args:
-    python3 scripts/vend/resync.py --sha "$@"
-    python3 scripts/vend/check_skills.py
+    uv run --locked python scripts/vend/resync.py --sha "$@"
+    uv run --locked python scripts/vend/check_skills.py
 
 # sweep the lines this branch adds for identifiers, addresses and credentials
 [group('check')]
 [no-exit-message]
 privacy-sweep *args:
-    python3 vended/privacy/sweep {{ args }}
+    uv run --locked python -I vended/privacy/sweep {{ args }}
 
 # the full gate — exactly what ci.yml enforces
 [group('check')]
-check: fmt-check lint test check-vended
+check: fmt-check lint typecheck test check-vended
 
 # GitHub issues and the rknightion Project; maintainers only (needs the tracker tools and credentials)
 [group('tracker')]

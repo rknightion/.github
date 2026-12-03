@@ -43,6 +43,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv
+
       # Reading rulesets and security_and_analysis needs repo administration
       # scope, which GITHUB_TOKEN does not carry cross-repo. Without this the
       # script sees every ruleset as absent and reports the whole fleet as
@@ -70,7 +73,7 @@ jobs:
       - name: Report drift
         env:
           GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: ./fleet/collect-repo-settings.py --out /tmp/audit.json
+        run: uv run --locked python fleet/collect-repo-settings.py --out /tmp/audit.json
 
       - name: Upload the audit
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -95,10 +98,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv
+
       - name: Report pin drift
         env:
           GH_TOKEN: ${{ github.token }}
-        run: ./fleet/pin-drift.py --out "$RUNNER_TEMP/pin-drift.json" --summary "$GITHUB_STEP_SUMMARY"
+        run: uv run --locked python fleet/pin-drift.py --out "$RUNNER_TEMP/pin-drift.json" --summary "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the pin report
         # always(): a failed fetch exits 1 after writing the partial report; upload it anyway.

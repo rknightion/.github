@@ -11,6 +11,8 @@ from unittest import mock
 spec = importlib.util.spec_from_file_location(
     "pin_drift", pathlib.Path(__file__).with_name("pin-drift.py")
 )
+if spec is None or spec.loader is None:
+    raise ImportError("cannot load the pin-drift fixture target")
 pd = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(pd)
 

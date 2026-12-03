@@ -6,10 +6,10 @@ Every repo owned by `rknightion`, `m7kni` and `BroTEK-Solutions` is held to one 
 6 hours, posting to `github-notify` only when it changed something.
 
 ```bash
-fleet/align-repo-settings.py --dry-run                     # full report, writes nothing
-fleet/align-repo-settings.py --owner m7kni --dry-run       # one owner
-fleet/align-repo-settings.py --repo rknightion/cf2otel     # one repo, for real
-python3 -m unittest discover -s fleet -p 'test_*.py'       # decision-logic tests
+uv run --locked python fleet/align-repo-settings.py --dry-run                  # full report, writes nothing
+uv run --locked python fleet/align-repo-settings.py --owner m7kni --dry-run    # one owner
+uv run --locked python fleet/align-repo-settings.py --repo rknightion/cf2otel   # one repo, for real
+uv run --locked python -m unittest discover -s fleet -p 'test_*.py'            # decision-logic tests
 ```
 
 Changes under `fleet/` never cut a hub release (`exclude-paths` in `release-please-config.json`):

@@ -7,10 +7,10 @@ these tests observe.
 """
 
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ACTIONS = ROOT / ".github/actions"
@@ -59,6 +59,7 @@ def run_script(script, env, stub_getent=None):
             text=True,
             capture_output=True,
             timeout=20,
+            check=False,
         )
         return result, github_env.read_text()
 
@@ -68,7 +69,7 @@ class PinningTest(unittest.TestCase):
 
     def pin(self, action, stub, via=VIA):
         script = step_script(action, PIN_STEP)
-        env = dict(BAO_ADDR=f"https://{HOST}", JOIN_TAILNET="false", RESOLVE_VIA=via)
+        env = {"BAO_ADDR": f"https://{HOST}", "JOIN_TAILNET": "false", "RESOLVE_VIA": via}
         return run_script(script, env, stub)
 
     def assert_private_route_not_logged(self, result, pinned_address=""):
@@ -139,7 +140,7 @@ class PinningTest(unittest.TestCase):
 
 class JustVersionTest(unittest.TestCase):
     def check(self, value):
-        return run_script(step_script("setup-just", VERSION_STEP), dict(JUST_VERSION=value))[0]
+        return run_script(step_script("setup-just", VERSION_STEP), {"JUST_VERSION": value})[0]
 
     def test_exact_version_passes(self):
         result = self.check("1.59.0")

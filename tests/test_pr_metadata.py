@@ -7,6 +7,8 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).parents[1] / "scripts/pr-metadata/metadata.py"
 SPEC = importlib.util.spec_from_file_location("pr_metadata", SCRIPT)
+if SPEC is None or SPEC.loader is None:
+    raise ImportError("cannot load the PR metadata fixture target")
 metadata = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(metadata)
 

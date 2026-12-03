@@ -24,13 +24,14 @@ import threading
 import unittest
 from pathlib import Path
 from typing import ClassVar
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "tests/fixtures/changes"
 SCRIPT = ROOT / "scripts/changes/classify.py"
 WORKFLOW = ROOT / ".github/workflows/changes.yml"
 sys.path.insert(0, str(SCRIPT.parent))
-import classify as c  # noqa: E402
+import classify as c
 
 RENOVATE = "rknightion-renovate[bot]"
 ACTION = "rknightion/.github/.github/actions/setup-just"
@@ -641,7 +642,7 @@ class FakeCompareAPI:
                 self.end_headers()
                 self.wfile.write(data)
 
-            def log_message(self, *args):
+            def log_message(self, format, *args):
                 pass
 
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -661,6 +662,22 @@ def outputs(text):
             raise AssertionError(f"output {key} written twice")
         out[key] = value
     return out
+
+
+class FailClosed(unittest.TestCase):
+    def test_unexpected_exception_cannot_skip_application_checks(self):
+        with mock.patch.object(c, "outputs_for", side_effect=RuntimeError("fixture detail")):
+            self.assertEqual(
+                c.run({}),
+                {
+                    "app": "true",
+                    "hub_pins_only": "false",
+                    "release_only": "false",
+                    "vended_only": "false",
+                    "hub_workflows": "[]",
+                    "reason": "fail closed, everything runs: unexpected RuntimeError",
+                },
+            )
 
 
 class EndToEnd(unittest.TestCase):

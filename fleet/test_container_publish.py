@@ -7,13 +7,12 @@ connections. This does not replace Actions CI or a two-platform OCI readback.
 import hashlib
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
 import tempfile
 import textwrap
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/container-publish.yml"
@@ -23,7 +22,9 @@ METADATA_ACTION = "docker/metadata-action@dc802804100637a589fabce1cb79ff13a14113
 
 def job(text, name):
     """Read a top-level job block; actionlint validates the YAML separately."""
-    match = re.search(rf"^  {re.escape(name)}:\n(.*?)(?=^  \w+:|\Z)", text, re.M | re.S)
+    match = re.search(
+        rf"^  {re.escape(name)}:\n(.*?)(?=^  \w+:|\Z)", text, re.MULTILINE | re.DOTALL
+    )
     if not match:
         raise AssertionError(f"Missing job {name}")
     return match.group(1)
@@ -33,7 +34,7 @@ def step(text, name):
     match = re.search(
         rf"^      - name: {re.escape(name)}\n(.*?)(?=^      - name:|\Z)",
         text,
-        re.M | re.S,
+        re.MULTILINE | re.DOTALL,
     )
     if not match:
         raise AssertionError(f"Missing step {name}")
@@ -42,7 +43,7 @@ def step(text, name):
 
 def mapping(text, name):
     """Read the flat step mappings used by this contract, without a YAML dependency."""
-    match = re.search(rf"^        {re.escape(name)}:\n((?:^          .*\n)+)", text, re.M)
+    match = re.search(rf"^        {re.escape(name)}:\n((?:^          .*\n)+)", text, re.MULTILINE)
     if not match:
         raise AssertionError(f"Missing step mapping {name}")
     result = {}
@@ -89,17 +90,19 @@ class ContainerPublish(unittest.TestCase):
         # proposed condition. The pinned metadata action is additionally exercised offline
         # in the lane evidence against these same rendered rules.
         declaration = re.search(
-            r"^      publish-branch-tags-on-prerelease:\n((?:^        .*\n)+)", self.workflow, re.M
+            r"^      publish-branch-tags-on-prerelease:\n((?:^        .*\n)+)",
+            self.workflow,
+            re.MULTILINE,
         )
-        self.assertIsNotNone(declaration, "missing workflow_call input")
+        if declaration is None:
+            self.fail("missing workflow_call input")
         self.assertRegex(declaration.group(1), r"(?m)^        type: boolean$")
         self.assertRegex(declaration.group(1), r"(?m)^        default: true$")
         metadata = step(self.merge, "Extract Docker metadata (tags)")
-        rules = (
-            re.search(r"^          tags: \|\n((?:^            .*\n)+)", metadata, re.M)
-            .group(1)
-            .splitlines()
-        )
+        tags = re.search(r"^          tags: \|\n((?:^            .*\n)+)", metadata, re.MULTILINE)
+        if tags is None:
+            self.fail("missing Docker metadata tags")
+        rules = tags.group(1).splitlines()
 
         def effective(tag, opt_in, default_branch):
             def expression(match):
@@ -160,9 +163,11 @@ class ContainerPublish(unittest.TestCase):
         # names an image that was never pushed.
         metadata = step(self.merge, "Extract Docker metadata (tags)")
         length = re.search(r'(?m)^          DOCKER_METADATA_SHORT_SHA_LENGTH: "?(\d+)"?$', metadata)
-        self.assertIsNotNone(length, "metadata step does not set DOCKER_METADATA_SHORT_SHA_LENGTH")
+        if length is None:
+            self.fail("metadata step does not set DOCKER_METADATA_SHORT_SHA_LENGTH")
         chart = re.search(r'short="\$\{SHORT_SHA:0:(\d+)\}"', self.workflow)
-        self.assertIsNotNone(chart, "snapshot chart short sha not found")
+        if chart is None:
+            self.fail("snapshot chart short sha not found")
         self.assertRegex(self.workflow, r'appversion="main-\$\{short\}"')
         self.assertEqual(length.group(1), chart.group(1))
 
@@ -479,6 +484,7 @@ class ContainerPublish(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=20,
+            check=False,
         )
 
     def git_checkout(self, tmp):
@@ -535,9 +541,10 @@ class ContainerPublish(unittest.TestCase):
 
     def test_image_licenses_input_defaults_to_the_existing_behaviour(self):
         declaration = re.search(
-            r"^      image-licenses:\n((?:^        .*\n)+)", self.workflow, re.M
+            r"^      image-licenses:\n((?:^        .*\n)+)", self.workflow, re.MULTILINE
         )
-        self.assertIsNotNone(declaration, "missing workflow_call input")
+        if declaration is None:
+            self.fail("missing workflow_call input")
         self.assertRegex(declaration.group(1), r"(?m)^        type: string$")
         self.assertRegex(declaration.group(1), r'(?m)^        default: ""$')
 
@@ -625,7 +632,8 @@ class ContainerPublish(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 lines = output.read_text().splitlines()
                 match = re.fullmatch(r"labels<<(labels_[0-9a-f]{32})", lines[0])
-                self.assertIsNotNone(match, lines[0])
+                if match is None:
+                    self.fail(f"missing labels delimiter: {lines[0]}")
                 self.assertEqual(lines[-1], match.group(1))
                 self.assertEqual(lines[1:-1], kept)
 

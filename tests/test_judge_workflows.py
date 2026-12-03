@@ -8,10 +8,11 @@ commits (a file or a symlink) can land on or redirect the judge.
 """
 
 import os
-from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import unittest
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 ROOT = Path(__file__).resolve().parents[1]
 SHA = "a" * 40
@@ -78,7 +79,14 @@ def nested(a, b):
     return a == b or a in b.parents or b in a.parents or str(a) == "." or str(b) == "."
 
 
-class JudgeLayout:
+# The mixin runs only with TestCase. It must not be discovered on its own.
+if TYPE_CHECKING:
+    JudgeMixinBase = unittest.TestCase
+else:
+    JudgeMixinBase = object
+
+
+class JudgeLayout(JudgeMixinBase):
     workflow = None
     guard_step = None
 
@@ -100,6 +108,7 @@ class JudgeLayout:
             capture_output=True,
             text=True,
             timeout=30,
+            check=False,
             stdin=subprocess.DEVNULL,
         )
 

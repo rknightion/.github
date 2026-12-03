@@ -1,13 +1,12 @@
 """Exercise the shared workflow's real actionlint invocation on caller workflows."""
 
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import textwrap
 import unittest
-
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -15,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 class SharedActionlintTests(unittest.TestCase):
     def lint_caller(self, label):
         actionlint = shutil.which("actionlint")
-        self.assertIsNotNone(actionlint, "the gate requires the pinned actionlint tool")
+        if actionlint is None:
+            self.fail("the gate requires the pinned actionlint tool")
         workflow = (ROOT / ".github/workflows/actionlint.yml").read_text()
         step = workflow.split("      - name: Run actionlint\n", 1)[1]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
@@ -38,6 +38,7 @@ class SharedActionlintTests(unittest.TestCase):
                 text=True,
                 capture_output=True,
                 timeout=20,
+                check=False,
             )
 
     def test_official_ubuntu_26_04_label(self):

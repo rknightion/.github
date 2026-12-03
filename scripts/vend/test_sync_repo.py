@@ -64,6 +64,7 @@ class SyncRepoTest(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
         )
 
     def call(self, *words: str) -> str:
@@ -74,6 +75,26 @@ class SyncRepoTest(unittest.TestCase):
     def find(self, prs: list[dict]) -> str:
         self.json.write_text(json.dumps(prs))
         return self.call("find_same_repo_pr", "Owner/demo", "vend/rknightion-github")
+
+    def test_apply_resolves_the_hub_project_not_the_consumer_project(self) -> None:
+        root = Path(self.tmp.name)
+        target = root / "consumer"
+        target.mkdir()
+        (target / "pyproject.toml").write_text("not TOML\n")
+        source = SCRIPT.parents[2]
+        self.env.update(SOURCE_DIR=str(source), VEND_REF="main", VEND_SHA="a" * 40)
+        done = subprocess.run(
+            ["bash", "-c", 'source "$1"; apply_kit rknightion/cf2otel', "bash", str(SCRIPT)],
+            cwd=target,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn(".github/privacy/sweep", json.loads(done.stdout)["changed"])
+        self.assertEqual((target / "pyproject.toml").read_text(), "not TOML\n")
 
     def test_fork_pr_with_the_same_branch_name_is_skipped(self) -> None:
         self.assertEqual(self.find([pr(7, True, "outsider"), pr(9, False, "owner")]), "9")
@@ -154,6 +175,7 @@ class SyncRepoTest(unittest.TestCase):
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
         )
         self.assertEqual(done.returncode, 0, done.stderr)
         staged = subprocess.run(

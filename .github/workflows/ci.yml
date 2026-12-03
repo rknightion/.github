@@ -43,18 +43,40 @@ jobs:
     with:
       enforce: true
 
-  # This repo's own task surface. `just check` is the complete local gate
-  # (fmt-check + lint + test + check-vended); this job is what makes it enforced
-  # rather than aspirational. setup: true installs the pinned actionlint and
-  # zizmor into .tools/ on the runner.
+  # Run the local gate after provisioning its Python environment. Keep the
+  # shared just-check reusable unchanged for consumers with other toolchains.
   just:
+    name: just check
     needs: [changes]
     if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
-    uses: ./.github/workflows/just-check.yml
-    with:
-      setup: true
+    env:
+      UV_PYTHON: '3.15'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up just
+        uses: ./.github/actions/setup-just
+
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv
+
+      - name: Sync the locked Python project
+        run: |
+          uv sync --locked
+          uv run --locked python -c 'import sys; assert sys.version_info[:2] == (3, 15); print(sys.version.split()[0])'
+
+      - name: Set up workflow and shell lint
+        run: just setup </dev/null
+
+      - name: Run the required local gate
+        run: just check </dev/null
 
   # The lines a pull request adds carry no identifier, email address, public address or credential
   # shape. Remote pinned form on purpose, like ac-evidence: this repo is public, and a `./` call

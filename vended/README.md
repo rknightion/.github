@@ -155,9 +155,9 @@ record as absent; it never deletes a path outside that set.
 ## Running it by hand
 
 ```bash
-python3 scripts/vend/vend.py list
-python3 scripts/vend/vend.py apply --target ../example --repo rknightion/example --dry-run
-python3 scripts/vend/vend.py apply --target ../example --repo rknightion/example --ref v1.2.3
+uv run --locked python scripts/vend/vend.py list
+uv run --locked python scripts/vend/vend.py apply --target ../example --repo rknightion/example --dry-run
+uv run --locked python scripts/vend/vend.py apply --target ../example --repo rknightion/example --ref v1.2.3
 ```
 
 `apply` prints a JSON summary of changed paths and exits 0 when it changed something or nothing
