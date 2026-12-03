@@ -1,7 +1,7 @@
 {"schema": 1, "repos": [
   {"repo": "rknightion/openai2otel", "grafana_sandbox": true},
   {"repo": "rknightion/transceiver-exporter", "grafana_sandbox": true},
-  {"repo": "m7kni/m7kni-net-site"},
+  {"repo": "m7kni/m7kni-net-site", "python_standard": true},
   {"repo": "m7kni/jffrip", "privacy_sweep": false, "python_standard": true},
   {"repo": "rknightion/paperless-ngx-dedupe", "grafana_sandbox": true},
   {"repo": "rknightion/graph2otel", "grafana_sandbox": true},
