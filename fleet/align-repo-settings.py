@@ -890,7 +890,7 @@ class Aligner:
         self.gh, self.std, self.sweep = gh, std, sweep
         self.migrate_labels = migrate_labels
         self.blob_cache = blob_cache if blob_cache is not None else {}  # blob sha -> uses (immutable)
-        self._org_pinning: dict[str, bool] = {}
+        self._org_actions: dict[str, dict] = {}
         self.changes, self.findings, self.errors = [], [], []
         self.reclaimed = {"caches": 0, "bytes": 0}
 
@@ -1002,14 +1002,23 @@ class Aligner:
             return found
         return None  # a Docker action, or a private repo this token cannot read
 
-    def org_enforces_pinning(self, owner: str) -> bool:
-        if owner not in self._org_pinning:
+    def org_actions(self, owner: str) -> dict:
+        """The org's Actions policy, read once per run; a user account has none."""
+        if owner not in self._org_actions:
             if self.std["owners"][owner].get("kind") == "user":
-                self._org_pinning[owner] = False
+                self._org_actions[owner] = {}
             else:
                 _, body = self.gh.get(f"/orgs/{owner}/actions/permissions")  # raises on any failure
-                self._org_pinning[owner] = bool(body.get("sha_pinning_required"))
-        return self._org_pinning[owner]
+                self._org_actions[owner] = body
+        return self._org_actions[owner]
+
+    def org_enforces_pinning(self, owner: str) -> bool:
+        return bool(self.org_actions(owner).get("sha_pinning_required"))
+
+    def org_governs_allowlist(self, owner: str) -> bool:
+        """An org at allowed_actions=selected owns its repos' selected-actions list: the repo GET
+        answers 200 with the org's list and the repo PUT answers 409. align_org keeps that list."""
+        return self.org_actions(owner).get("allowed_actions") == "selected"
 
     @staticmethod
     def raw_public(repo: str, ref: str, path: str) -> str | None:
@@ -1325,12 +1334,10 @@ class Aligner:
         if {k: perms.get(k) for k in want} != want:
             self.gh.write("PUT", f"/repos/{full}/actions/permissions", want)
             self.change(full, "actions", f"permissions -> {want}")
-        if want.get("allowed_actions") == "selected":
+        if want.get("allowed_actions") == "selected" and not self.org_governs_allowlist(repo["owner"]["login"]):
             status, sel, _ = self.gh.call("GET", f"/repos/{full}/actions/permissions/selected-actions")
             cur = sel if status == 200 else {}
-            if status == 409:
-                pass  # the org's own selected-actions list governs this repo; align_org keeps it current
-            elif (cur.get("github_owned_allowed") != allow["github_owned_allowed"]
+            if (cur.get("github_owned_allowed") != allow["github_owned_allowed"]
                     or cur.get("verified_allowed") != allow["verified_allowed"]
                     or sorted(cur.get("patterns_allowed") or []) != sorted(allow["patterns_allowed"])):
                 self.gh.write("PUT", f"/repos/{full}/actions/permissions/selected-actions", allow)
