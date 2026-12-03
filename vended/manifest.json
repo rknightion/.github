@@ -16,7 +16,6 @@
   {"repo": "rknightion/meraki-dashboard-ha", "grafana_sandbox": true},
   {"repo": "rknightion/tailscale2otel", "grafana_sandbox": true},
   {"repo": "rknightion/opnsense2otel", "grafana_sandbox": true},
-  {"repo": "m7kni/synthkit-hosted", "privacy_sweep": false},
   {"repo": "BroTEK-Solutions/ha-addons"},
   {"repo": "m7kni/rkps-awsinfra", "privacy_sweep": false},
   {"repo": "m7kni/brewmdm-linux-agent"},
