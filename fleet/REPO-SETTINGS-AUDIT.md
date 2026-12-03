@@ -5,8 +5,8 @@ Generated 2026-08-29 across the 25 non-archived, non-fork public repos.
 Raw data: `repo-settings-audit.json`. Regenerate with:
 
 ```bash
-./fleet/collect-repo-settings.py --out fleet/repo-settings-audit.json
-./fleet/collect-repo-settings.py --check   # exit 1 on any divergence
+uv run --locked python fleet/collect-repo-settings.py --out fleet/repo-settings-audit.json
+uv run --locked python fleet/collect-repo-settings.py --check   # exit 1 on any divergence
 ```
 
 **The standard is derived, not declared.** Whatever most repos already do is treated as the norm, so a deliberate fleet-wide change needs no edit here — move thirteen repos and the standard follows. The trade is that a majority which drifts *together* is invisible, which is why this reports for a human rather than enforcing.
@@ -37,7 +37,7 @@ Every line below is what most repos already do. Nothing here is invented.
 ## Divergence
 
 **None.** As of 2026-08-29 all 25 public repos match on every checked
-setting. `./fleet/collect-repo-settings.py --check` exits 0.
+setting. `uv run --locked python fleet/collect-repo-settings.py --check` exits 0.
 
 Three exceptions are recorded in the script's `ALLOWED` set rather than reported, because aligning
 them would **destroy content** — a consistency win is never worth that:

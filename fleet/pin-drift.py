@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.15"
+# dependencies = []
+# ///
 """Report callers pinned to a hub release older than the latest one.
 
 Scans every public, non-archived, non-fork repo in the org for

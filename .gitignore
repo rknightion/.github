@@ -22,5 +22,6 @@ codex/
 # loop-pi (pi-subagents writes .pi/subagents/)
 .pi/
 
-# Python bytecode from the test suites.
+# Python development environment and bytecode.
+.venv/
 __pycache__/

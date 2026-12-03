@@ -205,9 +205,10 @@ class Cadence(unittest.TestCase):
     def test_headings_match_the_release_please_sections(self):
         # The decision reads the notes' headings, so they must be the configured section names.
         text = WORKFLOW.read_text()
-        pattern = (
-            re.search(r"grep -qE '\^### \((.+?)\)\[\[:space:\]\]\*\$'", text).group(1).split("|")
-        )
+        headings = re.search(r"grep -qE '\^### \((.+?)\)\[\[:space:\]\]\*\$'", text)
+        if headings is None:
+            self.fail("missing release notes heading check")
+        pattern = headings.group(1).split("|")
         self.assertEqual(
             sorted(pattern), sorted([".*BREAKING CHANGES", section("feat"), section("fix")])
         )

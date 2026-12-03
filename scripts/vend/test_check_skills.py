@@ -13,9 +13,10 @@ import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_skills  # noqa: E402
+import check_skills
 
 DASH_EM = "—"
 DASH_EN = "–"
@@ -564,7 +565,8 @@ class TestPinned(LintCase):
         self.up.mkdir(parents=True)
         (self.up / "SKILL.md").write_text(UPSTREAM_SKILL)
         (self.up / "LICENSE").write_text(MIT_TEXT)
-        self.lock = {
+        # These fixtures intentionally mutate a decoded JSON object, including invalid values.
+        self.lock: dict[str, Any] = {
             "schema": 1,
             "sources": {
                 "ex/skills": {

@@ -52,6 +52,12 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv
+
+      - name: Sync the locked Python project
+        run: uv sync --locked
+
       - name: Work out which repositories to sync
         id: plan
         env:
@@ -65,7 +71,7 @@ jobs:
             exit 1
           fi
 
-          listed="$(python3 scripts/vend/vend.py list)"
+          listed="$(uv run --locked python scripts/vend/vend.py list)"
           mapfile -t repos <<< "${listed}"
           if [ -z "${listed}" ]; then repos=(); fi
 
@@ -133,6 +139,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Set up uv
+        uses: ./.github/actions/setup-uv
+
+      - name: Sync the locked Python project
+        run: uv sync --locked
 
       # One token per owner: each matrix job logs in to OpenBao once. The permission set
       # names the owner's installation and lists its enrolled repositories.

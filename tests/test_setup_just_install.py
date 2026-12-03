@@ -3,12 +3,12 @@
 import hashlib
 import io
 import os
-from pathlib import Path
-import subprocess
 import shutil
+import subprocess
 import tarfile
 import tempfile
 import unittest
+from pathlib import Path
 
 from test_action_shell import step_script
 
@@ -67,7 +67,10 @@ cp "$ASSETS/${url##*/}" "$out"
             curl.chmod(0o755)
             if fallback:
                 for cmd in ("awk", "wc", "tar", "gzip", "mktemp", "cp", "rm"):
-                    (fake / cmd).symlink_to(shutil.which(cmd))
+                    executable = shutil.which(cmd)
+                    if executable is None:
+                        self.fail(f"{cmd} is required for the shasum fallback fixture")
+                    (fake / cmd).symlink_to(executable)
                 shasum = fake / "shasum"
                 shasum.write_text(
                     '#!/bin/bash\nprintf "%s\\n" "$*" > "$SHASUM_ARGS"\nexec /usr/bin/shasum "$@"\n'
@@ -110,6 +113,7 @@ cp "$ASSETS/${url##*/}" "$out"
                     capture_output=True,
                     text=True,
                     timeout=20,
+                    check=False,
                 )
                 if result.returncode == 0:
                     values = outputfile.read_text().splitlines()
@@ -129,6 +133,7 @@ cp "$ASSETS/${url##*/}" "$out"
                     capture_output=True,
                     text=True,
                     timeout=5,
+                    check=False,
                 )
             if paths:
                 self.assertEqual(len(paths), 2)
@@ -191,6 +196,7 @@ cp "$ASSETS/${url##*/}" "$out"
                         capture_output=True,
                         text=True,
                         timeout=20,
+                        check=False,
                     )
                     if expect_skip:
                         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -202,7 +208,7 @@ cp "$ASSETS/${url##*/}" "$out"
                         self.assertIn("CURL-CALLED", result.stdout)
 
     def test_shasum_fallback(self):
-        result, paths, version = self.install(fallback=True)
+        result, _, version = self.install(fallback=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(version.stdout, "just 1.59.0\n")
 

@@ -6,7 +6,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
@@ -76,7 +76,14 @@ def files(*names):
     return "".join(f"{name}\t\n" for name in names)
 
 
-class PullRequestScope:
+# The mixin runs only with ScopeCase. It must not be discovered on its own.
+if TYPE_CHECKING:
+    ScopeMixinBase = ScopeCase
+else:
+    ScopeMixinBase = object
+
+
+class PullRequestScope(ScopeMixinBase):
     """Shared pull_request cases; mixed into one TestCase per workflow."""
 
     base_env: ClassVar[dict[str, str]] = {
@@ -85,7 +92,7 @@ class PullRequestScope:
         "GH_REPO": "o/r",
     }
     skip_files = ()
-    run_files = ()
+    run_files: tuple[str, ...] = ()
     extra: ClassVar[dict[str, str]] = {}
 
     def pr(self, listing, changed=None, **kwargs):
@@ -104,6 +111,8 @@ class PullRequestScope:
     def relevant(self):
         text = (WORKFLOWS / self.workflow).read_text()
         match = re.search(r"RELEVANT: '(.*)'\n", text)
+        if match is None:
+            self.fail(f"missing RELEVANT in {self.workflow}")
         return match.group(1)
 
     def test_irrelevant_files_skip(self):

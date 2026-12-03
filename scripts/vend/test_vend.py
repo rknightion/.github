@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import vend  # noqa: E402
+import vend
 
 SHA = "a" * 40
 SHA2 = "b" * 40
@@ -225,7 +225,7 @@ class TestApply(VendCase):
 
     def test_missing_privacy_source_is_skipped_with_note(self) -> None:
         (self.src / "vended/privacy/sweep").unlink()
-        rc, summary, err = self.run_vend()
+        rc, _, err = self.run_vend()
         self.assertEqual(rc, 0)
         self.assertIn("does not exist in the source yet", err)
         self.assertFalse((self.tgt / ".github/privacy/sweep").exists())
@@ -794,6 +794,7 @@ class TestAgents(VendCase):
 class TestFrontmatter(unittest.TestCase):
     def parse(self, text: str) -> dict:
         lines, _ = vend.split_frontmatter(text)
+        assert lines is not None
         return vend.parse_frontmatter(lines)
 
     def test_nested_opt_in(self) -> None:

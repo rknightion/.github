@@ -2,10 +2,10 @@
 
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 from test_action_shell import step_script
 
@@ -53,6 +53,7 @@ sys.exit(rc)
                 text=True,
                 capture_output=True,
                 timeout=10,
+                check=False,
             )
             count = int((root / "count").read_text())
             self.assertNotIn("synthetic-secret-body", result.stdout + result.stderr)

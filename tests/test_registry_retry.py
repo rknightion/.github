@@ -7,10 +7,10 @@ a set number of times, and check the step retries, stays bounded and stays loud.
 """
 
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = "sha256:" + "ab" * 32
@@ -88,7 +88,12 @@ class RegistryRetry(unittest.TestCase):
             )
             # Actions runs a bare run: block as bash -e {0}.
             result = subprocess.run(
-                ["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=20
+                ["bash", "-e", "-c", script],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+                check=False,
             )
             log = calls.read_text().splitlines()
             out = output.read_text() if output.exists() else ""
