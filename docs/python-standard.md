@@ -36,9 +36,24 @@ respect-type-ignore-comments = false
 
 Commit `uv.lock` from `uv lock`. A release-please version bump must update the lockfile in
 the release pull request too. Set `.python-version` to `3.15` so uv selects that minor in CI
-and locally. Record any runtime exception and its reason in `AGENTS.md`. For example, Home
-Assistant integrations need Python 3.14 and use the matching `requires-python` and
-`.python-version`. Ruff infers its target from `requires-python`.
+and locally. Python 3.15 is the floor for images, workflow runners and managed runtimes too.
+Ruff infers its target from `requires-python`; do not carry a lower tool or syntax target.
+
+## Run scripts with the right interpreter
+
+- In a project, call utility scripts with `uv run --locked python <script>` in recipes, CI and
+  docs. Use `sys.executable` for Python subprocesses and retain isolation flags such as `-I` and `-B`.
+- A standalone utility run directly starts with `#!/usr/bin/env -S uv run --script` and a PEP 723
+  script block naming `requires-python = ">=3.15"` and its dependencies.
+- Git and agent hooks, plugin launchers, host services and cross-repository entry points must not
+  let uv run code from an arbitrary working directory. A different repository can supply its own
+  `.venv`. Use trusted Homebrew Python 3.15 instead. The agent estate's direct entry points use
+  `#!/opt/homebrew/bin/python3`; a launcher can select and validate an absolute interpreter before
+  executing it. A guard that cannot start its interpreter must fail, not skip.
+- Record runtime exceptions and their reasons in `AGENTS.md`: Home Assistant integrations use its
+  Python 3.14 runtime; OPNsense firewall textfile scripts use the firewall's FreeBSD Python; AWS Glue
+  jobs use the Glue runtime; the fleet `rrsync-*` wrappers use their host's Python. Do not rewrite
+  third-party vendored code to raise its floor.
 
 The base adds the `PGH` and `TID251` rules to Ruff's defaults and uses 100 columns. Keep every
 rule the project already passes: move a project's previous `select` to `extend-select`, not

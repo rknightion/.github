@@ -12,13 +12,13 @@ import re
 import shutil
 import sys
 import tempfile
-import unittest.mock
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import vend  # noqa: E402
-from test_vend import BLOCK, SHA, TEMPLATE, VendCase  # noqa: E402
+import vend
+from test_vend import BLOCK, SHA, TEMPLATE, VendCase
 
 REAL_VENDED = Path(__file__).resolve().parent.parent.parent / "vended"
 COMMIT_TYPES = ("feat", "fix", "docs", "refactor", "test", "chore", "ci", "build", "perf")
@@ -308,7 +308,7 @@ class TestVendTimeDeadLinks(VendCase):
 
     def test_dry_run_refuses_too(self) -> None:
         self.append("skills/alpha-skill/SKILL.md", "\nSee [it](../gone-skill/SKILL.md).\n")
-        rc, summary, _ = self.run_vend("--dry-run")
+        rc, _, _ = self.run_vend("--dry-run")
         self.assertEqual(rc, 1)
         self.assertEqual(self.snapshot(), {})
 

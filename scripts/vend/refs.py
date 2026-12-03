@@ -105,9 +105,12 @@ def dead_references(
                 out.append((no, f"links {target!r}, which is outside the repository"))
                 continue
             other = skill_of(rel)
-            if other is not None and other != me:
-                if other in TOLERATED_ABSENT_SKILLS or not skill_links:
-                    continue
+            if (
+                other is not None
+                and other != me
+                and (other in TOLERATED_ABSENT_SKILLS or not skill_links)
+            ):
+                continue
             if not exists(rel):
                 out.append((no, f"links {target!r}, which does not exist in a consumer"))
     if conditional:

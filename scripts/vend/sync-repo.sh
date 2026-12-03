@@ -57,6 +57,12 @@ stage_changes() {
   done
 }
 
+# Resolve uv and the project from the hub checkout, never from a consumer's clone.
+apply_kit() {
+  uv --directory "${SOURCE_DIR}" run --locked python scripts/vend/vend.py apply --target "${PWD}" --repo "$1" \
+    --ref "${VEND_REF}" --sha "${VEND_SHA}"
+}
+
 main() {
   repo="${1:?usage: sync-repo.sh owner/name}"
   if ! [[ "${repo}" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]]; then
@@ -81,8 +87,7 @@ main() {
   git checkout --quiet -b "${branch}"
 
   rc=0
-  python3 "${SOURCE_DIR}/scripts/vend/vend.py" apply --target . --repo "${repo}" \
-    --ref "${VEND_REF}" --sha "${VEND_SHA}" > "${work}/summary.json" || rc=$?
+  apply_kit "${repo}" > "${work}/summary.json" || rc=$?
   cat "${work}/summary.json"
   if [ "${rc}" -ne 0 ]; then
     echo "::error::vend.py exited ${rc} for ${repo}; nothing was pushed"

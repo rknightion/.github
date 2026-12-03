@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.15"
+# dependencies = []
+# ///
 """Sync the vended contributor kit from rknightion/.github into a repository checkout.
 
     vend.py apply --target DIR --repo OWNER/NAME [--ref TAG] [--sha SHA] [--force] [--dry-run]
@@ -8,7 +12,7 @@
 stdout, 1 when it refused (a local edit, a name clash, an unsafe path) and wrote nothing, 2 on a
 usage or input error. `list` prints the enrolled repositories one per line.
 
-Stdlib only, Python 3.12+. See vended/README.md for what lands in a repository.
+Stdlib only, Python 3.15+. See vended/README.md for what lands in a repository.
 """
 
 from __future__ import annotations
@@ -26,7 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import refs  # noqa: E402
+import refs
 
 SOURCE_NAME = "rknightion/.github"
 RECORD_PATH = ".vended.json"
@@ -52,7 +56,9 @@ PRIVACY_DEST = ".github/privacy"
 GRAFANA_FILES = ("Dockerfile",)
 GRAFANA_DEST = ".grafana"
 # SHA-256 of vended/grafana/Dockerfile at b767c331ae0743b3322984ac41a1ed0c86f94974.
-GRAFANA_LEGACY_DOCKERFILE_SHA256 = "dd2b228027aa332f7728b6f89a478b98e3520c8dee110b10cf6f413dddc6704d"
+GRAFANA_LEGACY_DOCKERFILE_SHA256 = (
+    "dd2b228027aa332f7728b6f89a478b98e3520c8dee110b10cf6f413dddc6704d"
+)
 
 # Only Python consumers that have adopted the standard opt in to these payloads.
 RUFF_BASE_SRC = "vended/python/ruff.toml"
@@ -105,14 +111,19 @@ SKILL_REWRITES: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
         ),
     ),
     ("write-tests", "SKILL.md"): (
-        ("[audit-tests](../../review/audit-tests/SKILL.md)", "[audit-tests](../audit-tests/SKILL.md)"),
+        (
+            "[audit-tests](../../review/audit-tests/SKILL.md)",
+            "[audit-tests](../audit-tests/SKILL.md)",
+        ),
     ),
     # `find-overengineering` is deliberately not vended: these projects have users.
     ("refactor-change", "SKILL.md"): (
         (
-            " To roll back protective code and migrations\n"
-            "  that cost more than they protect, use\n"
-            "  [find-overengineering](../find-overengineering/SKILL.md).",
+            (
+                " To roll back protective code and migrations\n"
+                "  that cost more than they protect, use\n"
+                "  [find-overengineering](../find-overengineering/SKILL.md)."
+            ),
             "",
         ),
     ),
@@ -217,8 +228,10 @@ def parse_frontmatter(lines: list[str]) -> dict:
             data[key] = sep.join(p for p in parts if p).strip()
         elif rest.startswith("{") and rest.endswith("}"):
             data[key] = _flow_map(rest)
-        elif rest == "" and cont and all(
-            not c.strip() or re.match(r"^\s+[A-Za-z0-9_-]+:", c) for c in cont
+        elif (
+            rest == ""
+            and cont
+            and all(not c.strip() or re.match(r"^\s+[A-Za-z0-9_-]+:", c) for c in cont)
         ):
             sub: dict[str, str] = {}
             for c in cont:
@@ -349,7 +362,9 @@ def agents_insert(lf_text: str, block: str) -> str:
     while j < len(lines) and not lines[j].strip():
         j += 1
     if j < len(lines) and not re.match(r"^ {0,3}#{1,6}(\s|$)", lines[j]):
-        while j < len(lines) and lines[j].strip() and not re.match(r"^ {0,3}#{1,6}(\s|$)", lines[j]):
+        while (
+            j < len(lines) and lines[j].strip() and not re.match(r"^ {0,3}#{1,6}(\s|$)", lines[j])
+        ):
             j += 1
         cut = j
     else:
@@ -377,8 +392,12 @@ def load_manifest(source: Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise UsageError(f"cannot read {path}: {exc}") from exc
-    if not isinstance(data, dict) or data.get("schema") != 1 or not isinstance(data.get("repos"), list):
-        raise UsageError(f"{path}: expected {{\"schema\": 1, \"repos\": [...]}}")
+    if (
+        not isinstance(data, dict)
+        or data.get("schema") != 1
+        or not isinstance(data.get("repos"), list)
+    ):
+        raise UsageError(f'{path}: expected {{"schema": 1, "repos": [...]}}')
     seen = set()
     for entry in data["repos"]:
         if not isinstance(entry, dict):
@@ -453,7 +472,9 @@ def recordable(rel: str) -> bool:
     Skill files, the two privacy files, the Grafana Dockerfile, the Ruff base, CONTRIBUTING.md,
     AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
     """
-    if rel in (CONTRIBUTING_PATH, AGENTS_PATH) or rel in {f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES}:
+    if rel in (CONTRIBUTING_PATH, AGENTS_PATH) or rel in {
+        f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES
+    }:
         return True
     if rel == RUFF_BASE_DEST or is_pr_template_path(rel):
         return True
@@ -501,7 +522,9 @@ def safe_target(target: Path, rel: str) -> Path:
         if cur.is_symlink():
             raise UnsafePath(f"{rel}: parent {cur.relative_to(target).as_posix()} is a symlink")
         if cur.exists() and not cur.is_dir():
-            raise UnsafePath(f"{rel}: parent {cur.relative_to(target).as_posix()} is not a directory")
+            raise UnsafePath(
+                f"{rel}: parent {cur.relative_to(target).as_posix()} is not a directory"
+            )
     return target / rel
 
 
@@ -541,7 +564,11 @@ def load_record(target: Path, force: bool, plan: Plan) -> dict | None:
         return None
     try:
         rec = json.loads(raw)
-        if not isinstance(rec, dict) or rec.get("schema") != 1 or not isinstance(rec.get("files"), dict):
+        if (
+            not isinstance(rec, dict)
+            or rec.get("schema") != 1
+            or not isinstance(rec.get("files"), dict)
+        ):
             raise ValueError("unexpected shape")
         return rec
     except ValueError as exc:
@@ -551,7 +578,9 @@ def load_record(target: Path, force: bool, plan: Plan) -> dict | None:
         raise UsageError(f"{RECORD_PATH}: cannot parse ({exc}); fix it or pass --force") from exc
 
 
-def plan_whole_file(target: Path, rel: str, data: bytes, mode: int, recorded: dict, force: bool, plan: Plan) -> None:
+def plan_whole_file(
+    target: Path, rel: str, data: bytes, mode: int, recorded: dict, force: bool, plan: Plan
+) -> None:
     want = sha256(data)
     plan.record_files[rel] = want
     current = read_target(target, rel)
@@ -563,7 +592,11 @@ def plan_whole_file(target: Path, rel: str, data: bytes, mode: int, recorded: di
         rec = recorded.get(rel)
         if rec is None and not force:
             # Only the Grafana opt-in plans this path. A present record key is never eligible.
-            if rel != f"{GRAFANA_DEST}/Dockerfile" or rel in recorded or have != GRAFANA_LEGACY_DOCKERFILE_SHA256:
+            if (
+                rel != f"{GRAFANA_DEST}/Dockerfile"
+                or rel in recorded
+                or have != GRAFANA_LEGACY_DOCKERFILE_SHA256
+            ):
                 plan.refuse(rel, "exists and was not vended; move it aside or pass --force")
                 return
             plan.notes.append(f"{rel}: adopting an exact copy of the original hub template")
@@ -601,7 +634,9 @@ def plan_contributing(target: Path, template: str, recorded: dict, force: bool, 
         if parts is None:
             if not force:
                 why = "lost its repo-facts markers" if rec else "exists and was not vended"
-                plan.refuse(rel, f"{why}; move its facts into the repo-facts region or pass --force")
+                plan.refuse(
+                    rel, f"{why}; move its facts into the repo-facts region or pass --force"
+                )
                 return
             plan.notes.append(f"{rel}: --force replaced a file without a repo-facts region")
             inner = tparts[1]
@@ -610,16 +645,23 @@ def plan_contributing(target: Path, template: str, recorded: dict, force: bool, 
             have = sha256((parts[0] + parts[2]).encode())
             want_now = sha256((tparts[0] + tparts[2]).encode())
             if rec is not None and have not in (rec, want_now) and not force:
-                plan.refuse(rel, "edited outside the repo-facts region since the last sync; pass --force")
+                plan.refuse(
+                    rel, "edited outside the repo-facts region since the last sync; pass --force"
+                )
                 return
             if rec is None and have != want_now:
                 # Adoption without a record: only an exact copy of the template outside the
                 # region is ours to take over (how a migration pre-seeds the file).
                 if not force:
-                    plan.refuse(rel, "was not vended and differs from the template outside the repo-facts "
-                                     "region; make it match or pass --force")
+                    plan.refuse(
+                        rel,
+                        "was not vended and differs from the template outside the repo-facts "
+                        "region; make it match or pass --force",
+                    )
                     return
-                plan.notes.append(f"{rel}: --force replaced unvended text outside the repo-facts region")
+                plan.notes.append(
+                    f"{rel}: --force replaced unvended text outside the repo-facts region"
+                )
         new_lf = tparts[0] + inner + tparts[2]
     plan.record_files[rel] = sha256((tparts[0] + tparts[2]).encode())
     data = from_lf(new_lf, crlf).encode("utf-8")
@@ -627,7 +669,9 @@ def plan_contributing(target: Path, template: str, recorded: dict, force: bool, 
         plan.writes[rel] = (data, None)
 
 
-def plan_agents(target: Path, repo: str, body: str, recorded: dict, force: bool, plan: Plan) -> None:
+def plan_agents(
+    target: Path, repo: str, body: str, recorded: dict, force: bool, plan: Plan
+) -> None:
     rel = AGENTS_PATH
     block = render_agents_block(to_lf(body))
     want_inner = block[len(AGENTS_BEGIN) : -len(AGENTS_END)]
@@ -690,12 +734,16 @@ def legacy_tail_start(lf_text: str) -> int | None:
     rest = re.sub(r"<!--.*?-->", "", lf_text[start:], flags=re.DOTALL)
     body = [ln for ln in rest.splitlines()[1:] if ln.strip()]
     heading_count = sum(1 for ln in body if re.match(r"^ {0,3}#{1,6}[ \t]+", ln))
-    if heading_count != 1 or any(not (ln.lstrip().startswith("|") or re.match(r"^ {0,3}#{1,6}[ \t]+", ln)) for ln in body):
+    if heading_count != 1 or any(
+        not (ln.lstrip().startswith("|") or re.match(r"^ {0,3}#{1,6}[ \t]+", ln)) for ln in body
+    ):
         return None
     return start
 
 
-def plan_pr_template(target: Path, body: str, full: str, recorded: dict, force: bool, plan: Plan) -> None:
+def plan_pr_template(
+    target: Path, body: str, full: str, recorded: dict, force: bool, plan: Plan
+) -> None:
     """Manage the block between the vended markers in the repository's pull request template.
 
     A template without markers gets the block in place of its legacy Issue and Acceptance evidence tail,
@@ -802,7 +850,9 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
             raise UsageError(
                 f"{RECORD_PATH}: {', '.join(foreign)}: not a path the engine vends; fix the record or pass --force"
             )
-        plan.notes.append(f"{RECORD_PATH} names paths the engine does not vend; --force treats it as absent")
+        plan.notes.append(
+            f"{RECORD_PATH} names paths the engine does not vend; --force treats it as absent"
+        )
         recorded = {}
 
     def guarded(fn, rel, *args):
@@ -811,7 +861,9 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
         except UnsafePath as exc:
             plan.refuse(rel, str(exc))
 
-    vended_text: dict[str, str] = {}  # rel -> text a consumer will read, for the dead-reference check
+    vended_text: dict[
+        str, str
+    ] = {}  # rel -> text a consumer will read, for the dead-reference check
     for name in chosen:
         for relf, src in skill_files(source / "vended" / "skills" / name):
             rel = f"{SKILLS_DIR}/{name}/{relf}"
@@ -836,7 +888,9 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
         if python_standard:
             fragment = source / PYTHON_AGENTS_SRC
             if not fragment.is_file() or fragment.is_symlink():
-                raise UsageError(f"{repo}: python_standard is set but {PYTHON_AGENTS_SRC} does not exist")
+                raise UsageError(
+                    f"{repo}: python_standard is set but {PYTHON_AGENTS_SRC} does not exist"
+                )
             body = body.rstrip("\n") + "\n\n" + fragment.read_text(encoding="utf-8")
         guarded(plan_agents, AGENTS_PATH, target, repo, body, recorded, force, plan)
         vended_text[AGENTS_PATH] = to_lf(body)
@@ -848,9 +902,19 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
         full_src = source / PR_TEMPLATE_FULL
         for p in (block_src, full_src):
             if not p.is_file() or p.is_symlink():
-                raise UsageError(f"pr_template is on but {p.relative_to(source).as_posix()} does not exist in the source")
-        guarded(plan_pr_template, find_pr_template(target), target, block_src.read_text(encoding="utf-8"),
-                full_src.read_text(encoding="utf-8"), recorded, force, plan)
+                raise UsageError(
+                    f"pr_template is on but {p.relative_to(source).as_posix()} does not exist in the source"
+                )
+        guarded(
+            plan_pr_template,
+            find_pr_template(target),
+            target,
+            block_src.read_text(encoding="utf-8"),
+            full_src.read_text(encoding="utf-8"),
+            recorded,
+            force,
+            plan,
+        )
     elif any(is_pr_template_path(r) for r in recorded):
         plan.notes.append("pull request template: block no longer vended; left in place")
 
@@ -859,21 +923,29 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
             src = source / "vended" / "privacy" / name
             rel = f"{PRIVACY_DEST}/{name}"
             if not src.is_file() or src.is_symlink():
-                plan.notes.append(f"{rel}: vended/privacy/{name} does not exist in the source yet; skipped")
+                plan.notes.append(
+                    f"{rel}: vended/privacy/{name} does not exist in the source yet; skipped"
+                )
                 if rel in recorded:
                     plan.record_files[rel] = recorded[rel]
                 continue
             mode = stat.S_IMODE(src.stat().st_mode)
-            guarded(plan_whole_file, rel, target, rel, src.read_bytes(), mode, recorded, force, plan)
+            guarded(
+                plan_whole_file, rel, target, rel, src.read_bytes(), mode, recorded, force, plan
+            )
 
     if entry.get("grafana_sandbox", False):
         for name in GRAFANA_FILES:
             src = source / "vended" / "grafana" / name
             rel = f"{GRAFANA_DEST}/{name}"
             if not src.is_file() or src.is_symlink():
-                raise UsageError(f"{repo}: grafana_sandbox is set but vended/grafana/{name} does not exist")
+                raise UsageError(
+                    f"{repo}: grafana_sandbox is set but vended/grafana/{name} does not exist"
+                )
             mode = stat.S_IMODE(src.stat().st_mode)
-            guarded(plan_whole_file, rel, target, rel, src.read_bytes(), mode, recorded, force, plan)
+            guarded(
+                plan_whole_file, rel, target, rel, src.read_bytes(), mode, recorded, force, plan
+            )
 
     if python_standard:
         src = source / RUFF_BASE_SRC
@@ -909,7 +981,10 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
         if current is None:
             continue
         if sha256(current) != rec_hash and not force:
-            plan.refuse(rel, "no longer vended but edited since the last sync; remove it by hand or pass --force")
+            plan.refuse(
+                rel,
+                "no longer vended but edited since the last sync; remove it by hand or pass --force",
+            )
             continue
         plan.deletes.append(rel)
     for name in sorted(dropped_skills):
@@ -931,7 +1006,11 @@ def check_references(target: Path, vended_text: dict[str, str], plan: Plan) -> N
             return True
         p = target / rel
         if p.is_dir() and not p.is_symlink():
-            files = [f.relative_to(target).as_posix() for f in p.rglob("*") if f.is_file() or f.is_symlink()]
+            files = [
+                f.relative_to(target).as_posix()
+                for f in p.rglob("*")
+                if f.is_file() or f.is_symlink()
+            ]
             return bool(files) and all(f in gone for f in files)
         return False
 
@@ -948,7 +1027,10 @@ def check_references(target: Path, vended_text: dict[str, str], plan: Plan) -> N
         for no, message in refs.dead_references(rel, text, exists, conditional=contributor):
             # A contributor file's line counts in the vended text, not in the consumer's file, which
             # has its own text around the managed part.
-            where = {CONTRIBUTING_PATH: "of the vended template", AGENTS_PATH: "of the vended block"}.get(rel)
+            where = {
+                CONTRIBUTING_PATH: "of the vended template",
+                AGENTS_PATH: "of the vended block",
+            }.get(rel)
             place = f"line {no} {where}" if where else f"line {no}"
             plan.refuse(rel, f"{place}: {message.replace('a consumer', 'this repository')}")
 
@@ -993,9 +1075,12 @@ def source_sha(source: Path) -> str | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(source), "rev-parse", "HEAD"],
-            capture_output=True, text=True, timeout=30, check=True,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=True,
         ).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
+    except OSError, subprocess.SubprocessError:
         return None
     return out if SHA_RE.match(out) else None
 
@@ -1021,7 +1106,13 @@ def cmd_apply(args: argparse.Namespace) -> int:
     if plan.refusals:
         for r in plan.refusals:
             print(f"refused: {r['path']}: {r['reason']}", file=sys.stderr)
-        print(json.dumps({"repo": args.repo, "refused": plan.refusals, "changed": []}, indent=2, sort_keys=True))
+        print(
+            json.dumps(
+                {"repo": args.repo, "refused": plan.refusals, "changed": []},
+                indent=2,
+                sort_keys=True,
+            )
+        )
         return 1
 
     files = dict(sorted(plan.record_files.items()))

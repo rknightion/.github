@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Pin upstream skills at a commit: refresh vended/upstream.lock.json and the pinned skill dirs.
 
     resync.py --sha SHA [--root VENDED_DIR] [--source NAME] [--url GIT_URL]
@@ -297,18 +296,18 @@ def resync(
         for name, entry in skills.items()
         if matches_lock(root / "skills" / name, entry["files"], old_license)
     }
-    src_entry = lock["sources"].setdefault(
+    src_entry = sources.setdefault(
         source, {"url": f"https://github.com/{source}.git", "license_path": "LICENSE"}
     )
     fetch_url = url or src_entry.get("url")
     if not fetch_url:
         raise Refused(f"{source}: the lock source has no url; pass --url")
     for name, path in adds.items():
-        if name in lock["skills"]:
+        if name in skills:
             raise Refused(f"{name}: already in the lock")
         if (root / "skills" / name).exists():
             raise Refused(f"{name}: a skill of that name already exists and is not pinned")
-        lock["skills"][safe_name(name)] = {
+        skills[safe_name(name)] = {
             "source": source,
             "path": safe_rel(path),
             "vend": False,
@@ -321,13 +320,13 @@ def resync(
         license_bytes = read_file(repo, sha, safe_rel(src_entry.get("license_path", "LICENSE")))
         trees = {
             safe_name(name): read_tree(repo, sha, safe_rel(entry["path"]))
-            for name, entry in sorted(lock["skills"].items())
+            for name, entry in sorted(skills.items())
             if entry["source"] == source
         }
         # Everything is read and checked. Stage the vended copies, then swap them in.
         staging = Path(tmp) / "stage"
         for name, files in trees.items():
-            entry = lock["skills"][name]
+            entry = skills[name]
             locked = {
                 rel: {"sha256": hashlib.sha256(data).hexdigest(), "mode": mode}
                 for rel, (mode, data) in files.items()
@@ -352,7 +351,7 @@ def resync(
                 dest = root / "skills" / name
                 if dest.is_symlink():
                     raise Refused(f"{dest}: a symlink, not a skill directory")
-                if dest.exists() and name not in ours and lock["skills"][name]["vend"]:
+                if dest.exists() and name not in ours and skills[name]["vend"]:
                     raise Refused(f"{dest}: exists but is not the pinned copy; not replacing it")
             for name in trees:
                 dest = root / "skills" / name
@@ -360,7 +359,7 @@ def resync(
                     continue  # not a pinned copy (vend false): not ours to remove
                 if dest.exists():
                     shutil.rmtree(dest)
-                if lock["skills"][name]["vend"]:
+                if skills[name]["vend"]:
                     shutil.move(str(staging / name), str(dest))
             lock_path.write_text(
                 json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8"

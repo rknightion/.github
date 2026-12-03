@@ -3,12 +3,10 @@
 import concurrent.futures
 import json
 import os
-from pathlib import Path
-import stat
 import subprocess
 import tempfile
 import unittest
-
+from pathlib import Path
 
 ACTION = Path(__file__).with_name("action.yml")
 ERROR_MARKER = "sensitive_error_fixture_marker"
@@ -143,22 +141,22 @@ class ReaderTests(unittest.TestCase):
                 "print(tempfile.mkdtemp(dir=os.environ['TMPDIR']))\n"
             )
             allocator.chmod(0o700)
-            env = dict(
-                PATH=str(root / "bin") + os.pathsep + os.environ["PATH"],
-                HOME=str(root),
-                TMPDIR=str(root / "work"),
-                FIXTURE_ROOT=str(root),
-                FIXTURE_VALUES=json.dumps(values or {"sample_key": "value_fixture"}),
-                GITHUB_ENV=str(root / "environment"),
-                GITHUB_OUTPUT=str(root / "outputs"),
-                ACTIONS_ID_TOKEN_REQUEST_TOKEN="request_fixture",
-                ACTIONS_ID_TOKEN_REQUEST_URL="https://identity.invalid/token?test=1",
-                BAO_ADDR="https://secret.invalid",
-                BAO_ROLE="consumer-fixture",
-                KV_MOUNT="secret",
-                KV_PATH="consumer-fixture",
-                BAO_RESOLVE="",
-            )
+            env = {
+                "PATH": str(root / "bin") + os.pathsep + os.environ["PATH"],
+                "HOME": str(root),
+                "TMPDIR": str(root / "work"),
+                "FIXTURE_ROOT": str(root),
+                "FIXTURE_VALUES": json.dumps(values or {"sample_key": "value_fixture"}),
+                "GITHUB_ENV": str(root / "environment"),
+                "GITHUB_OUTPUT": str(root / "outputs"),
+                "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request_fixture",
+                "ACTIONS_ID_TOKEN_REQUEST_URL": "https://identity.invalid/token?test=1",
+                "BAO_ADDR": "https://secret.invalid",
+                "BAO_ROLE": "consumer-fixture",
+                "KV_MOUNT": "secret",
+                "KV_PATH": "consumer-fixture",
+                "BAO_RESOLVE": "",
+            }
             env.update(options)
             if options.get("EXPORT_FAILURE"):
                 env["GITHUB_ENV"] = str(root / "missing/environment")
@@ -170,6 +168,7 @@ class ReaderTests(unittest.TestCase):
                 text=True,
                 capture_output=True,
                 timeout=20,
+                check=False,
             )
             trace = root / "calls"
             calls = (
@@ -219,7 +218,7 @@ class ReaderTests(unittest.TestCase):
         # Secret lines may appear only as runner-consumed mask commands.
         self.assertTrue(
             all(
-                line.startswith("::add-mask::") or line.startswith("read 1 key(s):")
+                line.startswith(("::add-mask::", "read 1 key(s):"))
                 for line in result.stdout.splitlines()
             )
         )
@@ -268,15 +267,15 @@ class ReaderTests(unittest.TestCase):
 
     def test_non_policy_denial_never_passes_or_exposes_bodies(self):
         failure_cases = (
-            dict(DENIAL_STATUS="200", DENIAL_BODY=DENIAL_MARKER),
-            dict(DENIAL_STATUS="404", DENIAL_BODY=DENIAL_MARKER),
-            dict(DENIAL_STATUS="307", DENIAL_BODY=DENIAL_MARKER),
-            dict(DENIAL_STATUS="401", DENIAL_BODY=DENIAL_MARKER),
-            dict(DENIAL_STATUS="500", DENIAL_BODY=DENIAL_MARKER),
-            dict(DENIAL_BODY=f"<html>{DENIAL_MARKER}</html>"),
-            dict(DENIAL_BODY=json.dumps({"errors": ["permission denied", "invalid token"]})),
-            dict(DENIAL_TRANSPORT_FAILURE="1"),
-            dict(EXPIRE_AFTER_DENIAL="1"),
+            {"DENIAL_STATUS": "200", "DENIAL_BODY": DENIAL_MARKER},
+            {"DENIAL_STATUS": "404", "DENIAL_BODY": DENIAL_MARKER},
+            {"DENIAL_STATUS": "307", "DENIAL_BODY": DENIAL_MARKER},
+            {"DENIAL_STATUS": "401", "DENIAL_BODY": DENIAL_MARKER},
+            {"DENIAL_STATUS": "500", "DENIAL_BODY": DENIAL_MARKER},
+            {"DENIAL_BODY": f"<html>{DENIAL_MARKER}</html>"},
+            {"DENIAL_BODY": json.dumps({"errors": ["permission denied", "invalid token"]})},
+            {"DENIAL_TRANSPORT_FAILURE": "1"},
+            {"EXPIRE_AFTER_DENIAL": "1"},
         )
         for options in failure_cases:
             with self.subTest(options=options):

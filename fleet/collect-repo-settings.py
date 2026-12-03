@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.15"
+# dependencies = []
+# ///
 """Dump governance-relevant settings for every public rknightion repo, and
 report divergence from the majority.
 
@@ -16,7 +20,12 @@ Read-only: it never writes a setting.
 """
 
 from __future__ import annotations
-import argparse, collections, json, subprocess, sys
+
+import argparse
+import collections
+import json
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 ORG = "rknightion"
@@ -26,7 +35,7 @@ def gh(path: str, raw: bool = False):
     cmd = ["gh", "api", path]
     if raw:
         cmd += ["-H", "Accept: application/vnd.github.raw"]
-    p = subprocess.run(cmd, capture_output=True, text=True)
+    p = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if p.returncode != 0:
         return None
     if raw:
@@ -73,7 +82,10 @@ def collect(name: str) -> dict:
     # so probe the status rather than the body.
     va = (
         subprocess.run(
-            ["gh", "api", f"{base}/vulnerability-alerts"], capture_output=True, text=True
+            ["gh", "api", f"{base}/vulnerability-alerts"],
+            capture_output=True,
+            text=True,
+            check=False,
         ).returncode
         == 0
     )

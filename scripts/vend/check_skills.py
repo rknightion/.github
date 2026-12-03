@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.15"
+# dependencies = []
+# ///
 """Lint the vended skills and contributor files.
 
     check_skills.py [--root VENDED_DIR]
@@ -29,8 +33,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from refs import TOLERATED_ABSENT_SKILLS, dead_references, path_set, prose_lines  # noqa: E402
-from vend import (  # noqa: E402
+from refs import TOLERATED_ABSENT_SKILLS, dead_references, path_set, prose_lines
+from vend import (
     AGENTS_PATH,
     CONTRIBUTING_PATH,
     PRIVACY_DEST,
@@ -44,6 +48,9 @@ from vend import (  # noqa: E402
     parse_frontmatter,
     split_frontmatter,
 )
+
+# Keep the rewrite table available to the existing tests that patch it in place.
+__all__ = ["SKILL_REWRITES"]
 
 LICENSES = {"MIT", "Apache-2.0"}
 FORBIDDEN_TERMS = (

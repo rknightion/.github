@@ -240,9 +240,8 @@ class TestHubSources(unittest.TestCase):
         block = (REPO / "vended" / "pull-request-block.md").read_text()
         full = (REPO / vend.PR_TEMPLATE_FULL).read_text()
         span = vend.find_region(full, vend.AGENTS_BEGIN, vend.AGENTS_END, "template")
-        self.assertIsNotNone(
-            span, "docs/ac-evidence/pull_request_template.md needs the vended markers"
-        )
+        if span is None:
+            self.fail("docs/ac-evidence/pull_request_template.md needs the vended markers")
         self.assertEqual(full[span[0] : span[1]], vend.render_agents_block(block))
         self.assertEqual(
             full[span[1] :].strip(), "", "nothing follows the block in the hub template"

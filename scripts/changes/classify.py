@@ -59,9 +59,7 @@ PIN_RE = re.compile(
     r"rknightion/\.github/\.github/workflows/(?P<file>[A-Za-z0-9._-]+\.ya?ml)"
     r"@(?P<sha>[0-9a-f]{40})(?P=q)(?P<comment>[ \t]+#[^\r\n]*)?[ \t]*$"
 )
-VERSION = (
-    r"\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?:\+[0-9A-Za-z][0-9A-Za-z.-]*)?"
-)
+VERSION = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?:\+[0-9A-Za-z][0-9A-Za-z.-]*)?"
 VERSION_RE = re.compile(r"(?<![0-9A-Za-z.])" + VERSION)
 WHOLE_VERSION_RE = re.compile("^" + VERSION + "$")
 # release-please's generic updater: a line carrying the inline marker, or the lines
@@ -114,8 +112,7 @@ def parse_lines(raw: str) -> list[str]:
 
 def glob_to_regex(pattern: str) -> re.Pattern:
     """A path glob: '**' spans directories, '*' and '?' stay inside one segment."""
-    if pattern.startswith("./"):
-        pattern = pattern[2:]
+    pattern = re.sub(r"^\./", "", pattern, count=1)
     if not pattern or pattern.startswith("/") or "\\" in pattern:
         raise Closed(f"unusable path pattern {pattern!r}")
     out, i = [], 0
@@ -319,9 +316,7 @@ def version_only_patch(
 def yaml_key_line(keys: list[str]):
     """A top-level 'key: <version>' line, optionally quoted, optionally commented."""
     alternatives = "|".join(re.escape(k) for k in keys)
-    return re.compile(
-        rf"^(?:{alternatives}):[ \t]*([\"']?){VERSION}\1[ \t]*(?:#[^\r\n]*)?$"
-    )
+    return re.compile(rf"^(?:{alternatives}):[ \t]*([\"']?){VERSION}\1[ \t]*(?:#[^\r\n]*)?$")
 
 
 # -------------------------------------------------------------------------------------
@@ -369,9 +364,7 @@ def json_release_check(name, fields, read_file, base, head, new_versions):
     for keys in fields:
         before, after = get_field(old, keys), get_field(new, keys)
         shown = "$" + "".join(f"[{json.dumps(k)}]" for k in keys)
-        if not all(
-            isinstance(v, str) and WHOLE_VERSION_RE.match(v) for v in (before, after)
-        ):
+        if not all(isinstance(v, str) and WHOLE_VERSION_RE.match(v) for v in (before, after)):
             return False, f"{name} {shown} is not a version at both commits"
         if after not in new_versions:
             return False, f"{name} {shown} moves to a version the manifest lacks"
@@ -414,9 +407,7 @@ def version_file_check(f, version_files, new_versions, read_file, base, head):
         if not fields:
             return False, f"{name} is a JSON version file with no version field named"
         return json_release_check(name, fields, read_file, base, head, new_versions)
-    if any(len(k) != 1 for k in fields) or (
-        fields and not name.endswith((".yaml", ".yml"))
-    ):
+    if any(len(k) != 1 for k in fields) or (fields and not name.endswith((".yaml", ".yml"))):
         return False, f"{name}: only a top-level key of a YAML file can be named"
     key_line = yaml_key_line([k[0] for k in fields]) if fields else None
 
@@ -497,9 +488,7 @@ def classify(
     if not files:
         raise Closed("the comparison lists no changed files")
     moved, pins_reason = is_hub_pins_only(files, author, renovate_authors, same_repo)
-    release, release_reason = is_release_only(
-        files, version_files, read_file, base, head
-    )
+    release, release_reason = is_release_only(files, version_files, read_file, base, head)
     vended_flag, vended_reason = is_vended_only(files, vended)
     hub = moved is not None
     out = {
@@ -550,17 +539,14 @@ def compare_files(api_url, token, repo, base, head):
     """The changed files of base...head, and the merge base when the API gives one."""
     url = f"{api_url.rstrip('/')}/repos/{repo}/compare/{base}...{head}"
     try:
-        body = json.loads(
-            api_get(url, token, "application/vnd.github+json").decode("utf-8")
-        )
+        body = json.loads(api_get(url, token, "application/vnd.github+json").decode("utf-8"))
     except Closed as exc:
         raise Closed(str(exc).replace("the API", "the compare API", 1)) from None
     except ValueError:
         raise Closed("the compare API answer is not JSON") from None
     files = body.get("files") if isinstance(body, dict) else None
     if not isinstance(files, list) or not all(
-        isinstance(f, dict) and isinstance(f.get("filename"), str) and f["filename"]
-        for f in files
+        isinstance(f, dict) and isinstance(f.get("filename"), str) and f["filename"] for f in files
     ):
         raise Closed("the compare API answer has no usable file list")
     merge_base = (body.get("merge_base_commit") or {}).get("sha")
@@ -591,7 +577,7 @@ def outputs_for(env: dict) -> dict:
         author = pr["user"]["login"]
         base_repo = pr["base"]["repo"]["full_name"]
         head_repo = (pr["head"].get("repo") or {}).get("full_name")
-    except (KeyError, TypeError, ValueError, OSError):
+    except (KeyError, TypeError, ValueError, OSError) as _:
         raise Closed("the pull request event payload is unreadable") from None
     repo = env.get("GITHUB_REPOSITORY", "")
     commits = (base, head)
@@ -611,9 +597,7 @@ def outputs_for(env: dict) -> dict:
     api_url = env.get("GITHUB_API_URL") or "https://api.github.com"
     files, merge_base = compare_files(api_url, token, repo, base, head)
     if len(files) != changed:
-        raise Closed(
-            f"the comparison lists {len(files)} files, the pull request {changed}"
-        )
+        raise Closed(f"the comparison lists {len(files)} files, the pull request {changed}")
     if len({f["filename"] for f in files}) != len(files):
         raise Closed("the comparison lists a file twice")
     renovate = parse_list(env.get("INPUT_RENOVATE_AUTHORS", DEFAULT_RENOVATE_AUTHORS))
@@ -637,11 +621,9 @@ def run(env: dict) -> dict:
         return outputs_for(env)
     except Closed as exc:
         return dict(FAIL_CLOSED, reason=f"fail closed, everything runs: {exc}")
-    except Exception as exc:  # any surprise runs everything rather than skipping
+    except Exception as exc:  # noqa: BLE001 - Any surprise must run everything, not skip checks.
         name = type(exc).__name__
-        return dict(
-            FAIL_CLOSED, reason=f"fail closed, everything runs: unexpected {name}"
-        )
+        return dict(FAIL_CLOSED, reason=f"fail closed, everything runs: unexpected {name}")
 
 
 def main() -> int:

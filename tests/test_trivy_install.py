@@ -3,11 +3,11 @@
 import hashlib
 import io
 import os
-from pathlib import Path
 import subprocess
 import tarfile
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -77,6 +77,7 @@ cp "$ASSETS/${url##*/}" "$out"
                 capture_output=True,
                 text=True,
                 timeout=10,
+                check=False,
             )
             installed = root / "trivy-bin/trivy"
             return result, installed.exists(), (root / "github-path").exists()

@@ -44,7 +44,10 @@ def field(text, key, indent=8):
     return match.group(1).strip() if match else None
 
 
-SCOPE = re.search(r"^      IMAGE_SCAN_SCOPE: (.+)$", BUILD, re.MULTILINE).group(1)
+SCOPE_MATCH = re.search(r"^      IMAGE_SCAN_SCOPE: (.+)$", BUILD, re.MULTILINE)
+if SCOPE_MATCH is None:
+    raise AssertionError("missing IMAGE_SCAN_SCOPE")
+SCOPE = SCOPE_MATCH.group(1)
 INSTALL = step("Install verified Trivy release")
 SCAN = step("Run Trivy vulnerability scanner")
 LIGHT = step("Gate a release candidate or edge build on fixable findings")
@@ -205,8 +208,10 @@ class Scope(unittest.TestCase):
 
     def test_scope_variable_is_not_read_by_trivy(self):
         # Trivy maps every TRIVY_* variable to a flag; the job-level scope must not be one.
-        job_env = re.search(r"^    env:\n((?:^      .*\n)+)", BUILD, re.MULTILINE).group(1)
-        self.assertNotRegex(job_env, r"(?m)^      TRIVY_")
+        job_env = re.search(r"^    env:\n((?:^      .*\n)+)", BUILD, re.MULTILINE)
+        if job_env is None:
+            self.fail("missing build environment")
+        self.assertNotRegex(job_env.group(1), r"(?m)^      TRIVY_")
 
 
 if __name__ == "__main__":

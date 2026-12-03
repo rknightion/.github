@@ -33,13 +33,13 @@ caller actionlint configuration remains in effect.
 just check
 ```
 
-`fmt-check` + `lint` (actionlint, zizmor, shellcheck) + `test` (the next-rc-tag shell suite) +
-`check-vended`. `just setup` installs the pinned actionlint and
-zizmor into `.tools/` first; it is idempotent.
+`fmt-check` + `lint` (Ruff, actionlint, zizmor, shellcheck) + `typecheck` (ty) +
+`test` (shell, Python, Node and the privacy sweep) + `check-vended`. Run `uv sync --locked`
+with Python 3.15 before the first gate run or after a lockfile update. `just setup` installs
+pinned actionlint and zizmor into `.tools/`; it is idempotent.
 
-`ci.yml` runs the same `just check` through `.github/workflows/just-check.yml`, and additionally
-dogfoods the `actionlint` and `zizmor` reusables against this repo so those reusables get
-tested at all. The `codeql` reusable runs from `codeql-self.yml` on push to main and weekly, never on
+`ci.yml` sets up the locked Python 3.15 project, then runs the same `just check`. It separately
+dogfoods the `actionlint` and `zizmor` reusables against this repo so those reusables get tested at all. The `codeql` reusable runs from `codeql-self.yml` on push to main and weekly, never on
 a pull request, so it is not in `ci-success`. `ci-success` is the single required status check. CodeQL's query policy is
 embedded in the pinned reusable; do not restore a mutable cross-repository `config-file: ...@main` reference.
 

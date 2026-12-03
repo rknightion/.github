@@ -1,6 +1,6 @@
 """Tests for vended/privacy/sweep, run against throwaway git repositories.
 
-    python3 -m unittest discover -s scripts/privacy -p 'test_*.py'
+    uv run --locked python -m unittest discover -s scripts/privacy -p 'test_*.py'
 
 Identifiers are assembled at run time so this file never holds one the sweep would report.
 PRIVACY_SWEEP_SCRIPT points the suite at another copy of the sweep (used to show a test red).
@@ -12,7 +12,6 @@ import importlib.machinery
 import importlib.util
 import json
 import os
-from pathlib import Path
 import shutil
 import stat
 import subprocess
@@ -20,6 +19,8 @@ import sys
 import tempfile
 import unittest
 import zlib
+from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 SWEEP = Path(os.environ.get("PRIVACY_SWEEP_SCRIPT") or ROOT / "vended" / "privacy" / "sweep")
@@ -76,6 +77,7 @@ class Repo:
             capture_output=True,
             text=True,
             timeout=60,
+            check=False,
         )
         if done.returncode != 0:
             raise AssertionError(f"git {args} failed: {done.stderr}")
@@ -98,12 +100,24 @@ class Repo:
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
             stdin=subprocess.DEVNULL,
         )
         return done.returncode, done.stdout, done.stderr
 
 
-class SweepTest(unittest.TestCase):
+def load_sweep(name):
+    loader = importlib.machinery.SourceFileLoader(name, str(SWEEP))
+    # The 3.15 stub's LoaderProtocol still requires the removed load_module method.
+    spec = importlib.util.spec_from_loader(name, loader)  # ty: ignore[invalid-argument-type]
+    if spec is None:
+        raise ImportError("cannot load the standalone sweep fixture target")
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class SweepCase(unittest.TestCase):
     def setUp(self):
         self.scratch = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.scratch)
@@ -112,6 +126,8 @@ class SweepTest(unittest.TestCase):
     def branch_sweep(self, *extra):
         return self.repo.sweep("--base", self.repo.base, *extra)
 
+
+class SweepTest(SweepCase):
     def assert_finding(self, result, path, rule, secret):
         code, out, err = result
         self.assertEqual(code, 1, out + err)
@@ -460,11 +476,8 @@ class SweepTest(unittest.TestCase):
         self.assertEqual(self.repo.sweep("--files", "junk.gz")[0], 2)
 
     def test_gzip_over_the_cap_cannot_sweep(self):
-        loader = importlib.machinery.SourceFileLoader("sweep_under_test", str(SWEEP))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
-        setattr(module, "GZIP_CAP", 100)
+        module = load_sweep("sweep_under_test")
+        self.enterContext(mock.patch.object(module, "GZIP_CAP", 100))
         with self.assertRaises(module.CannotSweep):
             module.line_views(self.gz("x" * 101), "big.gz")
         module.line_views(self.gz("x" * 100), "fits.gz")
@@ -518,6 +531,7 @@ class SweepTest(unittest.TestCase):
             ["git", "diff", "--text", "--unified=0", base, "HEAD"],
             cwd=self.repo.path,
             capture_output=True,
+            check=False,
         ).stdout
         self.assertEqual(
             [r for r in added.split(b"\n") if r.startswith(b"+") and not r.startswith(b"+++")],
@@ -630,12 +644,8 @@ class SweepTest(unittest.TestCase):
             self.assertEqual(self.repo.sweep("--files", "h.gz")[0], 1)
 
     def test_gzip_with_too_many_lines_or_members_cannot_sweep(self):
-        loader = importlib.machinery.SourceFileLoader("sweep_caps", str(SWEEP))
-        spec = importlib.util.spec_from_loader(loader.name, loader)
-        module = importlib.util.module_from_spec(spec)
-        loader.exec_module(module)
-        setattr(module, "GZIP_LINES", 10)
-        setattr(module, "GZIP_MEMBERS", 3)
+        module = load_sweep("sweep_caps")
+        self.enterContext(mock.patch.multiple(module, GZIP_LINES=10, GZIP_MEMBERS=3))
         module.line_views(self.gz("x\n" * 9), "fits.gz")
         for blob in (self.gz("x\n" * 11), self.gz("x") * 4):
             with self.assertRaises(module.CannotSweep):
@@ -806,11 +816,8 @@ class SweepTest(unittest.TestCase):
         self.assertIn("set-head upstream", err)
 
 
-class ExemptTest(unittest.TestCase):
+class ExemptTest(SweepCase):
     """.github/privacy/exempt.txt: named rule classes switched off for one vendored public file."""
-
-    setUp = SweepTest.setUp
-    branch_sweep = SweepTest.branch_sweep
 
     # One line each: an email, a public address, a certificate header and a revocation list header.
     PUBLIC = "contact " + EMAIL + "\ndns " + PUBLIC_IP + "\n" + CERTIFICATE + "\n" + CRL + "\n"
@@ -833,12 +840,15 @@ class ExemptTest(unittest.TestCase):
             line.rsplit(": ", 1)[1] for line in out.splitlines() if line.startswith(F + path + ":")
         ]
 
-    def workflow_step(self):
-        """Run the reusable workflow's sweep step as CI does, with the sweep beside the checkout."""
-        lines = WORKFLOW.read_text().splitlines()
-        start = lines.index("      - name: Sweep the lines this pull request adds")
-        start = lines.index("        run: |", start) + 1
-        script = "\n".join(line[10:] for line in lines[start:])
+    def workflow_step(self, *, metadata=False, path=None):
+        """Run either pinned sweep entry point beside a throwaway checkout."""
+        if metadata:
+            script = (ROOT / "scripts/pr-metadata/privacy.sh").read_text()
+        else:
+            lines = WORKFLOW.read_text().splitlines()
+            start = lines.index("      - name: Sweep the lines this pull request adds")
+            start = lines.index("        run: |", start) + 1
+            script = "\n".join(line[10:] for line in lines[start:])
         judge = Path(self.scratch) / "judge" / "vended" / "privacy"
         judge.mkdir(parents=True, exist_ok=True)
         shutil.copy(SWEEP, judge / "sweep")
@@ -851,13 +861,19 @@ class ExemptTest(unittest.TestCase):
             "STRICT_ADDRESSES": "false",
             "RUNNER_TEMP": runner,
         }
+        if path is not None:
+            env["PATH"] = str(path)
+        bash = shutil.which("bash")
+        if bash is None:
+            raise RuntimeError("the sweep shell fixture needs bash")
         done = subprocess.run(
-            ["bash", "-c", script],
+            [bash, "-c", script],
             cwd=self.repo.path,
             env=env,
             capture_output=True,
             text=True,
             timeout=120,
+            check=False,
             stdin=subprocess.DEVNULL,
         )
         return done.returncode, done.stdout, done.stderr
