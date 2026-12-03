@@ -39,22 +39,45 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 # One path component of a vended file: portable on every OS and filesystem git checks out to.
 COMPONENT_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]*$")
 # Windows device names: no path component may use one as its stem, with or without an extension.
-RESERVED_STEMS = frozenset({"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
-                            *(f"lpt{i}" for i in range(1, 10))})
+RESERVED_STEMS = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
 # A full (unfiltered) fetch with fsck refusing entries named with a slash, `..`, `.` or `.git`;
 # safe_rel checks every vended path again before anything is written.
-FSCK = ("-c", "fetch.fsckObjects=true", "-c", "fetch.fsck.fullPathname=error",
-        "-c", "fetch.fsck.hasDotdot=error", "-c", "fetch.fsck.hasDot=error")
+FSCK = (
+    "-c",
+    "fetch.fsckObjects=true",
+    "-c",
+    "fetch.fsck.fullPathname=error",
+    "-c",
+    "fetch.fsck.hasDotdot=error",
+    "-c",
+    "fetch.fsck.hasDot=error",
+)
 # Only https and local paths may be fetched: never ext::, ssh or any other transport.
-GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0",
-           "GIT_ALLOW_PROTOCOL": "https:file", "GIT_PROTOCOL_FROM_USER": "0",
-           "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin"}
+GIT_ENV = {
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_CONFIG_GLOBAL": "/dev/null",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_ALLOW_PROTOCOL": "https:file",
+    "GIT_PROTOCOL_FROM_USER": "0",
+    "PATH": "/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+}
 
 
 def safe_url(url: str) -> str:
     """An https URL or an absolute local path; nothing git could read as an option or a transport."""
-    if not (re.fullmatch(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+", url)
-            or re.fullmatch(r"/[A-Za-z0-9._/-]+", url)):
+    if not (
+        re.fullmatch(r"https://[A-Za-z0-9.-]+/[A-Za-z0-9._/-]+", url)
+        or re.fullmatch(r"/[A-Za-z0-9._/-]+", url)
+    ):
         raise Refused(f"{url!r}: the source url must be https:// or an absolute local path")
     return url
 
@@ -70,8 +93,13 @@ NO_MAINTENANCE = ("-c", "maintenance.auto=false", "-c", "gc.auto=0", "-c", "gc.a
 
 
 def git_bytes(*args: str, cwd: Path) -> bytes:
-    return subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *NO_MAINTENANCE, *args], cwd=cwd,
-                          env={**GIT_ENV, "HOME": str(cwd)}, check=True, capture_output=True).stdout
+    return subprocess.run(
+        ["git", "-c", "core.hooksPath=/dev/null", *NO_MAINTENANCE, *args],
+        cwd=cwd,
+        env={**GIT_ENV, "HOME": str(cwd)},
+        check=True,
+        capture_output=True,
+    ).stdout
 
 
 def git(*args: str, cwd: Path) -> str:
@@ -83,7 +111,9 @@ def safe_rel(path: str) -> str:
     not starting with a dot, not ending with one, and no `git~1` alias."""
     parts = path.split("/")
     if any(p.split(".", 1)[0].casefold() in RESERVED_STEMS for p in parts):
-        raise Refused(f"{path!r}: a component uses a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9)")
+        raise Refused(
+            f"{path!r}: a component uses a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
+        )
     if any(not COMPONENT_RE.fullmatch(p) or p.endswith(".") or p.lower() == "git~1" for p in parts):
         raise Refused(f"{path!r}: not a safe repository-relative path")
     return path
@@ -93,7 +123,9 @@ def safe_name(name: str) -> str:
     if not NAME_RE.fullmatch(name):
         raise Refused(f"{name!r}: a skill name is lower-case letters, digits and hyphens")
     if name in RESERVED_STEMS:  # it becomes a directory name
-        raise Refused(f"{name!r}: a skill name may not be a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9)")
+        raise Refused(
+            f"{name!r}: a skill name may not be a Windows device name (CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
+        )
     return name
 
 
@@ -115,8 +147,11 @@ def fetch(url: str, sha: str, repo: Path) -> None:
 
 def entries(repo: Path, sha: str, *args: str) -> list[tuple[str, str, str, str]]:
     """(mode, type, object, path) records from `git ls-tree -z` at `sha`."""
-    out = git("ls-tree", "-z", "--full-tree", *args, sha, cwd=repo) if not args else \
-        git("ls-tree", "-z", "--full-tree", *args[:-1], sha, "--", args[-1], cwd=repo)
+    out = (
+        git("ls-tree", "-z", "--full-tree", *args, sha, cwd=repo)
+        if not args
+        else git("ls-tree", "-z", "--full-tree", *args[:-1], sha, "--", args[-1], cwd=repo)
+    )
     recs = []
     for rec in filter(None, out.split("\0")):
         meta, name = rec.split("\t", 1)
@@ -134,7 +169,9 @@ def check_parents(repo: Path, sha: str, path: str) -> None:
         if not recs or recs[0][3] != prefix:
             raise Refused(f"{path}: no such directory upstream")
         if recs[0][1] != "tree":
-            raise Refused(f"{prefix}: mode {recs[0][0]} upstream; only plain directories are followed")
+            raise Refused(
+                f"{prefix}: mode {recs[0][0]} upstream; only plain directories are followed"
+            )
 
 
 def read_tree(repo: Path, sha: str, path: str) -> dict[str, tuple[str, bytes]]:
@@ -146,7 +183,7 @@ def read_tree(repo: Path, sha: str, path: str) -> dict[str, tuple[str, bytes]]:
             raise Refused(f"{name!r}: mode {mode} upstream; only regular files are vended")
         if not name.startswith(f"{path}/"):
             raise Refused(f"{name!r}: outside {path} upstream")
-        rel = safe_rel(name[len(path) + 1:])
+        rel = safe_rel(name[len(path) + 1 :])
         files[rel] = (mode, git_bytes("cat-file", "blob", obj, cwd=repo))
     # stage_skill adds LICENSE to every skill, so no file or directory there may take that name.
     if any(rel.split("/", 1)[0].casefold() == "license" for rel in files):
@@ -159,8 +196,10 @@ def read_tree(repo: Path, sha: str, path: str) -> dict[str, tuple[str, bytes]]:
             prefix = "/".join(parts[:i])
             other = folded.setdefault(prefix.casefold(), prefix)
             if other != prefix:
-                raise Refused(f"{prefix!r} and {other!r}: names that differ only by case collide "
-                              "on case-insensitive filesystems")
+                raise Refused(
+                    f"{prefix!r} and {other!r}: names that differ only by case collide "
+                    "on case-insensitive filesystems"
+                )
     if not files:
         raise Refused(f"{path}: empty upstream")
     return files
@@ -183,13 +222,18 @@ def matches_lock(dest: Path, files: dict, license_sha256: str | None) -> bool:
     """True when dest holds exactly the locked files (plus LICENSE), byte for byte."""
     if not dest.is_dir() or dest.is_symlink() or not files:
         return False
-    have = {f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file() or f.is_symlink()}
+    have = {
+        f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file() or f.is_symlink()
+    }
     if have != set(files) | {"LICENSE"}:
         return False
     for rel, spec in files.items():
         f = dest / rel
-        if f.is_symlink() or not isinstance(spec, dict) or \
-                hashlib.sha256(f.read_bytes()).hexdigest() != spec.get("sha256"):
+        if (
+            f.is_symlink()
+            or not isinstance(spec, dict)
+            or hashlib.sha256(f.read_bytes()).hexdigest() != spec.get("sha256")
+        ):
             return False
     lic = dest / "LICENSE"
     return not lic.is_symlink() and hashlib.sha256(lic.read_bytes()).hexdigest() == license_sha256
@@ -209,32 +253,53 @@ def stage_skill(dest: Path, files: dict[str, tuple[str, bytes]], license_bytes: 
     (dest / "LICENSE").chmod(0o644)
 
 
-def resync(root: Path, source: str, sha: str, url: str | None, adds: dict[str, str],
-           dry_run: bool) -> list[str]:
+def resync(
+    root: Path, source: str, sha: str, url: str | None, adds: dict[str, str], dry_run: bool
+) -> list[str]:
     lock_path = root / LOCK_NAME
     try:
-        lock = json.loads(lock_path.read_text(encoding="utf-8")) if lock_path.is_file() else \
-            {"schema": 1, "sources": {}, "skills": {}}
+        lock = (
+            json.loads(lock_path.read_text(encoding="utf-8"))
+            if lock_path.is_file()
+            else {"schema": 1, "sources": {}, "skills": {}}
+        )
     except json.JSONDecodeError as exc:
         raise Refused(f"{lock_path}: not valid JSON ({exc.msg} at line {exc.lineno})") from None
     if not isinstance(lock, dict) or lock.get("schema") != 1:
         raise Refused(f"{lock_path}: schema must be 1")
     sources, skills = lock.get("sources"), lock.get("skills")
-    if (not isinstance(sources, dict) or not isinstance(skills, dict)
-            or not all(isinstance(v, dict) for v in (*sources.values(), *skills.values()))
-            or not all(isinstance(v.get("url", ""), str) and isinstance(v.get("license_path", "LICENSE"), str)
-                       and v.get("license_path", "LICENSE") for v in sources.values())
-            or not all(isinstance(e.get("source"), str) and isinstance(e.get("path"), str)
-                       and isinstance(e.get("vend"), bool) and isinstance(e.get("files"), dict)
-                       for e in skills.values())):
-        raise Refused(f"{lock_path}: sources and skills must be objects; every skill needs "
-                      "source, path, vend and files")
+    if (
+        not isinstance(sources, dict)
+        or not isinstance(skills, dict)
+        or not all(isinstance(v, dict) for v in (*sources.values(), *skills.values()))
+        or not all(
+            isinstance(v.get("url", ""), str)
+            and isinstance(v.get("license_path", "LICENSE"), str)
+            and v.get("license_path", "LICENSE")
+            for v in sources.values()
+        )
+        or not all(
+            isinstance(e.get("source"), str)
+            and isinstance(e.get("path"), str)
+            and isinstance(e.get("vend"), bool)
+            and isinstance(e.get("files"), dict)
+            for e in skills.values()
+        )
+    ):
+        raise Refused(
+            f"{lock_path}: sources and skills must be objects; every skill needs "
+            "source, path, vend and files"
+        )
     # A directory is ours to replace or remove only while it still matches what the lock pinned.
     old_license = (sources.get(source) or {}).get("license_sha256")
-    ours = {name for name, entry in skills.items()
-            if matches_lock(root / "skills" / name, entry["files"], old_license)}
-    src_entry = lock["sources"].setdefault(source, {"url": f"https://github.com/{source}.git",
-                                                    "license_path": "LICENSE"})
+    ours = {
+        name
+        for name, entry in skills.items()
+        if matches_lock(root / "skills" / name, entry["files"], old_license)
+    }
+    src_entry = lock["sources"].setdefault(
+        source, {"url": f"https://github.com/{source}.git", "license_path": "LICENSE"}
+    )
     fetch_url = url or src_entry.get("url")
     if not fetch_url:
         raise Refused(f"{source}: the lock source has no url; pass --url")
@@ -243,21 +308,35 @@ def resync(root: Path, source: str, sha: str, url: str | None, adds: dict[str, s
             raise Refused(f"{name}: already in the lock")
         if (root / "skills" / name).exists():
             raise Refused(f"{name}: a skill of that name already exists and is not pinned")
-        lock["skills"][safe_name(name)] = {"source": source, "path": safe_rel(path), "vend": False, "files": {}}
+        lock["skills"][safe_name(name)] = {
+            "source": source,
+            "path": safe_rel(path),
+            "vend": False,
+            "files": {},
+        }
     report: list[str] = []
     with tempfile.TemporaryDirectory(prefix="vend-resync-") as tmp:
         repo = Path(tmp) / "src.git"
         fetch(fetch_url, sha, repo)
         license_bytes = read_file(repo, sha, safe_rel(src_entry.get("license_path", "LICENSE")))
-        trees = {safe_name(name): read_tree(repo, sha, safe_rel(entry["path"]))
-                 for name, entry in sorted(lock["skills"].items()) if entry["source"] == source}
+        trees = {
+            safe_name(name): read_tree(repo, sha, safe_rel(entry["path"]))
+            for name, entry in sorted(lock["skills"].items())
+            if entry["source"] == source
+        }
         # Everything is read and checked. Stage the vended copies, then swap them in.
         staging = Path(tmp) / "stage"
         for name, files in trees.items():
             entry = lock["skills"][name]
-            locked = {rel: {"sha256": hashlib.sha256(data).hexdigest(), "mode": mode}
-                      for rel, (mode, data) in files.items()}
-            state = "added" if name in adds else ("unchanged" if entry["files"] == locked else "changed")
+            locked = {
+                rel: {"sha256": hashlib.sha256(data).hexdigest(), "mode": mode}
+                for rel, (mode, data) in files.items()
+            }
+            state = (
+                "added"
+                if name in adds
+                else ("unchanged" if entry["files"] == locked else "changed")
+            )
             entry["files"] = locked
             report.append(f"{name}: {state}{'' if entry['vend'] else ' (not vended)'}")
             if entry["vend"] and not dry_run:
@@ -283,7 +362,9 @@ def resync(root: Path, source: str, sha: str, url: str | None, adds: dict[str, s
                     shutil.rmtree(dest)
                 if lock["skills"][name]["vend"]:
                     shutil.move(str(staging / name), str(dest))
-            lock_path.write_text(json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            lock_path.write_text(
+                json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+            )
     return report
 
 
@@ -293,8 +374,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--root", default=str(DEFAULT_ROOT), help="the vended/ directory")
     parser.add_argument("--source", default=DEFAULT_SOURCE, help="source name in the lock")
     parser.add_argument("--url", help="git URL to fetch from (default: the lock's URL)")
-    parser.add_argument("--add", action="append", default=[], metavar="NAME=PATH",
-                        help="add a skill at an upstream path (vend false)")
+    parser.add_argument(
+        "--add",
+        action="append",
+        default=[],
+        metavar="NAME=PATH",
+        help="add a skill at an upstream path (vend false)",
+    )
     parser.add_argument("--dry-run", action="store_true", help="report only; write nothing")
     try:
         args = parser.parse_args(argv)
@@ -321,12 +407,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
     except subprocess.CalledProcessError as exc:
-        err = exc.stderr.decode("utf-8", "replace").strip() if isinstance(exc.stderr, bytes) else exc.stderr
-        print(f"refused: git {' '.join(exc.cmd[3 + len(NO_MAINTENANCE):])} failed: {err}", file=sys.stderr)
+        err = (
+            exc.stderr.decode("utf-8", "replace").strip()
+            if isinstance(exc.stderr, bytes)
+            else exc.stderr
+        )
+        print(
+            f"refused: git {' '.join(exc.cmd[3 + len(NO_MAINTENANCE) :])} failed: {err}",
+            file=sys.stderr,
+        )
         return 1
     except OSError as exc:
-        print(f"failed while writing: {exc}; restore {root} from git (checkout, and remove any new "
-              f"skill directory) and rerun", file=sys.stderr)
+        print(
+            f"failed while writing: {exc}; restore {root} from git (checkout, and remove any new "
+            f"skill directory) and rerun",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

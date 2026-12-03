@@ -4,6 +4,7 @@ Runs the real 'Decide whether to cut an RC' shell from auto-rc.yml against a scr
 repository and a fake gh that serves one open release PR whose manifest names the pending
 version. Each case reads should_release from the step's GITHUB_OUTPUT.
 """
+
 import base64
 import json
 import os
@@ -16,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/auto-rc.yml"
 
-FAKE_GH = r'''#!/bin/bash
+FAKE_GH = r"""#!/bin/bash
 # Serves "gh pr list" and the manifest read; applies --jq with the real jq.
 set -euo pipefail
 jq_filter=""
@@ -29,7 +30,7 @@ case "$1 $2" in
   "api repos/"*) printf '%s' "$FAKE_MANIFEST_B64" ;;
   *) echo "unexpected gh $*" >&2; exit 3 ;;
 esac
-'''
+"""
 
 
 def decide_script():
@@ -52,18 +53,31 @@ class Repo:
         self.clock = int(time.time()) - 30 * 86400
 
     def git(self, *args, when=None):
-        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.com",
-                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.com")
+        env = dict(
+            os.environ,
+            GIT_AUTHOR_NAME="t",
+            GIT_AUTHOR_EMAIL="t@example.com",
+            GIT_COMMITTER_NAME="t",
+            GIT_COMMITTER_EMAIL="t@example.com",
+        )
         if when is not None:
             env["GIT_COMMITTER_DATE"] = env["GIT_AUTHOR_DATE"] = f"@{when} +0000"
-        return subprocess.run(["git", "-C", str(self.path), *args], check=True, capture_output=True,
-                              text=True, env=env, timeout=10).stdout.strip()
+        return subprocess.run(
+            ["git", "-C", str(self.path), *args],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+            timeout=10,
+        ).stdout.strip()
 
     def commit(self, subject, *paths, body=""):
         for path in paths or ("src/app.py",):
             target = self.path / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(target.read_text() + subject + "\n" if target.exists() else subject + "\n")
+            target.write_text(
+                target.read_text() + subject + "\n" if target.exists() else subject + "\n"
+            )
             self.git("add", path)
         self.clock += 60
         message = subject + ("\n\n" + body if body else "")
@@ -104,14 +118,39 @@ class AutoRcGuard(unittest.TestCase):
         output = self.root / "github-output"
         output.write_text("")
         manifest = base64.b64encode(json.dumps({".": self.PENDING}).encode()).decode()
-        prs = json.dumps([{"number": 7, "headRefName": "release-please--branches--main--components--x",
-                           "author": {"login": "app"}}])
-        env = dict(os.environ, PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}", GH_TOKEN="x",
-                   REPO="owner/product", PR_PREFIX="release-please--branches--main", EVENT_NAME=event,
-                   WR_EVENT="", WR_HEAD_REPO="", DEFAULT_BRANCH="main", MIN_INTERVAL=interval,
-                   GITHUB_OUTPUT=str(output), FAKE_PRS=prs, FAKE_MANIFEST_B64=manifest)
-        result = subprocess.run(["bash", "-e", "-c", decide_script()], check=False, cwd=self.repo.path, env=env,
-                                capture_output=True, text=True, timeout=30)
+        prs = json.dumps(
+            [
+                {
+                    "number": 7,
+                    "headRefName": "release-please--branches--main--components--x",
+                    "author": {"login": "app"},
+                }
+            ]
+        )
+        env = dict(
+            os.environ,
+            PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            GH_TOKEN="x",
+            REPO="owner/product",
+            PR_PREFIX="release-please--branches--main",
+            EVENT_NAME=event,
+            WR_EVENT="",
+            WR_HEAD_REPO="",
+            DEFAULT_BRANCH="main",
+            MIN_INTERVAL=interval,
+            GITHUB_OUTPUT=str(output),
+            FAKE_PRS=prs,
+            FAKE_MANIFEST_B64=manifest,
+        )
+        result = subprocess.run(
+            ["bash", "-e", "-c", decide_script()],
+            check=False,
+            cwd=self.repo.path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         values = {}
         for line in output.read_text().splitlines():
             if "=" in line and not line.startswith(("tags<<", "__EOF__")):
@@ -135,8 +174,11 @@ class AutoRcGuard(unittest.TestCase):
     def test_hub_pin_bump_after_an_rc_is_skipped(self):
         self.repo.commit("fix: real change")
         self.repo.tag("v1.1.0-rc.1", age_minutes=600)
-        self.repo.commit("chore(deps): update rknightion/.github action to v1.35.0",
-                         ".github/workflows/publish.yml", ".github/workflows/auto-rc.yml")
+        self.repo.commit(
+            "chore(deps): update rknightion/.github action to v1.35.0",
+            ".github/workflows/publish.yml",
+            ".github/workflows/auto-rc.yml",
+        )
         self.assertSkipped("only CI configuration changed since v1.1.0-rc.1")
 
     def test_renovate_config_only_is_skipped(self):
@@ -151,10 +193,19 @@ class AutoRcGuard(unittest.TestCase):
         self.assertSkipped("only CI configuration changed since v1.0.0")
 
     def test_lockfile_or_source_change_is_cut(self):
-        for path in ("uv.lock", "go.sum", "Dockerfile", "src/app.py", "github/notes.txt", ".githubx/a"):
+        for path in (
+            "uv.lock",
+            "go.sum",
+            "Dockerfile",
+            "src/app.py",
+            "github/notes.txt",
+            ".githubx/a",
+        ):
             with self.subTest(path=path):
                 self.fresh()
-                self.repo.commit("chore(deps): lock file maintenance", path, ".github/workflows/ci.yml")
+                self.repo.commit(
+                    "chore(deps): lock file maintenance", path, ".github/workflows/ci.yml"
+                )
                 self.assertCut()
 
     def test_source_change_from_a_red_commit_still_gets_an_rc(self):
@@ -192,8 +243,12 @@ class AutoRcGuard(unittest.TestCase):
         self.assertCut()
 
     def test_feat_fix_or_breaking_change_is_never_held_back(self):
-        for subject, body in (("fix: patch zlib", ""), ("feat(api): add x", ""), ("refactor!: drop y", ""),
-                              ("chore: move z", "BREAKING CHANGE: z moved")):
+        for subject, body in (
+            ("fix: patch zlib", ""),
+            ("feat(api): add x", ""),
+            ("refactor!: drop y", ""),
+            ("chore: move z", "BREAKING CHANGE: z moved"),
+        ):
             with self.subTest(subject=subject):
                 self.fresh()
                 self.repo.commit("fix: real change")

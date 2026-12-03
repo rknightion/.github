@@ -5,6 +5,7 @@ changes waits for the daily scheduled run; a manual dispatch or the release: rea
 always arms. Runs the real step shell from self-arm-automerge.yml against a fake gh that
 records what it was asked to do.
 """
+
 import json
 import os
 import re
@@ -19,7 +20,7 @@ WORKFLOW = ROOT / ".github/workflows/self-arm-automerge.yml"
 CONFIG = json.loads((ROOT / "release-please-config.json").read_text())
 STEP = "      - name: Arm the release PR when its release is due"
 
-FAKE_GH = r'''#!/bin/bash
+FAKE_GH = r"""#!/bin/bash
 set -euo pipefail
 echo "$*" >> "$CALLS"
 jq_filter="."
@@ -37,11 +38,13 @@ case "$1 $2" in
   "pr merge"|"workflow run") ;;
   *) echo "unexpected gh $*" >&2; exit 3 ;;
 esac
-'''
+"""
 
 
 def section(kind):
-    return next(s["section"] for s in CONFIG["packages"]["."]["changelog-sections"] if s["type"] == kind)
+    return next(
+        s["section"] for s in CONFIG["packages"]["."]["changelog-sections"] if s["type"] == kind
+    )
 
 
 def notes(*sections):
@@ -49,7 +52,10 @@ def notes(*sections):
     body += "## [1.36.0](https://github.com/example/compare/v1.35.0...v1.36.0) (2026-11-28)\n\n"
     for name in sections:
         body += f"\n### {name}\n\n* **x:** a change ([#1](https://example.test/1))\n"
-    return body + "\n---\nThis PR was generated with [Release Please](https://github.com/googleapis/release-please)."
+    return (
+        body
+        + "\n---\nThis PR was generated with [Release Please](https://github.com/googleapis/release-please)."
+    )
 
 
 def script(name=STEP):
@@ -64,9 +70,13 @@ def script(name=STEP):
     return "\n".join(block) + "\n"
 
 
-OPEN_PR = json.dumps([{"number": 42, "headRefName": "release-please--branches--main", "isCrossRepository": False},
-                      {"number": 43, "headRefName": "renovate/foo", "isCrossRepository": False},
-                      {"number": 44, "headRefName": "release-please--fork", "isCrossRepository": True}])
+OPEN_PR = json.dumps(
+    [
+        {"number": 42, "headRefName": "release-please--branches--main", "isCrossRepository": False},
+        {"number": 43, "headRefName": "renovate/foo", "isCrossRepository": False},
+        {"number": 44, "headRefName": "release-please--fork", "isCrossRepository": True},
+    ]
+)
 
 
 class Cadence(unittest.TestCase):
@@ -77,15 +87,30 @@ class Cadence(unittest.TestCase):
             (root / "gh").chmod(0o755)
             calls = root / "calls"
             calls.touch()
-            env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}", CALLS=str(calls),
-                       GH_TOKEN="x", REPO="example/hub", EVENT_NAME=event,
-                       PR="42" if event == "pull_request" else "", LABEL=label, FAKE_BODY=body,
-                       FAKE_OPEN=open_prs, FAKE_MERGED=merged)
+            env = dict(
+                os.environ,
+                PATH=f"{root}{os.pathsep}{os.environ['PATH']}",
+                CALLS=str(calls),
+                GH_TOKEN="x",
+                REPO="example/hub",
+                EVENT_NAME=event,
+                PR="42" if event == "pull_request" else "",
+                LABEL=label,
+                FAKE_BODY=body,
+                FAKE_OPEN=open_prs,
+                FAKE_MERGED=merged,
+            )
             if view_fail:
                 env["FAKE_VIEW_FAIL"] = "1"
             # Actions runs a bare run: block as bash -e {0}.
-            result = subprocess.run(["bash", "-e", "-c", script()], check=False, env=env, capture_output=True,
-                                    text=True, timeout=20)
+            result = subprocess.run(
+                ["bash", "-e", "-c", script()],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
             return result, calls.read_text().splitlines()
 
     def armed(self, calls):
@@ -100,8 +125,12 @@ class Cadence(unittest.TestCase):
         self.assertEqual(self.armed(calls), [])
 
     def test_feature_fix_or_breaking_release_arms_at_once(self):
-        for sections in ((section("feat"),), (section("fix"),), ("⚠ BREAKING CHANGES", section("chore")),
-                         (section("chore"), section("fix"), section("ci"))):
+        for sections in (
+            (section("feat"),),
+            (section("fix"),),
+            ("⚠ BREAKING CHANGES", section("chore")),
+            (section("chore"), section("fix"), section("ci")),
+        ):
             with self.subTest(sections=sections):
                 self.assertArmed(*self.run_step("pull_request", notes(*sections)))
 
@@ -116,10 +145,14 @@ class Cadence(unittest.TestCase):
         # Fail toward the old behaviour: an unreadable or truncated body releases now.
         self.assertArmed(*self.run_step("pull_request", view_fail=True))
         self.assertArmed(*self.run_step("pull_request", ""))
-        self.assertArmed(*self.run_step("pull_request", "The release notes are too large; see release-notes.md"))
+        self.assertArmed(
+            *self.run_step("pull_request", "The release notes are too large; see release-notes.md")
+        )
 
     def test_release_ready_label_forces_a_release(self):
-        self.assertArmed(*self.run_step("pull_request", notes(section("chore")), label="release: ready"))
+        self.assertArmed(
+            *self.run_step("pull_request", notes(section("chore")), label="release: ready")
+        )
         self.assertWaiting(*self.run_step("pull_request", notes(section("chore")), label="other"))
 
     def test_daily_and_manual_runs_arm_the_open_release_pr(self):
@@ -128,14 +161,26 @@ class Cadence(unittest.TestCase):
                 self.assertArmed(*self.run_step(event))
 
     def test_daily_run_with_nothing_pending_does_nothing(self):
-        result, calls = self.run_step("schedule", open_prs=json.dumps([
-            {"number": 43, "headRefName": "renovate/foo", "isCrossRepository": False}]))
+        result, calls = self.run_step(
+            "schedule",
+            open_prs=json.dumps(
+                [{"number": 43, "headRefName": "renovate/foo", "isCrossRepository": False}]
+            ),
+        )
         self.assertWaiting(result, calls)
         self.assertIn("No release is pending.", result.stdout)
 
     def test_two_open_release_prs_fail(self):
-        two = json.dumps([{"number": n, "headRefName": "release-please--branches--main", "isCrossRepository": False}
-                          for n in (42, 45)])
+        two = json.dumps(
+            [
+                {
+                    "number": n,
+                    "headRefName": "release-please--branches--main",
+                    "isCrossRepository": False,
+                }
+                for n in (42, 45)
+            ]
+        )
         result, calls = self.run_step("schedule", open_prs=two)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("::error::2 open release PRs", result.stdout)
@@ -144,9 +189,13 @@ class Cadence(unittest.TestCase):
     def test_untagged_merged_release_dispatches_release_please(self):
         for event in ("schedule", "pull_request"):
             with self.subTest(event=event):
-                result, calls = self.run_step(event, notes(section("fix")), merged=json.dumps([{"number": 41}]))
+                result, calls = self.run_step(
+                    event, notes(section("fix")), merged=json.dumps([{"number": 41}])
+                )
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("workflow run release-please.yml --repo example/hub --ref main", calls)
+                self.assertIn(
+                    "workflow run release-please.yml --repo example/hub --ref main", calls
+                )
         result, calls = self.run_step("schedule")
         self.assertFalse([c for c in calls if c.startswith("workflow run")])
         merged = [c for c in calls if "--state merged" in c]
@@ -156,10 +205,16 @@ class Cadence(unittest.TestCase):
     def test_headings_match_the_release_please_sections(self):
         # The decision reads the notes' headings, so they must be the configured section names.
         text = WORKFLOW.read_text()
-        pattern = re.search(r"grep -qE '\^### \((.+?)\)\[\[:space:\]\]\*\$'", text).group(1).split("|")
-        self.assertEqual(sorted(pattern), sorted([".*BREAKING CHANGES", section("feat"), section("fix")]))
+        pattern = (
+            re.search(r"grep -qE '\^### \((.+?)\)\[\[:space:\]\]\*\$'", text).group(1).split("|")
+        )
+        self.assertEqual(
+            sorted(pattern), sorted([".*BREAKING CHANGES", section("feat"), section("fix")])
+        )
         for kind in ("feat", "fix"):
-            entry = next(s for s in CONFIG["packages"]["."]["changelog-sections"] if s["type"] == kind)
+            entry = next(
+                s for s in CONFIG["packages"]["."]["changelog-sections"] if s["type"] == kind
+            )
             self.assertFalse(entry.get("hidden", False))
 
     def test_triggers_and_guards(self):
@@ -173,7 +228,7 @@ class Cadence(unittest.TestCase):
 
 
 TAG_STEP = "      - name: Wait for the auto-merge, then dispatch release-please"
-TAG_GH = r'''#!/bin/bash
+TAG_GH = r"""#!/bin/bash
 set -euo pipefail
 echo "$*" >> "$CALLS"
 jq_filter="."
@@ -189,16 +244,34 @@ case "$1 $2" in
   "workflow run") ;;
   *) echo "unexpected gh $*" >&2; exit 3 ;;
 esac
-'''
+"""
 
 
 class TagAfterAutoMerge(unittest.TestCase):
     SHA = "a" * 40
-    LIST = json.dumps([{"number": 41, "headRefOid": "b" * 40}, {"number": 42, "headRefOid": "a" * 40}])
-    ARMED: ClassVar[dict] = {"state": "OPEN", "autoMergeRequest": {"mergeMethod": "SQUASH"}, "labels": [{"name": "autorelease: pending"}]}
-    WAITING: ClassVar[dict] = {"state": "OPEN", "autoMergeRequest": None, "labels": [{"name": "autorelease: pending"}]}
-    MERGED: ClassVar[dict] = {"state": "MERGED", "autoMergeRequest": None, "labels": [{"name": "autorelease: pending"}]}
-    TAGGED: ClassVar[dict] = {"state": "MERGED", "autoMergeRequest": None, "labels": [{"name": "autorelease: tagged"}]}
+    LIST = json.dumps(
+        [{"number": 41, "headRefOid": "b" * 40}, {"number": 42, "headRefOid": "a" * 40}]
+    )
+    ARMED: ClassVar[dict] = {
+        "state": "OPEN",
+        "autoMergeRequest": {"mergeMethod": "SQUASH"},
+        "labels": [{"name": "autorelease: pending"}],
+    }
+    WAITING: ClassVar[dict] = {
+        "state": "OPEN",
+        "autoMergeRequest": None,
+        "labels": [{"name": "autorelease: pending"}],
+    }
+    MERGED: ClassVar[dict] = {
+        "state": "MERGED",
+        "autoMergeRequest": None,
+        "labels": [{"name": "autorelease: pending"}],
+    }
+    TAGGED: ClassVar[dict] = {
+        "state": "MERGED",
+        "autoMergeRequest": None,
+        "labels": [{"name": "autorelease: tagged"}],
+    }
 
     def run_step(self, views, listing=LIST):
         with tempfile.TemporaryDirectory() as tmp:
@@ -209,11 +282,25 @@ class TagAfterAutoMerge(unittest.TestCase):
                 (root / tool).chmod(0o755)
             calls = root / "calls"
             calls.touch()
-            env = dict(os.environ, PATH=f"{root}{os.pathsep}{os.environ['PATH']}", CALLS=str(calls), GH_TOKEN="x",
-                       REPO="example/hub", BRANCH="release-please--branches--main", SHA=self.SHA,
-                       FAKE_LIST=listing, FAKE_VIEWS=json.dumps(views))
-            result = subprocess.run(["bash", "-e", "-c", script(TAG_STEP)], check=False, env=env, capture_output=True,
-                                    text=True, timeout=20)
+            env = dict(
+                os.environ,
+                PATH=f"{root}{os.pathsep}{os.environ['PATH']}",
+                CALLS=str(calls),
+                GH_TOKEN="x",
+                REPO="example/hub",
+                BRANCH="release-please--branches--main",
+                SHA=self.SHA,
+                FAKE_LIST=listing,
+                FAKE_VIEWS=json.dumps(views),
+            )
+            result = subprocess.run(
+                ["bash", "-e", "-c", script(TAG_STEP)],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
             return result, calls.read_text().splitlines()
 
     def dispatched(self, calls):
@@ -233,8 +320,11 @@ class TagAfterAutoMerge(unittest.TestCase):
         self.assertFalse([c for c in calls if c.startswith("sleep")])
 
     def test_tagged_closed_or_unknown_release_dispatches_nothing(self):
-        for views, listing in (([self.TAGGED], self.LIST), ([{"state": "CLOSED", "labels": []}], self.LIST),
-                               ([self.MERGED], json.dumps([{"number": 41, "headRefOid": "b" * 40}]))):
+        for views, listing in (
+            ([self.TAGGED], self.LIST),
+            ([{"state": "CLOSED", "labels": []}], self.LIST),
+            ([self.MERGED], json.dumps([{"number": 41, "headRefOid": "b" * 40}])),
+        ):
             with self.subTest(views=views[0]["state"], listing=listing[:30]):
                 result, calls = self.run_step(views, listing)
                 self.assertEqual(result.returncode, 0, result.stderr)
@@ -249,18 +339,22 @@ class TagAfterAutoMerge(unittest.TestCase):
 
     def test_tag_job_follows_ci_on_release_branches_only(self):
         text = WORKFLOW.read_text()
-        self.assertRegex(text, r"(?m)^  workflow_run: .*\n    workflows: \[ci\]\n    types: \[completed\]\n"
-                               r'    branches: \["release-please--\*\*"\]\n')
+        self.assertRegex(
+            text,
+            r"(?m)^  workflow_run: .*\n    workflows: \[ci\]\n    types: \[completed\]\n"
+            r'    branches: \["release-please--\*\*"\]\n',
+        )
         tag = text.split("\n  tag:\n", 1)[1]
-        for guard in ("github.event.workflow_run.conclusion == 'success'",
-                      "github.event.workflow_run.event == 'pull_request'",
-                      "github.event.workflow_run.head_repository.full_name == github.repository",
-                      "startsWith(github.event.workflow_run.head_branch, 'release-please--')"):
+        for guard in (
+            "github.event.workflow_run.conclusion == 'success'",
+            "github.event.workflow_run.event == 'pull_request'",
+            "github.event.workflow_run.head_repository.full_name == github.repository",
+            "startsWith(github.event.workflow_run.head_branch, 'release-please--')",
+        ):
             self.assertIn(guard, tag)
         self.assertNotIn("actions/checkout", text)
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertRegex(ci, r"(?m)^name: ci\n")
-
 
 
 if __name__ == "__main__":

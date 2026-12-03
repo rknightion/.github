@@ -32,8 +32,12 @@ class SharedActionlintTests(unittest.TestCase):
             env = dict(os.environ, ACTIONLINT_VERSION="1.7.12")
             env["PATH"] = str(Path(actionlint).resolve().parent) + os.pathsep + env["PATH"]
             return subprocess.run(
-                ["bash", "-euo", "pipefail", "-c", script], cwd=root, env=env,
-                text=True, capture_output=True, timeout=20,
+                ["bash", "-euo", "pipefail", "-c", script],
+                cwd=root,
+                env=env,
+                text=True,
+                capture_output=True,
+                timeout=20,
             )
 
     def test_official_ubuntu_26_04_label(self):

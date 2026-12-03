@@ -31,8 +31,18 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from refs import TOLERATED_ABSENT_SKILLS, dead_references, path_set, prose_lines  # noqa: E402
 from vend import (  # noqa: E402
-    AGENTS_PATH, CONTRIBUTING_PATH, PRIVACY_DEST, PRIVACY_FILES, SKILL_REWRITES, SKILLS_DIR, RewriteError,
-    apply_rewrites, is_opt_in, outside_region, parse_frontmatter, split_frontmatter,
+    AGENTS_PATH,
+    CONTRIBUTING_PATH,
+    PRIVACY_DEST,
+    PRIVACY_FILES,
+    SKILL_REWRITES,
+    SKILLS_DIR,
+    RewriteError,
+    apply_rewrites,
+    is_opt_in,
+    outside_region,
+    parse_frontmatter,
+    split_frontmatter,
 )
 
 LICENSES = {"MIT", "Apache-2.0"}
@@ -56,8 +66,16 @@ FORMER_SKILLS = ("audit-choices", "receiving-code-review", "verification-before-
 DELIBERATELY_ABSENT = TOLERATED_ABSENT_SKILLS
 LOCK_NAME = "upstream.lock.json"
 # Windows device names, which no vended path component may use as its stem.
-RESERVED_STEMS = frozenset({"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
-                            *(f"lpt{i}" for i in range(1, 10))})
+RESERVED_STEMS = frozenset(
+    {
+        "con",
+        "prn",
+        "aux",
+        "nul",
+        *(f"com{i}" for i in range(1, 10)),
+        *(f"lpt{i}" for i in range(1, 10)),
+    }
+)
 LINK_RE = re.compile(r"\]\(\.\./([A-Za-z0-9_.-]+)/")
 # What a LICENSE must contain for each frontmatter licence.
 LICENSE_MARKERS = {
@@ -77,15 +95,22 @@ def extra_terms() -> tuple[str, ...]:
     return tuple(t.strip() for t in lines if t.strip() and not t.lstrip().startswith("#"))
 
 
-def text_rules(path: Path, text: str, out: list[str], terms: tuple[str, ...] = FORBIDDEN_TERMS,
-               dashes: bool = True) -> None:
+def text_rules(
+    path: Path,
+    text: str,
+    out: list[str],
+    terms: tuple[str, ...] = FORBIDDEN_TERMS,
+    dashes: bool = True,
+) -> None:
     """Forbidden terms always; the dash rules only for text a human reads (`dashes=True`)."""
     lowered_terms = [(t, t.lower()) for t in terms]
     for no, line in enumerate(text.splitlines(), 1):
         if dashes:
             for ch, name in DASHES.items():
                 if ch in line:
-                    out.append(f"{path}:{no}: {name} (U+{ord(ch):04X}); use a spaced hyphen or rewrite")
+                    out.append(
+                        f"{path}:{no}: {name} (U+{ord(ch):04X}); use a spaced hyphen or rewrite"
+                    )
         low = line.lower()
         for term, lt in lowered_terms:
             if lt in low:
@@ -143,7 +168,9 @@ def sha256_file(f: Path) -> str:
 def pinned_rules(d: Path, entry: dict, source: dict, out: list[str]) -> None:
     """A pinned skill holds exactly the locked files plus the source's LICENSE, unchanged."""
     want = entry.get("files") or {}
-    have = {f.relative_to(d).as_posix() for f in skill_entries(d) if f.is_file() and not f.is_symlink()}
+    have = {
+        f.relative_to(d).as_posix() for f in skill_entries(d) if f.is_file() and not f.is_symlink()
+    }
     for rel in sorted(have - set(want) - {"LICENSE"}):
         out.append(f"{d / rel}:0: not in {LOCK_NAME}; a pinned skill holds only upstream files")
     for rel in sorted(set(want) - have):
@@ -154,14 +181,22 @@ def pinned_rules(d: Path, entry: dict, source: dict, out: list[str]) -> None:
         if sha256_file(f) != spec.get("sha256"):
             out.append(f"{f}:0: differs from upstream at the locked commit; resync, do not edit")
         if file_mode(f) != spec.get("mode", "100644"):
-            out.append(f"{f}:0: mode {file_mode(f)} differs from the locked {spec.get('mode', '100644')}")
+            out.append(
+                f"{f}:0: mode {file_mode(f)} differs from the locked {spec.get('mode', '100644')}"
+            )
     lic = d / "LICENSE"
     if lic.is_file() and sha256_file(lic) != source.get("license_sha256"):
         out.append(f"{lic}:0: differs from the upstream LICENSE recorded in {LOCK_NAME}")
 
 
-def check_skill(d: Path, names: dict[str, bool], out: list[str], terms: tuple[str, ...] = FORBIDDEN_TERMS,
-                pinned: tuple[dict, dict] | None = None, consumer=None) -> None:
+def check_skill(
+    d: Path,
+    names: dict[str, bool],
+    out: list[str],
+    terms: tuple[str, ...] = FORBIDDEN_TERMS,
+    pinned: tuple[dict, dict] | None = None,
+    consumer=None,
+) -> None:
     """Lint one skill dir. `pinned` is (lock entry, lock source) for a pinned upstream copy.
 
     `consumer` says whether a repository-relative path exists in a repository that receives the kit.
@@ -177,17 +212,23 @@ def check_skill(d: Path, names: dict[str, bool], out: list[str], terms: tuple[st
     for f in skill_entries(d):
         key = f.relative_to(d).as_posix().casefold()
         if key in folded:
-            out.append(f"{f}:0: differs from {folded[key].name!r} only by case; the two collide on "
-                       "case-insensitive filesystems")
+            out.append(
+                f"{f}:0: differs from {folded[key].name!r} only by case; the two collide on "
+                "case-insensitive filesystems"
+            )
         folded[key] = f
         for part in f.relative_to(d).parts:
             if part.split(".", 1)[0].casefold() in RESERVED_STEMS:
-                out.append(f"{f}:0: name {part!r} is not portable: it uses a Windows device name "
-                           "(CON, PRN, AUX, NUL, COM1-9, LPT1-9)")
+                out.append(
+                    f"{f}:0: name {part!r} is not portable: it uses a Windows device name "
+                    "(CON, PRN, AUX, NUL, COM1-9, LPT1-9)"
+                )
                 break
             if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9._-]*", part) or part.endswith("."):
-                out.append(f"{f}:0: name {part!r} is not portable (letters, digits, '.', '_', '-'; "
-                           "no leading or trailing dot)")
+                out.append(
+                    f"{f}:0: name {part!r} is not portable (letters, digits, '.', '_', '-'; "
+                    "no leading or trailing dot)"
+                )
                 break
         if f.is_symlink():
             out.append(f"{f}:0: symlink; vended skills hold regular files only")
@@ -210,8 +251,9 @@ def check_skill(d: Path, names: dict[str, bool], out: list[str], terms: tuple[st
             if pinned is None:
                 ref_rules(f, text, d.name, names, out)
             if consumer is not None:
-                for no, message in dead_references(f"{SKILLS_DIR}/{d.name}/{rel}", text, consumer,
-                                                   skill_links=False):
+                for no, message in dead_references(
+                    f"{SKILLS_DIR}/{d.name}/{rel}", text, consumer, skill_links=False
+                ):
                     out.append(f"{f}:{no}: {message}")
     if pinned is not None:
         pinned_rules(d, pinned[0], pinned[1], out)
@@ -225,7 +267,9 @@ def check_skill(d: Path, names: dict[str, bool], out: list[str], terms: tuple[st
     plain_scalar_rules(skill_md, fm, out)
     meta = parse_frontmatter(fm)
     if meta.get("name") != d.name:
-        out.append(f"{skill_md}:1: frontmatter name {meta.get('name')!r} must equal the dir name {d.name!r}")
+        out.append(
+            f"{skill_md}:1: frontmatter name {meta.get('name')!r} must equal the dir name {d.name!r}"
+        )
     desc = meta.get("description")
     if not isinstance(desc, str) or not desc.strip():
         out.append(f"{skill_md}:1: frontmatter description is missing or empty")
@@ -236,18 +280,26 @@ def check_skill(d: Path, names: dict[str, bool], out: list[str], terms: tuple[st
     lic = meta.get("license")
     parts = lic.split(" AND ") if isinstance(lic, str) else []
     if not parts or any(p.strip() not in LICENSES for p in parts):
-        out.append(f"{skill_md}:1: frontmatter license must be MIT or Apache-2.0 (or both joined by AND), not {lic!r}")
+        out.append(
+            f"{skill_md}:1: frontmatter license must be MIT or Apache-2.0 (or both joined by AND), not {lic!r}"
+        )
     else:
         license_file = d / "LICENSE"
         try:
-            license_text = license_file.read_text(encoding="utf-8") if license_file.is_file() else None
+            license_text = (
+                license_file.read_text(encoding="utf-8") if license_file.is_file() else None
+            )
         except UnicodeDecodeError:
             license_text = None  # already reported as not UTF-8
         if license_text is not None:
-            missing = [m for p in parts for m in LICENSE_MARKERS[p.strip()] if m not in license_text]
+            missing = [
+                m for p in parts for m in LICENSE_MARKERS[p.strip()] if m not in license_text
+            ]
             if missing:
-                out.append(f"{license_file}:1: LICENSE text does not match the frontmatter license {lic!r} "
-                           f"(missing {', '.join(repr(m) for m in missing)})")
+                out.append(
+                    f"{license_file}:1: LICENSE text does not match the frontmatter license {lic!r} "
+                    f"(missing {', '.join(repr(m) for m in missing)})"
+                )
     # Provenance counts only in prose: a Source line inside a code block is not attribution.
     body = [line for no, line in prose_lines(text) if no > body_start]
     if not any(re.match(r"^\s*(?:[*_]{1,2})?Sources?:", line) for line in body):
@@ -282,11 +334,16 @@ def load_lock(root: Path, out: list[str]) -> dict:
         out.append(f"{p}:1: schema must be 1")
         return {"sources": {}, "skills": {}}
     sources, skills = lock.get("sources", {}), lock.get("skills", {})
-    if (not isinstance(sources, dict) or not isinstance(skills, dict)
-            or not all(isinstance(v, dict) for v in (*sources.values(), *skills.values()))
-            or not all(isinstance(e.get("files", {}), dict)
-                       and all(isinstance(f, dict) for f in e.get("files", {}).values())
-                       for e in skills.values())):
+    if (
+        not isinstance(sources, dict)
+        or not isinstance(skills, dict)
+        or not all(isinstance(v, dict) for v in (*sources.values(), *skills.values()))
+        or not all(
+            isinstance(e.get("files", {}), dict)
+            and all(isinstance(f, dict) for f in e.get("files", {}).values())
+            for e in skills.values()
+        )
+    ):
         out.append(f"{p}:1: sources and skills must be objects of objects")
         return {"sources": {}, "skills": {}}
     for name, entry in sorted((lock.get("skills") or {}).items()):
@@ -306,8 +363,11 @@ def consumer_paths(root: Path, skills_root: Path):
     for d in skills_root.iterdir():
         if d.is_dir() and not d.is_symlink():
             files.add(f"{SKILLS_DIR}/{d.name}")
-            files.update(f"{SKILLS_DIR}/{d.name}/{f.relative_to(d).as_posix()}"
-                         for f in skill_entries(d) if f.is_file() and not f.is_symlink())
+            files.update(
+                f"{SKILLS_DIR}/{d.name}/{f.relative_to(d).as_posix()}"
+                for f in skill_entries(d)
+                if f.is_file() and not f.is_symlink()
+            )
     return path_set(files)
 
 
@@ -329,7 +389,9 @@ def run(root: Path) -> list[str]:
                 continue
             spec = locked.get(entry.name)
             if spec is not None and not spec.get("vend"):
-                out.append(f"{entry}:0: {LOCK_NAME} marks {entry.name!r} vend false; it must not be here")
+                out.append(
+                    f"{entry}:0: {LOCK_NAME} marks {entry.name!r} vend false; it must not be here"
+                )
                 continue
             pinned = (spec, sources.get(spec.get("source"), {})) if spec is not None else None
             check_skill(entry, names, out, terms, pinned, consumer)
@@ -351,7 +413,6 @@ def run(root: Path) -> list[str]:
                 for no, message in dead_references(as_path, text, consumer, conditional=True):
                     out.append(f"{p}:{no}: {message}")
     return out
-
 
 
 TOP_KEY = re.compile(r"^([A-Za-z0-9_-]+):(?:\s(.*))?$")
@@ -381,9 +442,13 @@ def plain_scalar_rules(skill_md: Path, fm: list[str], out: list[str]) -> None:
             value = line.strip()
         key = f"`{m.group(1)}` " if m else ""
         if ": " in value or value.endswith(":"):
-            out.append(f"{skill_md}:{no}: frontmatter {key}plain value holds ': ', which is not valid YAML; quote it")
+            out.append(
+                f"{skill_md}:{no}: frontmatter {key}plain value holds ': ', which is not valid YAML; quote it"
+            )
         elif " #" in value:
-            out.append(f"{skill_md}:{no}: frontmatter {key}plain value holds ' #', which YAML reads as a comment; quote it")
+            out.append(
+                f"{skill_md}:{no}: frontmatter {key}plain value holds ' #', which YAML reads as a comment; quote it"
+            )
 
 
 def main(argv: list[str] | None = None) -> int:

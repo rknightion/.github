@@ -5,10 +5,13 @@ paths (looked up in a dict), !, ==, !=, &&, ||, parentheses, contains(), startsW
 and fromJSON(). && and || return an operand, as in Actions, so `a && 'x' || 'y'` works.
 Anything else raises, so an unsupported expression fails the test instead of passing.
 """
+
 import json
 import re
 
-TOKEN = re.compile(r"\s*(?:(\d+(?:\.\d+)?)|'((?:[^']|'')*)'|(&&|\|\||==|!=|!|\(|\)|,)|([A-Za-z_][\w.-]*))")
+TOKEN = re.compile(
+    r"\s*(?:(\d+(?:\.\d+)?)|'((?:[^']|'')*)'|(&&|\|\||==|!=|!|\(|\)|,)|([A-Za-z_][\w.-]*))"
+)
 
 
 def tokenize(text):

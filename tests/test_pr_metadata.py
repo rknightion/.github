@@ -56,10 +56,17 @@ class PullRequestDiffTests(unittest.TestCase):
     def test_deleted_workflow_cannot_become_docs_only_by_move(self):
         self.git("mv", ".github/workflows/ci.yml", "README-workflow.md")
         head = self.commit()
-        self.assertEqual(self.classify(self.base, head), {"skip-zizmor": "false", "backlog": "frozen"})
+        self.assertEqual(
+            self.classify(self.base, head), {"skip-zizmor": "false", "backlog": "frozen"}
+        )
 
     def test_workflow_config_action_and_script_paths_select_lint(self):
-        for path in (".github/actionlint.yaml", ".github/zizmor.yml", "docs/fixture/action.yml", "scripts/check.sh"):
+        for path in (
+            ".github/actionlint.yaml",
+            ".github/zizmor.yml",
+            "docs/fixture/action.yml",
+            "scripts/check.sh",
+        ):
             with self.subTest(path=path):
                 self.git("reset", "--hard", self.base)
                 self.write(path, "Fixture")
@@ -67,7 +74,10 @@ class PullRequestDiffTests(unittest.TestCase):
                 self.assertEqual(self.classify(self.base, head)["skip-zizmor"], "false")
 
     def test_custom_markdown_policy_and_renames_select_lint(self):
-        for original, renamed in (("policy.md", "docs/renamed.md"), ("docs/policy.md", "renamed.md")):
+        for original, renamed in (
+            ("policy.md", "docs/renamed.md"),
+            ("docs/policy.md", "renamed.md"),
+        ):
             with self.subTest(original=original, renamed=renamed):
                 self.git("reset", "--hard", self.base)
                 self.write(original, "rules: {}\n")
@@ -82,16 +92,27 @@ class PullRequestDiffTests(unittest.TestCase):
                 head = self.commit()
                 for policy in (original, renamed):
                     with self.subTest(policy=policy):
-                        self.assertEqual(metadata.classify(self.tree, base, head, zizmor_policy=policy)["skip-zizmor"], "false")
+                        self.assertEqual(
+                            metadata.classify(self.tree, base, head, zizmor_policy=policy)[
+                                "skip-zizmor"
+                            ],
+                            "false",
+                        )
 
     def test_default_policy_keeps_docs_only_skip(self):
         self.write("docs/guide.md", "Guide")
         head = self.commit()
         self.assertEqual(self.classify(self.base, head)["skip-zizmor"], "true")
-        self.assertEqual(self.classify(self.base, head, policy="docs/policy.md")["skip-zizmor"], "false")
+        self.assertEqual(
+            self.classify(self.base, head, policy="docs/policy.md")["skip-zizmor"], "false"
+        )
 
     def test_symlinked_zizmor_inputs_can_depend_on_markdown(self):
-        for alias in (".github/zizmor.yml", ".github/workflows/linked.yml", "tools/composite/action.yaml"):
+        for alias in (
+            ".github/zizmor.yml",
+            ".github/workflows/linked.yml",
+            "tools/composite/action.yaml",
+        ):
             with self.subTest(alias=alias):
                 self.git("reset", "--hard", self.base)
                 self.write("docs/input.md", "rules: {}\n")
@@ -109,13 +130,22 @@ class PullRequestDiffTests(unittest.TestCase):
         with open(os.fsencode(self.tree / "docs") + b"/entry-\xff.md", "wb") as file:
             file.write(b"Guide\n")
         head = self.commit()
-        self.assertEqual(self.classify(self.base, head), {"skip-zizmor": "false", "backlog": "frozen"})
+        self.assertEqual(
+            self.classify(self.base, head), {"skip-zizmor": "false", "backlog": "frozen"}
+        )
 
     def test_ignored_gitlink_changes_cannot_disappear_from_proof(self):
-        for submodule, add_markdown in (("vendor/project", True), ("docs/submodule.md", True), ("backlog/project", False)):
+        for submodule, add_markdown in (
+            ("vendor/project", True),
+            ("docs/submodule.md", True),
+            ("backlog/project", False),
+        ):
             with self.subTest(submodule=submodule, add_markdown=add_markdown):
                 self.git("reset", "--hard", self.base)
-                self.write(".gitmodules", f'[submodule "project"]\n\tpath = {submodule}\n\turl = ../project\n\tignore = all\n')
+                self.write(
+                    ".gitmodules",
+                    f'[submodule "project"]\n\tpath = {submodule}\n\turl = ../project\n\tignore = all\n',
+                )
                 self.git("add", ".gitmodules")
                 self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},{submodule}")
                 base = self.commit_index()
@@ -125,9 +155,13 @@ class PullRequestDiffTests(unittest.TestCase):
                     self.write("README.md", "Doc change")
                     self.git("add", "README.md")
                 head = self.commit_index()
-                self.assertIn(("M", submodule, False), metadata.changed_files(self.tree, base, head))
+                self.assertIn(
+                    ("M", submodule, False), metadata.changed_files(self.tree, base, head)
+                )
                 expected_backlog = "modified" if submodule.startswith("backlog/") else "frozen"
-                self.assertEqual(self.classify(base, head), {"skip-zizmor": "false", "backlog": expected_backlog})
+                self.assertEqual(
+                    self.classify(base, head), {"skip-zizmor": "false", "backlog": expected_backlog}
+                )
 
     def test_backlog_move_out_is_allowed(self):
         self.git("mv", "backlog/task.md", "archived-task.md")
@@ -151,25 +185,39 @@ class PullRequestDiffTests(unittest.TestCase):
         ]
         for base, head, freeze in cases:
             with self.subTest(base=base, head=head):
-                self.assertEqual(self.classify(base, head), {"skip-zizmor": "false", "backlog": freeze})
+                self.assertEqual(
+                    self.classify(base, head), {"skip-zizmor": "false", "backlog": freeze}
+                )
 
     def test_shallow_history_runs_lint_even_with_only_documentation_at_head(self):
         self.write("docs/guide.md", "Guide")
         head = self.commit()
         shallow = self.tree / "shallow"
         self.git("clone", "--depth=1", self.tree.as_uri(), str(shallow))
-        self.assertEqual(metadata.classify(shallow, self.base, head, zizmor_policy=".github/zizmor.yml"), {"skip-zizmor": "false", "backlog": "unknown"})
+        self.assertEqual(
+            metadata.classify(shallow, self.base, head, zizmor_policy=".github/zizmor.yml"),
+            {"skip-zizmor": "false", "backlog": "unknown"},
+        )
 
 
 class ZizmorPolicyTests(unittest.TestCase):
     def test_default_and_explicit_policies(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            self.assertEqual(metadata.zizmor_config(root, ".github/zizmor.yml"), "judge/scripts/pr-metadata/zizmor-default.yml")
+            self.assertEqual(
+                metadata.zizmor_config(root, ".github/zizmor.yml"),
+                "judge/scripts/pr-metadata/zizmor-default.yml",
+            )
             policy = root / "custom.yml"
             policy.write_text("rules: {}\n")
             self.assertEqual(metadata.zizmor_config(root, "custom.yml"), str(policy))
             (root / "linked.yml").symlink_to(policy)
-            for path in ("linked.yml", "missing.yml", "../outside.yml", "/outside.yml", "white\nspace.yml"):
+            for path in (
+                "linked.yml",
+                "missing.yml",
+                "../outside.yml",
+                "/outside.yml",
+                "white\nspace.yml",
+            ):
                 with self.subTest(path=path), self.assertRaises(ValueError):
                     metadata.zizmor_config(root, path)

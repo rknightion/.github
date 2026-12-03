@@ -32,7 +32,8 @@ TOLERATED_ABSENT_SKILLS = frozenset({"review", "code-review"})
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
 LINK_RE = re.compile(
-    r"\[[^\]\n]*\]\(\s*(?:<([^>\n]*)>|([^)\s<]+))(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)")
+    r"\[[^\]\n]*\]\(\s*(?:<([^>\n]*)>|([^)\s<]+))(?:\s+(?:\"[^\"]*\"|'[^']*'))?\s*\)"
+)
 DEFINITION_RE = re.compile(r"^ {0,3}\[[^\]\n]+\]:\s*(?:<([^>\n]*)>|(\S+))")
 SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
 
@@ -75,8 +76,14 @@ def skill_of(rel: str) -> str | None:
     return None
 
 
-def dead_references(path: str, text: str, exists: Callable[[str], bool], *, skill_links: bool = True,
-                    conditional: bool = False) -> list[tuple[int, str]]:
+def dead_references(
+    path: str,
+    text: str,
+    exists: Callable[[str], bool],
+    *,
+    skill_links: bool = True,
+    conditional: bool = False,
+) -> list[tuple[int, str]]:
     """(line, message) for each reference in `text`, which will live at `path`, that a consumer lacks.
 
     `exists` says whether a repository-relative path is in the consumer. `skill_links=False` leaves
@@ -106,7 +113,9 @@ def dead_references(path: str, text: str, exists: Callable[[str], bool], *, skil
     if conditional:
         for no, line in prose_lines(text, keep_inline_code=True):
             for name in CONDITIONAL_FILES:
-                if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-]|\.\w)", line) and not exists(name):
+                if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-]|\.\w)", line) and not exists(
+                    name
+                ):
                     out.append((no, f"names {name!r}, which a consumer may not have"))
     return out
 

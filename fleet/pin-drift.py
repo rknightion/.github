@@ -40,9 +40,7 @@ def scan(text: str) -> list[dict]:
         m = USES.match(line)
         if not m:
             continue
-        ver = m["ver"] or (
-            m["ref"] if version(m["ref"]) and m["ref"].startswith("v") else None
-        )
+        ver = m["ver"] or (m["ref"] if version(m["ref"]) and m["ref"].startswith("v") else None)
         found.append({"line": n, "path": m["path"], "ref": m["ref"], "version": ver})
     return found
 
@@ -67,9 +65,7 @@ class FetchError(Exception):
 
 
 def gh(path: str, raw: bool = False):
-    cmd = ["gh", "api", path] + (
-        ["-H", "Accept: application/vnd.github.raw"] if raw else []
-    )
+    cmd = ["gh", "api", path] + (["-H", "Accept: application/vnd.github.raw"] if raw else [])
     p = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if p.returncode != 0:
         m = re.search(r"HTTP \d{3}", p.stderr + p.stdout)
@@ -110,9 +106,7 @@ def collect(name: str) -> tuple[list[dict], list[dict]]:
         listing = gh(f"repos/{repo}/contents/.github/workflows")
     except FetchError as e:
         return [], (
-            []
-            if e.status == "HTTP 404"
-            else [{"repo": repo, "path": e.path, "status": e.status}]
+            [] if e.status == "HTTP 404" else [{"repo": repo, "path": e.path, "status": e.status}]
         )
     for f in listing if isinstance(listing, list) else []:
         if not f["name"].endswith((".yml", ".yaml")):
@@ -187,9 +181,7 @@ def main(argv: list[str] | None = None) -> int:
         rel = gh(f"repos/{HUB}/releases/latest")
         names = repos()
     except (FetchError, subprocess.CalledProcessError) as e:
-        print(
-            f"cannot list repositories or the latest hub release: {e}", file=sys.stderr
-        )
+        print(f"cannot list repositories or the latest hub release: {e}", file=sys.stderr)
         return 1
     latest = rel["tag_name"]
     with ThreadPoolExecutor(8) as ex:
