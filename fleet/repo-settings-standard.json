@@ -282,7 +282,6 @@
       "aws-actions/configure-aws-credentials@*",
       "azure/setup-helm@*",
       "cloudflare/wrangler-action@*",
-      "codacy/codacy-coverage-reporter-action@*",
       "codecov/codecov-action@*",
       "crazy-max/ghaction-github-runtime@*",
       "dataaxiom/ghcr-cleanup-action@*",
