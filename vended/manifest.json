@@ -42,7 +42,7 @@
   {"repo": "rknightion/openbao-plugin-secrets-github", "grafana_sandbox": true},
   {"repo": "rknightion/polylens2otel", "grafana_sandbox": true, "python_standard": true},
   {"repo": "rknightion/sagemcom-f3896-py", "grafana_sandbox": true, "python_standard": true},
-  {"repo": "rknightion/mq-exporter-dist", "grafana_sandbox": true},
+  {"repo": "rknightion/mq-exporter-dist", "grafana_sandbox": true, "python_standard": true},
   {"repo": "rknightion/synthkit-terraform", "privacy_sweep": false},
   {"repo": "rknightion/finstore", "grafana_sandbox": true, "python_standard": true},
   {"repo": "rknightion/loop-pi", "grafana_sandbox": true},
