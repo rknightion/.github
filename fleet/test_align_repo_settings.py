@@ -1946,6 +1946,101 @@ class ArtifactRetention(unittest.TestCase):
                                       STD["profiles"]["private"]["actions"]["workflow"])])
 
 
+class OrgGovernedGH:
+    """A live-shaped org whose allowed_actions is selected: the repo GET of selected-actions
+    answers 200 with the org's own list and the repo PUT answers 409, as GitHub does."""
+
+    def __init__(self, org_allowed="selected", repo_uses=()):
+        self.token, self.dry_run, self.calls = "x", False, 0
+        self.writes = []
+        self.org_allowed, self.repo_uses = org_allowed, list(repo_uses)
+        allow = STD["actions_allowlist"]
+        self.org_list = dict(allow, patterns_allowed=sorted(allow["patterns_allowed"] + ["retired/action@*"]))
+
+    def call(self, method, path, body=None, raw_url=None, *, retry=True):
+        self.calls += 1
+        if path == "/orgs/example-org":
+            return 200, {"plan": {"name": "team"}}, {}
+        if path == "/repos/example-org/widget":
+            return 200, repo("example-org/widget", "private"), {}
+        if path in ("/orgs/example-org/actions/permissions", "/repos/example-org/widget/actions/permissions"):
+            gov = {"allowed_actions": self.org_allowed, "sha_pinning_required": True}
+            return 200, dict(gov, enabled_repositories="all") if path.startswith("/orgs") else dict(gov, enabled=True), {}
+        if path.endswith("/actions/permissions/selected-actions"):
+            return 200, copy.deepcopy(self.org_list), {}
+        if path.endswith("/git/trees/HEAD?recursive=1"):
+            return 200, {"tree": [{"path": ".github/workflows/ci.yml", "type": "blob", "sha": "b" * 40}]}, {}
+        if path.endswith("/git/blobs/" + "b" * 40):
+            text = "jobs:\n  x:\n    steps:\n" + "".join(f"      - uses: {u}\n" for u in self.repo_uses)
+            return 200, {"content": base64.b64encode(text.encode()).decode()}, {}
+        return 200, {}, {}
+
+    def get(self, path, ok=(200,)):
+        status, body, _ = self.call("GET", path)
+        return status, body
+
+    def paginate(self, path, key=None, *, require_list=False):
+        return [repo("example-org/widget", "private")] if path.startswith("/orgs/example-org/repos") else []
+
+    def graphql(self, query, variables, write=False):
+        return {"repository": {"defaultBranchRef": None, "pullRequests": {"nodes": []}}}
+
+    def write(self, method, path, body=None, ok=(200, 201, 204), *, retry=True):
+        self.writes.append((method, path, body))
+        if path == "/repos/example-org/widget/actions/permissions/selected-actions" and self.org_allowed == "selected":
+            raise align.ApiError(method, path, 409, {"message": "Conflict"})
+
+
+class OrgGovernedAllowlist(unittest.TestCase):
+    """The scheduled run held both orgs every night: each org repo tried to PUT its own copy of the
+    allowlist, GitHub answered 409, and that actions error held the org pass that owns the list."""
+
+    REPO_SEL = "/repos/example-org/widget/actions/permissions/selected-actions"
+    ORG_SEL = "/orgs/example-org/actions/permissions/selected-actions"
+
+    def run_main(self, gh):
+        std = copy.deepcopy(STD)
+        std["owners"]["example-org"] = {"kind": "org"}
+        std["orgs"] = {"example-org": {"actions": True}}
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "standard.json")
+            with open(path, "w") as fh:
+                json.dump(std, fh)
+            argv = ["align", "--standard", path, "--owner", "example-org", "--no-cache-sweep",
+                    "--workers", "1", "--state-dir", d]
+            out = io.StringIO()
+            only_actions = lambda al, r, p: al.guarded(r["full_name"], "actions", al.align_actions, r, std["profiles"][p])
+            with patch.object(sys, "argv", argv), patch.object(align, "GitHub", lambda token, dry_run: gh), \
+                    patch.object(align, "token_for", lambda owner: "x"), \
+                    patch.object(align.Aligner, "align_repo", only_actions), contextlib.redirect_stdout(out):
+                code = align.main()
+        return code, json.loads(out.getvalue())
+
+    def test_org_governed_list_is_updated_by_the_org_pass(self):
+        gh = OrgGovernedGH()
+        code, report = self.run_main(gh)
+        self.assertEqual(report["errors"], [])
+        self.assertNotIn("org-actions-held", [f["kind"] for f in report["findings"]])
+        self.assertNotIn(self.REPO_SEL, [p for _, p, _ in gh.writes])
+        self.assertIn(("PUT", self.ORG_SEL, STD["actions_allowlist"]), gh.writes)
+        self.assertEqual(code, 0)
+
+    def test_an_uncovered_repo_still_holds_the_org(self):
+        gh = OrgGovernedGH(repo_uses=["retired/action@" + SHA])
+        code, report = self.run_main(gh)
+        self.assertEqual([f["scope"] for f in report["findings"] if f["kind"] == "org-actions-held"], ["example-org"])
+        self.assertNotIn(self.ORG_SEL, [p for _, p, _ in gh.writes])
+
+    def test_a_repo_409_outside_org_governance_still_holds_the_org(self):
+        gh = OrgGovernedGH(org_allowed="all")
+        gh.write = lambda method, path, body=None, ok=None, *, retry=True: (_ for _ in ()).throw(
+            align.ApiError(method, path, 409, {"message": "Conflict"}))
+        code, report = self.run_main(gh)
+        self.assertIn(("example-org/widget", "actions"), [(e["scope"], e["area"]) for e in report["errors"]])
+        self.assertEqual([f["scope"] for f in report["findings"] if f["kind"] == "org-actions-held"], ["example-org"])
+        self.assertEqual(code, 2)
+
+
 class CacheSweep(unittest.TestCase):
     now = dt.datetime(2026, 9, 27, 12, tzinfo=dt.timezone.utc)
 
