@@ -73,7 +73,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up just
-        uses: rknightion/.github/.github/actions/setup-just@434216718d14945dbc6786a4043160d6eaa237e9 # v1.41.2
+        uses: rknightion/.github/.github/actions/setup-just@bd1afed34c6e9f33f4d91b4ec90ba1ebbe6bc5b0 # v1.42.0
         with:
           just-version: ${{ inputs.just-version }}
 
