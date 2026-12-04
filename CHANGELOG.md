@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.42.3](https://github.com/rknightion/.github/compare/v1.42.2...v1.42.3) (2026-12-04)
+
+
+### Build & CI
+
+* adopt locked Python tooling in the hub ([#514](https://github.com/rknightion/.github/issues/514)) ([ba92225](https://github.com/rknightion/.github/commit/ba922250b6305bd76a9e2dd89fe4144515b22ea0))
+* **deps:** update astral-sh/setup-uv action to v10.4.2 ([#508](https://github.com/rknightion/.github/issues/508)) ([d4f30c6](https://github.com/rknightion/.github/commit/d4f30c6c2f325734d62c8e94f0de6e66b696bf7d))
+* **deps:** update dependency goreleaser/goreleaser to v2.20.4 ([#519](https://github.com/rknightion/.github/issues/519)) ([2c36f8e](https://github.com/rknightion/.github/commit/2c36f8ee4cb712c222d53c7ca007dcc03df70630))
+* label automation-filed issues needs-triage ([#507](https://github.com/rknightion/.github/issues/507)) ([46b13ea](https://github.com/rknightion/.github/commit/46b13ea0b1b9be0db4c9d532f9e73afdc526de69))
+
+
+### Miscellaneous
+
+* **deps:** update alpine docker tag to v3.25 ([#520](https://github.com/rknightion/.github/issues/520)) ([bd0be1c](https://github.com/rknightion/.github/commit/bd0be1c8af4b4c69af2250f70f6ed57827ac087f))
+* **deps:** update dependency ty to v1.1.0 ([#516](https://github.com/rknightion/.github/issues/516)) ([9655630](https://github.com/rknightion/.github/commit/9655630ea2d3b05ef879346bdcd81c368f7cd3af))
+* **fleet:** remove retired enrollment ([#513](https://github.com/rknightion/.github/issues/513)) ([cd68e4d](https://github.com/rknightion/.github/commit/cd68e4de5df32b95806bbc334f1761a4a22cce9f))
+* **python:** format hub python sources ([#509](https://github.com/rknightion/.github/issues/509)) ([1a2aa38](https://github.com/rknightion/.github/commit/1a2aa388ef05a54ed9ad7f862b6a4988432fa347))
+* **vend:** enrol cardiscope in the contributor kit ([#518](https://github.com/rknightion/.github/issues/518)) ([543d6c9](https://github.com/rknightion/.github/commit/543d6c945b5601d6c8985d92f57f6df9cf158ab3))
+* **vend:** enrol mq exporter distribution in the python standard ([#512](https://github.com/rknightion/.github/issues/512)) ([e1a99c3](https://github.com/rknightion/.github/commit/e1a99c32abe75bf25b601bcb60304e9dd9cee7a0))
+* **vend:** enrol six verified Python consumers ([#500](https://github.com/rknightion/.github/issues/500)) ([68c3a66](https://github.com/rknightion/.github/commit/68c3a66da1deb0c97e75c1d4536895f4cd871850))
+* **vend:** enrol the site in the Python standard ([#515](https://github.com/rknightion/.github/issues/515)) ([4930da1](https://github.com/rknightion/.github/commit/4930da184efd3194a192b9567ce771c239732f82))
+
 ## [1.42.2](https://github.com/rknightion/.github/compare/v1.42.1...v1.42.2) (2026-12-03)
 
 
