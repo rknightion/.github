@@ -19,6 +19,9 @@ ZIZMOR_INPUT_NAMES = {
     b".pre-commit-hooks.yml",
     b".pre-commit-hooks.yaml",
 }
+ACTIONLINT_INPUT_RE = re.compile(
+    r"^(?:\.github/(?:workflows|actions)/|\.github/actionlint\.ya?ml$|(?:.+/)?action\.ya?ml$)"
+)
 
 
 def git(repository, *args):
@@ -76,18 +79,29 @@ def is_documentation(name):
     return path.suffix == ".md" and (len(path.parts) == 1 or path.parts[0] == "docs")
 
 
-def has_unverified_zizmor_input(repository, revision):
-    # Zizmor collects workflow, action, Dependabot and pre-commit YAML files. A
-    # YAML symlink can direct that read to a changed Markdown path. Also include
-    # links along the explicit default policy path.
+def is_actionlint_input(name):
+    return bool(ACTIONLINT_INPUT_RE.match(name))
+
+
+def _tree_entries(repository, revision):
     tree = git(repository, "ls-tree", "-r", "-t", "-z", "--full-tree", revision)
     entries = tree.split(b"\0")
     if entries.pop() != b"":
         raise ValueError("git returned a malformed tree listing")
+    parsed = []
     for entry in entries:
         header, path = entry.split(b"\t", 1)
         # The collector reports non-UTF-8 paths before filtering by file name.
         path.decode("utf-8")
+        parsed.append((header, path))
+    return parsed
+
+
+def has_unverified_zizmor_input(repository, revision):
+    # Zizmor collects workflow, action, Dependabot and pre-commit YAML files. A
+    # YAML symlink can direct that read to a changed Markdown path. Also include
+    # links along the explicit default policy path.
+    for header, path in _tree_entries(repository, revision):
         if path == os.fsencode(DEFAULT_ZIZMOR_CONFIG) and not header.startswith(
             (b"100644 ", b"100755 ")
         ):
@@ -104,12 +118,28 @@ def has_unverified_zizmor_input(repository, revision):
     return False
 
 
-def classify(repository, base, head, *, zizmor_policy=None):
+def has_unverified_actionlint_input(repository, revision):
+    for header, path in _tree_entries(repository, revision):
+        if not header.startswith(b"120000 "):
+            continue
+        parts = path.split(b"/")
+        if parts == [b".github"]:
+            return True
+        if len(parts) >= 2 and parts[0] == b".github" and parts[1] in (b"workflows", b"actions"):
+            return True
+        if parts in ([b".github", b"actionlint.yml"], [b".github", b"actionlint.yaml"]):
+            return True
+        if parts[-1] in (b"action.yml", b"action.yaml"):
+            return True
+    return False
+
+
+def classify(repository, base, head, *, zizmor_policy=None, actionlint_scope=False):
     try:
         files = changed_files(repository, base, head)
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"Pull request file list unavailable. Running full lint. ({error})", file=sys.stderr)
-        return {"skip-zizmor": "false", "backlog": "unknown"}
+        return {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "unknown"}
 
     offending = [name for status, name, _ in files if status != "D" and name.startswith("backlog/")]
     for name in offending:
@@ -131,9 +161,28 @@ def classify(repository, base, head, *, zizmor_policy=None):
                 f"Zizmor inputs could not be verified. Running Zizmor. ({error})", file=sys.stderr
             )
             skip_zizmor = False
+
+    skip_actionlint = (
+        actionlint_scope
+        and bool(files)
+        and all(regular and not is_actionlint_input(name) for _, name, regular in files)
+    )
+    if skip_actionlint:
+        try:
+            skip_actionlint = not any(
+                has_unverified_actionlint_input(repository, ref) for ref in (base, head)
+            )
+        except (OSError, subprocess.CalledProcessError, ValueError) as error:
+            print(
+                f"Actionlint inputs could not be verified. Running actionlint. ({error})",
+                file=sys.stderr,
+            )
+            skip_actionlint = False
+
     print(f"Classified {len(files)} changed paths from the pinned pull request commits.")
     return {
         "skip-zizmor": str(skip_zizmor).lower(),
+        "skip-actionlint": str(skip_actionlint).lower(),
         "backlog": "modified" if offending else "frozen",
     }
 
@@ -165,6 +214,7 @@ def read_args():
     classification.add_argument("base")
     classification.add_argument("head")
     classification.add_argument("--zizmor-policy")
+    classification.add_argument("--actionlint-scope", action="store_true")
     config = commands.add_parser("zizmor-config")
     config.add_argument("tree", type=Path)
     config.add_argument("name")
@@ -174,7 +224,13 @@ def read_args():
 def main():
     args = read_args()
     if args.command == "classify":
-        outputs = classify(args.tree, args.base, args.head, zizmor_policy=args.zizmor_policy)
+        outputs = classify(
+            args.tree,
+            args.base,
+            args.head,
+            zizmor_policy=args.zizmor_policy,
+            actionlint_scope=args.actionlint_scope,
+        )
     else:
         try:
             outputs = {"path": zizmor_config(args.tree, args.name)}

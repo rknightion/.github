@@ -42,8 +42,10 @@ class PullRequestDiffTests(unittest.TestCase):
         self.git("commit", "-m", "test fixture")
         return self.git("rev-parse", "HEAD")
 
-    def classify(self, base, head, *, policy=".github/zizmor.yml"):
-        return metadata.classify(self.tree, base, head, zizmor_policy=policy)
+    def classify(self, base, head, *, policy=".github/zizmor.yml", actionlint_scope=False):
+        return metadata.classify(
+            self.tree, base, head, zizmor_policy=policy, actionlint_scope=actionlint_scope
+        )
 
     def test_only_markdown_and_base_advance(self):
         self.git("switch", "-c", "pr")
@@ -53,13 +55,17 @@ class PullRequestDiffTests(unittest.TestCase):
         self.write(".github/workflows/ci.yml", "name: Changed in base")
         base = self.commit()
         self.git("switch", "pr")
-        self.assertEqual(self.classify(base, head), {"skip-zizmor": "true", "backlog": "frozen"})
+        self.assertEqual(
+            self.classify(base, head),
+            {"skip-zizmor": "true", "skip-actionlint": "false", "backlog": "frozen"},
+        )
 
     def test_deleted_workflow_cannot_become_docs_only_by_move(self):
         self.git("mv", ".github/workflows/ci.yml", "README-workflow.md")
         head = self.commit()
         self.assertEqual(
-            self.classify(self.base, head), {"skip-zizmor": "false", "backlog": "frozen"}
+            self.classify(self.base, head),
+            {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "frozen"},
         )
 
     def test_workflow_config_action_and_script_paths_select_lint(self):
@@ -125,7 +131,10 @@ class PullRequestDiffTests(unittest.TestCase):
                 self.write("docs/input.md", "rules: []\n")
                 head = self.commit()
                 result = self.classify(base, head)
-                self.assertEqual(result, {"skip-zizmor": "false", "backlog": "frozen"})
+                self.assertEqual(
+                    result,
+                    {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "frozen"},
+                )
 
     def test_unreadable_zizmor_path_keeps_lint_and_backlog_proof(self):
         (self.tree / "docs").mkdir()
@@ -133,7 +142,8 @@ class PullRequestDiffTests(unittest.TestCase):
             file.write(b"Guide\n")
         head = self.commit()
         self.assertEqual(
-            self.classify(self.base, head), {"skip-zizmor": "false", "backlog": "frozen"}
+            self.classify(self.base, head),
+            {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "frozen"},
         )
 
     def test_ignored_gitlink_changes_cannot_disappear_from_proof(self):
@@ -162,7 +172,12 @@ class PullRequestDiffTests(unittest.TestCase):
                 )
                 expected_backlog = "modified" if submodule.startswith("backlog/") else "frozen"
                 self.assertEqual(
-                    self.classify(base, head), {"skip-zizmor": "false", "backlog": expected_backlog}
+                    self.classify(base, head),
+                    {
+                        "skip-zizmor": "false",
+                        "skip-actionlint": "false",
+                        "backlog": expected_backlog,
+                    },
                 )
 
     def test_backlog_move_out_is_allowed(self):
@@ -188,7 +203,8 @@ class PullRequestDiffTests(unittest.TestCase):
         for base, head, freeze in cases:
             with self.subTest(base=base, head=head):
                 self.assertEqual(
-                    self.classify(base, head), {"skip-zizmor": "false", "backlog": freeze}
+                    self.classify(base, head),
+                    {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": freeze},
                 )
 
     def test_shallow_history_runs_lint_even_with_only_documentation_at_head(self):
@@ -197,8 +213,85 @@ class PullRequestDiffTests(unittest.TestCase):
         shallow = self.tree / "shallow"
         self.git("clone", "--depth=1", self.tree.as_uri(), str(shallow))
         self.assertEqual(
-            metadata.classify(shallow, self.base, head, zizmor_policy=".github/zizmor.yml"),
-            {"skip-zizmor": "false", "backlog": "unknown"},
+            metadata.classify(
+                shallow,
+                self.base,
+                head,
+                zizmor_policy=".github/zizmor.yml",
+                actionlint_scope=True,
+            ),
+            {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "unknown"},
+        )
+
+    def test_actionlint_scope_skips_non_workflow_diffs_only_when_enabled(self):
+        for path in ("docs/guide.md", "src/app.py", "README.md"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.write(path, "Content\n")
+                head = self.commit()
+                self.assertEqual(
+                    self.classify(self.base, head, actionlint_scope=False)["skip-actionlint"],
+                    "false",
+                )
+                self.assertEqual(
+                    self.classify(self.base, head, actionlint_scope=True)["skip-actionlint"],
+                    "true",
+                )
+
+    def test_actionlint_scope_runs_on_workflow_action_config_and_renames(self):
+        for path in (
+            ".github/workflows/deploy.yml",
+            ".github/actions/custom/action.yml",
+            ".github/actionlint.yml",
+            ".github/actionlint.yaml",
+            "tools/action.yml",
+            "sub/action.yaml",
+        ):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.write(path, "name: Test\n")
+                head = self.commit()
+                self.assertEqual(
+                    self.classify(self.base, head, actionlint_scope=True)["skip-actionlint"],
+                    "false",
+                )
+
+        self.git("reset", "--hard", self.base)
+        self.git("mv", ".github/workflows/ci.yml", "README-workflow.md")
+        head = self.commit()
+        self.assertEqual(
+            self.classify(self.base, head, actionlint_scope=True)["skip-actionlint"],
+            "false",
+        )
+
+    def test_actionlint_scope_fails_closed_on_symlinks_and_gitlinks(self):
+        for alias in (".github/actionlint.yml", ".github/actions/linked/action.yml"):
+            with self.subTest(alias=alias):
+                self.git("reset", "--hard", self.base)
+                self.write("docs/input.md", "name: x\n")
+                link = self.tree / alias
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(os.path.relpath(self.tree / "docs/input.md", start=link.parent))
+                base = self.commit()
+                self.write("docs/input.md", "name: y\n")
+                head = self.commit()
+                self.assertEqual(
+                    self.classify(base, head, actionlint_scope=True)["skip-actionlint"],
+                    "false",
+                )
+
+        self.git("reset", "--hard", self.base)
+        self.write(".gitmodules", '[submodule "p"]\n\tpath = vendor/p\n\turl = ../p\n')
+        self.git("add", ".gitmodules")
+        self.git("update-index", "--add", "--cacheinfo", f"160000,{self.base},vendor/p")
+        base = self.commit_index()
+        self.git("update-index", "--cacheinfo", f"160000,{base},vendor/p")
+        self.write("README.md", "Doc\n")
+        self.git("add", "README.md")
+        head = self.commit_index()
+        self.assertEqual(
+            self.classify(base, head, actionlint_scope=True)["skip-actionlint"],
+            "false",
         )
 
 

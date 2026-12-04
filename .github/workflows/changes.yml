@@ -2,8 +2,9 @@ name: changes (reusable)
 
 # Classify a pull request's changes so a caller can skip its application suites when they cannot be
 # affected: a Renovate pull request that only moves hub reusable workflow pins, a release-please
-# pull request, or a vend-sync pull request. Outputs are the strings 'true' and 'false'. Caller
-# pattern, what each output means and the cases it gets wrong on purpose: docs/changes/README.md.
+# pull request, a vend-sync pull request, or a documentation-only Markdown pull request. Outputs are
+# the strings 'true' and 'false'. Caller pattern, what each output means and the cases it gets wrong
+# on purpose: docs/changes/README.md.
 #
 # The classifier is NOT read from the caller's repository. It is checked out from this repository at
 # job.workflow_sha, the commit of this workflow the caller named in `uses:`, and nothing from the pull
@@ -54,7 +55,7 @@ on:
         default: ""
     outputs:
       app:
-        description: "'true' unless one of the three fast paths applies: the application suites must run."
+        description: "'true' unless one of the four fast paths applies: the application suites must run."
         value: ${{ jobs.classify.outputs.app }}
       hub_pins_only:
         description: "'true' for a Renovate pull request that only moves hub reusable workflow pins."
@@ -65,6 +66,9 @@ on:
       vended_only:
         description: "'true' when only vended paths change."
         value: ${{ jobs.classify.outputs.vended_only }}
+      docs_only:
+        description: "'true' when only root or docs/ Markdown documentation files change."
+        value: ${{ jobs.classify.outputs.docs_only }}
       hub_workflows:
         description: >-
           JSON list of the hub reusable workflow file names whose pins move, when hub_pins_only;
@@ -88,6 +92,7 @@ jobs:
       hub_pins_only: ${{ steps.classify.outputs.hub_pins_only }}
       release_only: ${{ steps.classify.outputs.release_only }}
       vended_only: ${{ steps.classify.outputs.vended_only }}
+      docs_only: ${{ steps.classify.outputs.docs_only }}
       hub_workflows: ${{ steps.classify.outputs.hub_workflows }}
       reason: ${{ steps.classify.outputs.reason }}
     steps:
