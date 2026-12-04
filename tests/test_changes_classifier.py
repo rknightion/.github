@@ -614,6 +614,88 @@ class VendedOnly(unittest.TestCase):
         self.assertEqual(c.parse_list(" a, b \n# note\n\nc\n"), ["a", "b", "c"])
 
 
+class DocsOnly(unittest.TestCase):
+    def test_root_and_docs_markdown_only_is_docs_only(self):
+        cases = [
+            [{"filename": "README.md", "status": "modified"}],
+            [{"filename": "LOOP.md", "status": "added"}],
+            [{"filename": "CONTRIBUTING.md", "status": "modified"}],
+            [
+                {"filename": "docs/guide.md", "status": "added"},
+                {"filename": "docs/api/v1.md", "status": "modified"},
+                {
+                    "filename": "docs/new-name.md",
+                    "status": "renamed",
+                    "previous_filename": "docs/old-name.md",
+                },
+                {"filename": "docs/obsolete.md", "status": "removed"},
+            ],
+        ]
+        for files in cases:
+            with self.subTest(files=files):
+                out = run(files)
+                self.assertEqual(out["docs_only"], "true", out["reason"])
+                self.assertEqual(out["app"], "false")
+
+    def test_code_workflow_schema_and_config_never_classify_as_docs_only(self):
+        non_docs = (
+            "main.go",
+            "src/app.py",
+            "index.ts",
+            "package.json",
+            "pyproject.toml",
+            "go.mod",
+            "schema.sql",
+            "Dockerfile",
+            "justfile",
+            ".github/workflows/ci.yml",
+            ".github/actions/setup/action.yml",
+            ".github/zizmor.yml",
+            ".github/CONTRIBUTING.md",
+            ".github/pull_request_template.md",
+            "docs/fixture/action.yml",
+            "docs/schema.json",
+            "docs/config.yaml",
+            "docs/script.sh",
+            "docs/app.py",
+            "docs/.hidden.md",
+            "src/README.md",
+            "pkg/foo/README.md",
+            "charts/cf2otel/README.md",
+            "scripts/README.md",
+            "vended/README.md",
+            ".agents/skills/x/SKILL.md",
+            ".hidden.md",
+            "docs/../README.md",
+            "/README.md",
+        )
+        for path in non_docs:
+            with self.subTest(path=path):
+                out = run([{"filename": path, "status": "modified"}])
+                self.assertEqual(out["docs_only"], "false", out["reason"])
+                self.assertEqual(out["app"], "true")
+
+    def test_mixed_docs_and_code_is_not_docs_only(self):
+        files = [
+            {"filename": "docs/guide.md", "status": "modified"},
+            {"filename": "src/main.py", "status": "modified"},
+        ]
+        out = run(files)
+        self.assertEqual(out["docs_only"], "false")
+        self.assertEqual(out["app"], "true")
+
+    def test_rename_from_code_or_workflow_into_docs_is_not_docs_only(self):
+        for prev, dest in (
+            (".github/workflows/ci.yml", "docs/old.md"),
+            ("src/main.py", "README.md"),
+        ):
+            with self.subTest(prev=prev, dest=dest):
+                files = [{"filename": dest, "status": "renamed", "previous_filename": prev}]
+                out = run(files)
+                self.assertEqual(out["docs_only"], "false")
+                self.assertEqual(out["app"], "true")
+
+
 class FakeCompareAPI:
     """A local stand-in for GET /repos/{repo}/compare/{base}...{head}."""
 
@@ -674,6 +756,7 @@ class FailClosed(unittest.TestCase):
                     "hub_pins_only": "false",
                     "release_only": "false",
                     "vended_only": "false",
+                    "docs_only": "false",
                     "hub_workflows": "[]",
                     "reason": "fail closed, everything runs: unexpected RuntimeError",
                 },
@@ -746,8 +829,8 @@ class EndToEnd(unittest.TestCase):
     def assertClosed(self, out):
         self.assertEqual(out["app"], "true", out)
         self.assertEqual(
-            (out["hub_pins_only"], out["release_only"], out["vended_only"]),
-            ("false",) * 3,
+            (out["hub_pins_only"], out["release_only"], out["vended_only"], out["docs_only"]),
+            ("false",) * 4,
         )
         self.assertEqual(out["hub_workflows"], "[]")
         self.assertTrue(out["reason"].startswith("fail closed"), out["reason"])
@@ -863,6 +946,7 @@ class EndToEnd(unittest.TestCase):
         out, _ = self.script(files, api=api.url)
         self.assertEqual(out["app"], "true")
         self.assertEqual(out["hub_pins_only"], "false")
+        self.assertEqual(out["docs_only"], "false")
 
     def test_json_version_file_is_read_at_the_merge_base_and_head(self):
         files = load("release-please-hub.json") + [
@@ -969,6 +1053,7 @@ class Workflow(unittest.TestCase):
         "hub_pins_only",
         "release_only",
         "vended_only",
+        "docs_only",
         "hub_workflows",
         "reason",
     ]

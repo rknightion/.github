@@ -2,7 +2,7 @@
 
 Run by .github/workflows/changes.yml, checked out from this repository at the commit
 the caller pinned. Reads the pull request's changed files from the compare API at the
-event's exact base and head commits (no checkout of the pull request), and writes four
+event's exact base and head commits (no checkout of the pull request), and writes five
 'true'/'false' outputs:
 
   hub_pins_only  a Renovate pull request whose every changed line moves the SHA (and
@@ -16,6 +16,8 @@ event's exact base and head commits (no checkout of the pull request), and write
                  marker line, a top-level YAML key or a JSON path), each to a version
                  the manifest now records.
   vended_only    only files matching the caller's vended-paths globs change.
+  docs_only      only ordinary Markdown documentation files at the repository root or
+                 under docs/ change (including both names on a rename).
   app            not any of the above: the application suites must run.
 
 plus hub_workflows, a JSON list of the reusable workflow file names whose pins moved
@@ -23,7 +25,7 @@ plus hub_workflows, a JSON list of the reusable workflow file names whose pins m
 
 It fails closed: an event other than pull_request, an unreadable event payload, an API
 error, a listing that may be incomplete or any unexpected error gives app=true and the
-other three false, so everything runs. Only a failure to write the outputs file fails
+other four false, so everything runs. Only a failure to write the outputs file fails
 the step.
 
 Docs: docs/changes/README.md. Tests: tests/test_changes_classifier.py.
@@ -77,6 +79,7 @@ FAIL_CLOSED = {
     "hub_pins_only": "false",
     "release_only": "false",
     "vended_only": "false",
+    "docs_only": "false",
     "hub_workflows": "[]",
 }
 
@@ -468,6 +471,28 @@ def is_vended_only(files, vended):
     return True, "only vended files change"
 
 
+def is_doc_path(name: str) -> bool:
+    """True for ordinary non-hidden Markdown files at the root or under docs/."""
+    if not name or "\x00" in name or "\r" in name or "\n" in name or "\\" in name:
+        return False
+    if name.startswith("/") or name.endswith("/"):
+        return False
+    parts = name.split("/")
+    if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
+        return False
+    if not name.endswith(".md"):
+        return False
+    return len(parts) == 1 or parts[0] == "docs"
+
+
+def is_docs_only(files):
+    for f in files:
+        for name in (f["filename"], f.get("previous_filename")):
+            if name is not None and not is_doc_path(name):
+                return False, f"{name} is not a documentation Markdown path"
+    return True, "only documentation Markdown files change"
+
+
 def classify(
     files,
     *,
@@ -490,22 +515,26 @@ def classify(
     moved, pins_reason = is_hub_pins_only(files, author, renovate_authors, same_repo)
     release, release_reason = is_release_only(files, version_files, read_file, base, head)
     vended_flag, vended_reason = is_vended_only(files, vended)
+    docs_flag, docs_reason = is_docs_only(files)
     hub = moved is not None
     out = {
         "hub_pins_only": "true" if hub else "false",
         "release_only": "true" if release else "false",
         "vended_only": "true" if vended_flag else "false",
+        "docs_only": "true" if docs_flag else "false",
         "hub_workflows": json.dumps(moved if hub else [], separators=(",", ":")),
     }
-    out["app"] = "false" if (hub or release or vended_flag) else "true"
+    out["app"] = "false" if (hub or release or vended_flag or docs_flag) else "true"
     if hub:
         out["reason"] = f"hub_pins_only: {pins_reason} ({', '.join(moved)})"
     elif release:
         out["reason"] = f"release_only: {release_reason}"
     elif vended_flag:
         out["reason"] = f"vended_only: {vended_reason}"
+    elif docs_flag:
+        out["reason"] = f"docs_only: {docs_reason}"
     else:
-        out["reason"] = f"app: {pins_reason}; {release_reason}; {vended_reason}"
+        out["reason"] = f"app: {pins_reason}; {release_reason}; {vended_reason}; {docs_reason}"
     return out
 
 
@@ -629,7 +658,7 @@ def run(env: dict) -> dict:
 def main() -> int:
     out = run(dict(os.environ))
     reason = out["reason"].replace("\r", " ").replace("\n", " ")
-    keys = ("app", "hub_pins_only", "release_only", "vended_only", "hub_workflows")
+    keys = ("app", "hub_pins_only", "release_only", "vended_only", "docs_only", "hub_workflows")
     lines = [f"{key}={out[key]}" for key in keys]
     lines.append(f"reason={reason}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
@@ -641,7 +670,7 @@ def main() -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write("### changes\n\n")
-            fh.writelines(f"- {key}: {out[key]}\n" for key in keys[:4])
+            fh.writelines(f"- {key}: {out[key]}\n" for key in keys[:5])
             fh.write(f"- {reason}\n")
     return 0
 

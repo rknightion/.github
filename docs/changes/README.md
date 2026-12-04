@@ -1,11 +1,12 @@
 # changes: fast paths for pull requests that cannot affect the application
 
 `.github/workflows/changes.yml` is a reusable workflow that classifies a pull request's changes, so a caller's CI
-can skip its application suites (tests, image builds) on three kinds of pull request that cannot affect them:
+can skip its application suites (tests, image builds) on four kinds of pull request that cannot affect them:
 
 - a Renovate pull request that only moves the SHA pins of this hub's reusable workflows (`hub_pins_only`),
 - a release-please pull request (`release_only`),
-- a vend-sync pull request (`vended_only`).
+- a vend-sync pull request (`vended_only`),
+- a documentation-only Markdown pull request (`docs_only`).
 
 Lint, security checks and `ci-success` always run. The classifier is `scripts/changes/classify.py`, checked out
 from this repository at the commit the caller pinned; its tests are `tests/test_changes_classifier.py`.
@@ -22,10 +23,11 @@ All are strings.
 
 | Output | Value |
 | --- | --- |
-| `app` | `'true'` unless one of the three below is `'true'`. Gate application suites on this. |
+| `app` | `'true'` unless one of the four below is `'true'`. Gate application suites on this. |
 | `hub_pins_only` | `'true'` when the pull request was opened by a `renovate-authors` login from a branch of the same repository, every changed file is a modified file under `.github/workflows/`, and every changed line replaces a job-level `uses: rknightion/.github/.github/workflows/<file>@<40-hex sha>` line in place, with the same indent, quoting and reusable file; only the SHA and the trailing comment may differ. A composite action pin (`.github/actions/...`), any other action, an added or removed line, or any other change makes it `'false'`. |
 | `release_only` | `'true'` when the changed files are only `CHANGELOG.md`, `.release-please-manifest.json` and `version-files` entries; every changed line of the manifest differs only in version numbers; and in each version file only its designated version fields change, each to a version the manifest now records (see Version files). A version file that changes without the manifest makes it `'false'`. A pull request that changes only the root `CHANGELOG.md` is `'true'`. |
 | `vended_only` | `'true'` when every changed file (and the old name of a renamed one) matches a `vended-paths` glob. Always `'false'` without the input. |
+| `docs_only` | `'true'` when every changed file (and the old name of a renamed one) is an ordinary non-hidden `.md` file at the repository root or under `docs/`. |
 | `hub_workflows` | JSON list of the reusable workflow file names whose pins move, such as `["binaries.yml","zizmor.yml"]`, when `hub_pins_only`; otherwise `[]`. |
 | `reason` | One line saying why, also written to the job summary. |
 
@@ -85,7 +87,7 @@ the classifier cannot parse fails closed.
 
 ## Fail closed
 
-Everything runs (`app` is `'true'`, the other three `'false'`, `reason` starts with `fail closed` and the step logs a
+Everything runs (`app` is `'true'`, the other four `'false'`, `reason` starts with `fail closed` and the step logs a
 warning) when:
 
 - the event is not `pull_request` (push, schedule, `workflow_dispatch`, `pull_request_target`, `merge_group`);
@@ -121,7 +123,7 @@ jobs:
 
   # Lint and security jobs (actionlint, zizmor, privacy-sweep, ...) take no condition: they always run.
 
-  # An application suite: skipped on the three fast paths.
+  # An application suite: skipped on the four fast paths.
   test:
     needs: changes
     if: needs.changes.outputs.app == 'true'

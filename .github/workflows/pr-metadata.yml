@@ -35,7 +35,11 @@ on:
         type: boolean
         default: true
       skip-docs-only-lint:
-        description: Skip Zizmor for a proved root or docs/ Markdown-only diff with independent lint inputs. Actionlint still runs.
+        description: Skip Zizmor for a proved root or docs/ Markdown-only diff with independent lint inputs. Actionlint still runs unless skip-actionlint-without-workflow-changes is enabled.
+        type: boolean
+        default: false
+      skip-actionlint-without-workflow-changes:
+        description: Skip actionlint when a proved complete diff touches no workflow, action or actionlint configuration.
         type: boolean
         default: false
       enforce-all-prs:
@@ -118,25 +122,27 @@ jobs:
 
       - name: Checkout the pull request head
         id: head
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-backlog || inputs.check-acceptance || inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint)) }}
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-backlog || inputs.check-acceptance || inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
-          fetch-depth: ${{ (inputs.check-backlog || inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint)) && '0' || '1' }}
+          fetch-depth: ${{ (inputs.check-backlog || inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) && '0' || '1' }}
           persist-credentials: false
 
       - name: Classify the complete pull request diff
         id: paths
-        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && (inputs.check-backlog || (inputs.check-zizmor && inputs.skip-docs-only-lint)) }}
+        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && (inputs.check-backlog || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CONSIDER_ZIZMOR_SKIP: ${{ inputs.check-zizmor && inputs.skip-docs-only-lint }}
+          CONSIDER_ACTIONLINT_SKIP: ${{ inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes }}
           ZIZMOR_CONFIG: ${{ inputs.zizmor-config }}
         run: |
           args=()
           if [[ "$CONSIDER_ZIZMOR_SKIP" == true ]]; then args+=(--zizmor-policy="$ZIZMOR_CONFIG"); fi
+          if [[ "$CONSIDER_ACTIONLINT_SKIP" == true ]]; then args+=(--actionlint-scope); fi
           python3 -I judge/scripts/pr-metadata/metadata.py classify head "$BASE_SHA" "$HEAD_SHA" "${args[@]}"
 
       - name: Verify backlog/ is frozen
@@ -181,12 +187,11 @@ jobs:
         run: bash ../judge/scripts/pr-metadata/privacy.sh
 
       # Keep the old lint target: the PR merge commit, distinct from the head
-      # used by the acceptance and privacy checkers. Actionlint's ShellCheck can
-      # also read Markdown files when shell steps source them, so always run it.
-      # Only an explicit skip from the classifier can omit enabled Zizmor.
+      # used by the acceptance and privacy checkers. Only an explicit skip from
+      # the classifier can omit enabled actionlint or Zizmor.
       - name: Checkout the pull request merge tree for lint
         id: lint
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-actionlint || (inputs.check-zizmor && (steps.paths.outcome != 'success' || steps.paths.outputs.skip-zizmor != 'true'))) }}
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && ((inputs.check-actionlint && (!inputs.skip-actionlint-without-workflow-changes || steps.paths.outcome != 'success' || steps.paths.outputs.skip-actionlint != 'true')) || (inputs.check-zizmor && (steps.paths.outcome != 'success' || steps.paths.outputs.skip-zizmor != 'true'))) }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
@@ -194,7 +199,7 @@ jobs:
           persist-credentials: false
 
       - name: Run actionlint
-        if: ${{ !cancelled() && steps.lint.outcome == 'success' && steps.judge.outcome == 'success' && inputs.check-actionlint }}
+        if: ${{ !cancelled() && steps.lint.outcome == 'success' && steps.judge.outcome == 'success' && inputs.check-actionlint && (!inputs.skip-actionlint-without-workflow-changes || steps.paths.outcome != 'success' || steps.paths.outputs.skip-actionlint != 'true') }}
         working-directory: lint
         env:
           RUNNER_ARCH: ${{ runner.arch }}
