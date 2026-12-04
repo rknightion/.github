@@ -73,6 +73,11 @@ JSON_PATH_RE = re.compile(r"""\.([A-Za-z0-9_-]+)|\[(?:"([^"\\]*)"|'([^'\\]*)')\]
 CHANGELOG = "CHANGELOG.md"
 MANIFEST = ".release-please-manifest.json"
 DEFAULT_RENOVATE_AUTHORS = "rknightion-renovate[bot]"
+# Markdown files under docs/ parsed directly by test suites or enforced as vended templates.
+CONTRACT_DOC_PATHS = {
+    "docs/ac-evidence/README.md",
+    "docs/changes/README.md",
+}
 
 FAIL_CLOSED = {
     "app": "true",
@@ -472,7 +477,8 @@ def is_vended_only(files, vended):
 
 
 def is_doc_path(name: str) -> bool:
-    """True for ordinary non-hidden Markdown files at the root or under docs/."""
+    """True for ordinary non-hidden Markdown files at the root or under docs/,
+    excluding pull request templates and test-parsed contract docs."""
     if not name or "\x00" in name or "\r" in name or "\n" in name or "\\" in name:
         return False
     if name.startswith("/") or name.endswith("/"):
@@ -481,6 +487,8 @@ def is_doc_path(name: str) -> bool:
     if any(p in ("", ".", "..") or p.startswith(".") for p in parts):
         return False
     if not name.endswith(".md"):
+        return False
+    if parts[-1].lower() == "pull_request_template.md" or name in CONTRACT_DOC_PATHS:
         return False
     return len(parts) == 1 or parts[0] == "docs"
 
