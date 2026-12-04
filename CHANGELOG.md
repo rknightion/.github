@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.42.4](https://github.com/rknightion/.github/compare/v1.42.3...v1.42.4) (2026-12-04)
+
+
+### Build & CI
+
+* add docs_only classification, opt-in actionlint skip, and drop ready_for_review ([#521](https://github.com/rknightion/.github/issues/521)) ([ff4a377](https://github.com/rknightion/.github/commit/ff4a3775931fb3cd48bf5aad4cb46decb1b77b18))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.13 ([#522](https://github.com/rknightion/.github/issues/522)) ([ad4646a](https://github.com/rknightion/.github/commit/ad4646a222b4245254f9f2f897552081d436ea17))
+
 ## [1.42.3](https://github.com/rknightion/.github/compare/v1.42.2...v1.42.3) (2026-12-04)
 
 
