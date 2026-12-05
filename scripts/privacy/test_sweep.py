@@ -241,6 +241,27 @@ class SweepTest(SweepCase):
             self.assertEqual(code, 2, (repr(separator), out, err))
             self.assertIn("allow", err)
 
+    def test_allow_carriage_return_inside_a_line_cannot_sweep(self):
+        cr, lf = bytes([13]), bytes([10])
+        entry = PUBLIC_IP.encode()
+        bad = {
+            "a second entry": b"vendor default" + cr + entry + lf,
+            "after a comment": b"# note" + cr + entry + lf,
+            "before CRLF": entry + cr + cr + lf,
+            "at the end of the file": entry + cr,
+        }
+        for label, data in bad.items():
+            with self.subTest(label):
+                code, out, err = self.allow_sweep("dns " + PUBLIC_IP + "\n", data)
+                self.assertEqual((code, out), (2, ""), err)
+                self.assertIn("allow", err)
+                self.assertIn("carriage return", err)
+        # CRLF line endings stay valid.
+        code, out, err = self.allow_sweep(
+            "dns " + PUBLIC_IP + "\n", b"# note" + cr + lf + entry + cr + lf
+        )
+        self.assertEqual((code, out), (0, ""), err)
+
     def test_indented_comment_in_allow_file_cannot_sweep(self):
         code, out, err = self.allow_sweep(
             "dns " + PUBLIC_IP + "\n", ("  # note\n" + PUBLIC_IP + "\n").encode()
