@@ -1,8 +1,7 @@
 .DS_Store
 
 # Claude Code repo-local config is per-machine state (worktrees, scheduler locks,
-# settings.local.json). The Backlog.md guard that used to live here is now a global
-# PreToolUse hook in the agent config, so nothing under .claude/ is tracked.
+# settings.local.json), so nothing under .claude/ is tracked.
 .claude/
 
 # Repo-local lint toolchain installed by `just setup`.

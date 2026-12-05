@@ -42,7 +42,7 @@ visibility and plan, so a new repo is picked up with no edit here.
   rebase, review the individual commit messages as release input and use a concise merge message.
 - `delete_branch_on_merge` and `allow_update_branch` on.
 - Repository Projects, downloads and sponsorships off. Work is tracked on each owner's own
-  Project (or a repo's Backlog.md board until it migrates); the repo-level Projects tab is not used.
+  Project; the repo-level Projects tab is not used.
 - Wiki and discussions off, **unless they have content** (a wiki with pages, any discussion). The
   aligner never hides content; it reports that it kept the feature on.
 - Issues on everywhere. Rob kept them on for private repos too: Renovate's Dependency Dashboard
@@ -84,7 +84,7 @@ paused.
 No repo uses legacy branch protection, and none should.
 
 **`main`** targets the default branch, admin bypass `always` (so Rob can still push straight to
-main on a repo still on Backlog.md), deletion and force-push blocked. It is **gated** when `ci-success` has reported recently
+main on a repo with no LOOP.md or another tracker), deletion and force-push blocked. It is **gated** when `ci-success` has reported recently
 (default branch or a recent PR head) or the ruleset already requires other checks: then it also
 requires a PR (0 approvals, merge, squash or rebase) and the `ci-success` check (GitHub Actions app,
 non-strict; the check is bound to the GitHub Actions app, so no other app or commit status can
@@ -126,11 +126,11 @@ jobs from the heavy workflow. Until the next aligner run after the check first r
 check runs on every pull request but is not yet required.
 
 **Tracker repos are the exception.** A repo whose `LOOP.md` on the default branch declares
-`tracker: github` lands its people's and agents' changes by pull request. The writers listed for it
+`tracker: github`, or has no `tracker:` key (which means github), lands its people's and agents' changes by pull request. The writers listed for it
 in `tracker_bypass_allow` below (machine writers, and the admin role only where explicitly flagged)
 are the sanctioned direct pushers; any other bypass actor
 already on its rulesets keeps working until a human removes it, and is reported (below)
-(`landing: pr` alone does not count: those repos still push board-only commits straight to main). There the aligner adds no admin bypass and removes the standard's own one from every
+A repo with no `LOOP.md` is not a tracker repo. There the aligner adds no admin bypass and removes the standard's own one from every
 default-branch ruleset, except as `tracker_bypass_allow_admin` below allows for a flagged repo. Any other bypass actor is left in place and reported as `tracker-bypass`
 for a human to decide. The admin role then goes back on at `pull_request` only (below), so a pull
 request can still be merged past a failing check. The key is read the way agent-docs `loop-lint` reads them (opening
@@ -246,11 +246,7 @@ A repo that is not yet `tracker: github` is listed in advance: until then the st
 (`always`) already lets the admin push, and the entry keeps that working after the cutover. Adding a
 repo means an entry in both keys and a line in that repo's `AGENTS.md`.
 
-**Migration window.** Moving a repo to `tracker: github` is two steps: the migration removes the
-admin bypass (or adds a no-bypass pull-request ruleset), then `LOOP.md` declares `tracker: github`.
-In between the aligner still treats the repo as a Backlog repo, so a run may re-add the admin bypass
-to a ruleset named `main` (or the repo's only default-branch ruleset). That is expected; land the
-`LOOP.md` change promptly. After cutover the next run narrows the admin bypass to pull requests only
+**Admin bypass on a tracker repo.** The aligner narrows the admin bypass to pull requests only
 (`tracker_bypass_actors`) and, for a listed repo, adds the allowed actors. On a repo in `tracker_bypass_allow_admin` the admin bypass is instead
 kept or added on rulesets the listed actors go on and kept as found on a conflict ruleset; it is
 removed from history-only rulesets and from rulesets with no rules at all.

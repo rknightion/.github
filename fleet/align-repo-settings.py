@@ -14,11 +14,10 @@ Safety rules, each one a way this could otherwise break the fleet:
 - Rulesets are reconciled as a floor: required rules, checks and bypass actors
   are added, never removed. Per-repo extras (a second required check, an
   Integration bypass, linear history) survive.
-- The one exception: a repo whose LOOP.md declares `tracker: github` lands
-  people's and agents' changes by pull request. There the standard's own
-  bypass actors are removed from every default-branch ruleset, and any other
-  bypass actor is reported, not removed. `landing: pr` alone does not count:
-  such a repo still pushes board-only commits straight to main.
+- The one exception: a repo with a LOOP.md whose `tracker:` key is `github`
+  (or absent, which means github) lands people's and agents' changes by pull
+  request. There the standard's own bypass actors are removed from every
+  default-branch ruleset, and any other bypass actor is reported, not removed.
 - `tracker_bypass_actors` (the admin role, bypass_mode pull_request only) goes
   back on every tracker ruleset a merge can hit, so an admin can still merge
   a pull request past a failing or stuck check but can never push to main.
@@ -512,8 +511,8 @@ def loopmd_keys(text: str | None) -> dict[str, str]:
 
 
 def loopmd_tracker(text: str | None) -> str:
-    """The `tracker:` key of a LOOP.md, `backlog` when absent."""
-    return loopmd_keys(text).get("tracker", "backlog")
+    """The `tracker:` key of a LOOP.md, `github` when absent."""
+    return loopmd_keys(text).get("tracker", "github")
 
 
 def is_standard_bypass(actor: dict, std: dict) -> bool:
@@ -1947,7 +1946,7 @@ class Aligner:
         return "ci" if add_ci else ("other" if gated else "none")
 
     def is_tracker_repo(self, full: str) -> bool:
-        """LOOP.md on the default branch declares `tracker: github`. An unreadable file raises,
+        """A LOOP.md on the default branch declares `tracker: github` or no `tracker:` key. No LOOP.md is not a tracker repo. An unreadable file raises,
         so the rulesets pass stops instead of putting a bypass back on a tracker repo."""
         status, body, _ = self.gh.call("GET", f"/repos/{full}/contents/LOOP.md")
         if status == 404:

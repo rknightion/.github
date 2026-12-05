@@ -98,10 +98,7 @@ jobs:
     timeout-minutes: 5
     if: always()
     needs: [changes, actionlint, zizmor, just, privacy-sweep]
-    # contents/pull-requests read: the folded backlog freeze step below lists the pull request's files.
-    permissions:
-      contents: read
-      pull-requests: read
+    permissions: {}
     steps:
       - name: Fail if any required job did not pass
         if: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
@@ -148,35 +145,5 @@ jobs:
             echo "privacy-sweep: ${PRIVACY_SWEEP}; it must be skipped off a pull request"
             exit 1
           fi
-      # The Backlog.md board is retired: issues are the queue. A pull request may delete files under
-      # backlog/ or move them out, never add or change one there. Folded in here from its own job
-      # (a 5 s job that cost a runner start); it still fails ci-success on any offending file. Reads the
-      # file list from the API, so no pull request code is checked out.
-      - name: Refuse additions and changes under backlog/
-        if: ${{ always() && github.event_name == 'pull_request' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
-        run: |
-          set -euo pipefail
-          if ! [[ "$PR_NUMBER" =~ ^[1-9][0-9]*$ && "$CHANGED_FILES" =~ ^[0-9]+$ ]]; then
-            echo "::error title=backlog freeze::the pull request number or file count is malformed"
-            exit 1
-          fi
-          # The pull request files API lists at most 3000 files; refuse rather than check part of a change.
-          if (( CHANGED_FILES > 3000 )); then
-            echo "::error title=backlog freeze::${CHANGED_FILES} changed files is more than the API lists; split the pull request"
-            exit 1
-          fi
-          offending="$(gh api --paginate "repos/${REPO}/pulls/${PR_NUMBER}/files?per_page=100" \
-            --jq '.[] | select(.status != "removed") | select(.filename | startswith("backlog/")) | "\(.status) \(.filename | @json)"')"
-          if [[ -n "$offending" ]]; then
-            echo "::error title=backlog freeze::this pull request adds or changes files under backlog/; the board is retired, so file the work as an issue"
-            printf '  %s\n' "$offending"
-            exit 1
-          fi
-          echo "No file under backlog/ is added or changed."
       - name: All required jobs passed
         run: echo "ci-success — ${{ join(needs.*.result, ', ') }}"
