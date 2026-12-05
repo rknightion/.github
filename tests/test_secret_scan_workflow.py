@@ -152,10 +152,23 @@ class SecretScanStructureTest(unittest.TestCase):
 
     def test_inputs_match_contract(self):
         text = WORKFLOW.read_text()
-        for key in ("runs-on:", "config_path:", "trufflehog_verify:"):
+        for key in (
+            "runs-on:",
+            "config_path:",
+            "trufflehog_verify:",
+            "trufflehog_exclude_detectors:",
+        ):
             self.assertIn(f"      {key}", text)
         self.assertIn('default: ".betterleaks.toml"', text)
         self.assertIn("default: true", text)
+        self.assertRegex(text, r"trufflehog_exclude_detectors:[\s\S]*?default:\s*(?:''|\"\")")
+
+        th_block = step_by_name("trufflehog", "Run TruffleHog scan")
+        self.assertEqual(
+            step_env(th_block).get("TRUFFLEHOG_EXCLUDE_DETECTORS"),
+            "${{ inputs.trufflehog_exclude_detectors }}",
+        )
+        self.assertNotIn("inputs.trufflehog_exclude_detectors", run_block(th_block))
 
     def test_checkouts_are_sha_pinned_full_depth_and_drop_credentials(self):
         for job_id in ("betterleaks", "trufflehog"):
@@ -820,7 +833,7 @@ class BetterleaksScanExecutionTest(unittest.TestCase):
 
 class TruffleHogScanExecutionTest(unittest.TestCase):
     def run_scan(
-        self, *, event_name: str, verify: str
+        self, *, event_name: str, verify: str, exclude_detectors: str = ""
     ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
         script = run_block(step_by_name("trufflehog", "Run TruffleHog scan"))
         with tempfile.TemporaryDirectory() as tmp:
@@ -841,6 +854,7 @@ class TruffleHogScanExecutionTest(unittest.TestCase):
                 "RUNNER_TEMP": str(runner_temp),
                 "EVENT_NAME": event_name,
                 "TRUFFLEHOG_VERIFY": verify,
+                "TRUFFLEHOG_EXCLUDE_DETECTORS": exclude_detectors,
                 "CALL_LOG": str(log_file),
             }
             result = subprocess.run(
@@ -894,6 +908,67 @@ class TruffleHogScanExecutionTest(unittest.TestCase):
                 ]
             ],
         )
+
+    def test_exclude_detectors_valid_values_append_flag(self):
+        for verify, exclude_detectors, expected_prefix in (
+            (
+                "true",
+                "URI",
+                [
+                    "git",
+                    "file://.",
+                    "--results=verified,unknown",
+                    "--fail",
+                    "--fail-on-scan-errors",
+                    "--no-update",
+                ],
+            ),
+            (
+                "false",
+                "URI,Box",
+                [
+                    "git",
+                    "file://.",
+                    "--no-verification",
+                    "--results=verified,unknown,unverified",
+                    "--fail",
+                    "--fail-on-scan-errors",
+                    "--no-update",
+                ],
+            ),
+        ):
+            with self.subTest(verify=verify, exclude_detectors=exclude_detectors):
+                res, calls = self.run_scan(
+                    event_name="pull_request",
+                    verify=verify,
+                    exclude_detectors=exclude_detectors,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertEqual(
+                    calls,
+                    [[*expected_prefix, f"--exclude-detectors={exclude_detectors}"]],
+                )
+
+    def test_exclude_detectors_malformed_values_are_rejected(self):
+        for bad in (
+            "URI;id",
+            "URI --no-fail",
+            ",URI",
+            "URI,",
+            "URI,,Box",
+            "URI Box",
+            "-URI",
+            "URI\n::warning::x",
+        ):
+            with self.subTest(exclude_detectors=bad):
+                res, calls = self.run_scan(
+                    event_name="pull_request",
+                    verify="true",
+                    exclude_detectors=bad,
+                )
+                self.assertEqual(res.returncode, 1)
+                self.assertIn("::error", res.stdout)
+                self.assertEqual(calls, [])
 
     def test_pull_request_target_is_refused(self):
         res, calls = self.run_scan(event_name="pull_request_target", verify="true")
