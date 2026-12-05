@@ -7,7 +7,7 @@
 # Each repository's own gate tools (golangci-lint, zizmor, ...) are installed by its
 # justfile on first use, at the versions it pins.
 ARG GRAFANA_BASE_IMAGE
-FROM ghcr.io/rknightion/assistant-sandbox-tools:main@sha256:c9dc45a0a6e97014abe082785b6553c5ab817c409e22b6ed23406ebdd4477dab AS tools
+FROM ghcr.io/rknightion/assistant-sandbox-tools:main@sha256:9b9aca47a2cf7f2bad221259b23c3d84e2c96bcaa23a49768f6ab1d055fc3893 AS tools
 
 FROM ${GRAFANA_BASE_IMAGE}
 # Unpinned on purpose: Alpine versions follow whichever release Grafana's base image uses, and pnpm
