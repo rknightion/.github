@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.42.5](https://github.com/rknightion/.github/compare/v1.42.4...v1.42.5) (2026-12-05)
+
+
+### Bug Fixes
+
+* **privacy:** reject lone carriage returns in allow.txt ([#530](https://github.com/rknightion/.github/issues/530)) ([df832f4](https://github.com/rknightion/.github/commit/df832f4f342f98aaa36197fda10c6f42055b6a51))
+
+
+### Build & CI
+
+* **deps:** update dependency astral-sh/uv to v0.13.13 ([#526](https://github.com/rknightion/.github/issues/526)) ([0bd8bd5](https://github.com/rknightion/.github/commit/0bd8bd5c58d19556dc930eeebe6f1fbcf096e8fc))
+
+
+### Miscellaneous
+
+* **deps:** update dependency ty to v1.2.0 ([#529](https://github.com/rknightion/.github/issues/529)) ([0d98df9](https://github.com/rknightion/.github/commit/0d98df985a03f192a6269b763e30e1e3c79a0b9e))
+* **orca:** add orca.yaml and .worktreeinclude for worktree setup ([#528](https://github.com/rknightion/.github/issues/528)) ([653dd4f](https://github.com/rknightion/.github/commit/653dd4fe0a92da5a55b2db00eb485ca0f17086cd))
+
 ## [1.42.4](https://github.com/rknightion/.github/compare/v1.42.3...v1.42.4) (2026-12-04)
 
 
