@@ -22,7 +22,6 @@ class PullRequestDiffTests(unittest.TestCase):
         self.git("config", "user.name", "Test")
         self.git("config", "user.email", "test@example.com")
         self.write("README.md", "Base")
-        self.write("backlog/task.md", "Frozen")
         self.write(".github/workflows/ci.yml", "name: CI")
         self.base = self.commit()
 
@@ -57,7 +56,7 @@ class PullRequestDiffTests(unittest.TestCase):
         self.git("switch", "pr")
         self.assertEqual(
             self.classify(base, head),
-            {"skip-zizmor": "true", "skip-actionlint": "false", "backlog": "frozen"},
+            {"skip-zizmor": "true", "skip-actionlint": "false"},
         )
 
     def test_deleted_workflow_cannot_become_docs_only_by_move(self):
@@ -65,7 +64,7 @@ class PullRequestDiffTests(unittest.TestCase):
         head = self.commit()
         self.assertEqual(
             self.classify(self.base, head),
-            {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "frozen"},
+            {"skip-zizmor": "false", "skip-actionlint": "false"},
         )
 
     def test_workflow_config_action_and_script_paths_select_lint(self):
@@ -133,24 +132,24 @@ class PullRequestDiffTests(unittest.TestCase):
                 result = self.classify(base, head)
                 self.assertEqual(
                     result,
-                    {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "frozen"},
+                    {"skip-zizmor": "false", "skip-actionlint": "false"},
                 )
 
-    def test_unreadable_zizmor_path_keeps_lint_and_backlog_proof(self):
+    def test_unreadable_zizmor_path_keeps_lint_proof(self):
         (self.tree / "docs").mkdir()
         with open(os.fsencode(self.tree / "docs") + b"/entry-\xff.md", "wb") as file:
             file.write(b"Guide\n")
         head = self.commit()
         self.assertEqual(
             self.classify(self.base, head),
-            {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "frozen"},
+            {"skip-zizmor": "false", "skip-actionlint": "false"},
         )
 
     def test_ignored_gitlink_changes_cannot_disappear_from_proof(self):
         for submodule, add_markdown in (
             ("vendor/project", True),
             ("docs/submodule.md", True),
-            ("backlog/project", False),
+            ("vendor/other", False),
         ):
             with self.subTest(submodule=submodule, add_markdown=add_markdown):
                 self.git("reset", "--hard", self.base)
@@ -170,41 +169,24 @@ class PullRequestDiffTests(unittest.TestCase):
                 self.assertIn(
                     ("M", submodule, False), metadata.changed_files(self.tree, base, head)
                 )
-                expected_backlog = "modified" if submodule.startswith("backlog/") else "frozen"
                 self.assertEqual(
                     self.classify(base, head),
-                    {
-                        "skip-zizmor": "false",
-                        "skip-actionlint": "false",
-                        "backlog": expected_backlog,
-                    },
+                    {"skip-zizmor": "false", "skip-actionlint": "false"},
                 )
-
-    def test_backlog_move_out_is_allowed(self):
-        self.git("mv", "backlog/task.md", "archived-task.md")
-        head = self.commit()
-        self.assertEqual(metadata.classify(self.tree, self.base, head)["backlog"], "frozen")
-
-    def test_backlog_add_modify_and_move_in_are_refused(self):
-        self.write("backlog/task.md", "Modified")
-        self.write("backlog/another.md", "Added")
-        self.git("mv", "README.md", "backlog/readme.md")
-        head = self.commit()
-        self.assertEqual(metadata.classify(self.tree, self.base, head)["backlog"], "modified")
 
     def test_unknown_or_empty_diff_runs_lint(self):
         cases = [
-            ("f" * 40, self.base, "unknown"),
-            (self.base, "f" * 40, "unknown"),
-            ("--help", self.base, "unknown"),
-            (self.base, "--help", "unknown"),
-            (self.base, self.base, "frozen"),
+            ("f" * 40, self.base),
+            (self.base, "f" * 40),
+            ("--help", self.base),
+            (self.base, "--help"),
+            (self.base, self.base),
         ]
-        for base, head, freeze in cases:
+        for base, head in cases:
             with self.subTest(base=base, head=head):
                 self.assertEqual(
                     self.classify(base, head),
-                    {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": freeze},
+                    {"skip-zizmor": "false", "skip-actionlint": "false"},
                 )
 
     def test_shallow_history_runs_lint_even_with_only_documentation_at_head(self):
@@ -220,7 +202,7 @@ class PullRequestDiffTests(unittest.TestCase):
                 zizmor_policy=".github/zizmor.yml",
                 actionlint_scope=True,
             ),
-            {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "unknown"},
+            {"skip-zizmor": "false", "skip-actionlint": "false"},
         )
 
     def test_actionlint_scope_skips_non_workflow_diffs_only_when_enabled(self):

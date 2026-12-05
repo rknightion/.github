@@ -1316,16 +1316,17 @@ class MetadataCheck(unittest.TestCase):
 class LoopMd(unittest.TestCase):
     def test_reads_the_opening_keys_only(self):
         self.assertEqual(align.loopmd_tracker(LOOPMD), "github")
-        self.assertEqual(align.loopmd_tracker("# Loop: x\ngate: just check\n"), "backlog")
-        self.assertEqual(align.loopmd_tracker(None), "backlog")
-        self.assertEqual(align.loopmd_tracker("# Loop: x\n## Notes\ntracker: github\n"), "backlog")
-        self.assertEqual(align.loopmd_tracker("# Loop: x\n```\ntracker: github\n```\n"), "backlog")
+        self.assertEqual(align.loopmd_tracker("# Loop: x\ngate: just check\n"), "github")
+        self.assertEqual(align.loopmd_tracker(None), "github")
+        self.assertEqual(align.loopmd_tracker("# Loop: x\n## Notes\ntracker: other\n"), "github")
+        self.assertEqual(align.loopmd_tracker("# Loop: x\n```\ntracker: other\n```\n"), "github")
+        # the first occurrence of a key wins
         self.assertEqual(
-            align.loopmd_tracker("# Loop: x\ntracker: backlog\ntracker: github\n"), "backlog"
+            align.loopmd_tracker("# Loop: x\ntracker: other\ntracker: github\n"), "other"
         )
         # a fence closes only on the marker that opened it (loop-lint numbered())
-        self.assertEqual(align.loopmd_tracker("# L\n```\n~~~\ntracker: github\n```\n"), "backlog")
-        self.assertEqual(align.loopmd_tracker("# L\n~~~\n```\n~~~\ntracker: github\n"), "github")
+        self.assertEqual(align.loopmd_tracker("# L\n```\n~~~\ntracker: other\n```\n"), "github")
+        self.assertEqual(align.loopmd_tracker("# L\n~~~\n```\n~~~\ntracker: other\n"), "other")
 
 
 class TrackerRulesets(WithoutTrackerPrBypass):
@@ -1373,7 +1374,7 @@ class TrackerRulesets(WithoutTrackerPrBypass):
         self.assertEqual(put["bypass_actors"], [APP])
         self.assertEqual([f["kind"] for f in al.findings], ["tracker-bypass"])
 
-    def test_backlog_repo_never_adds_bypass_to_a_second_gate(self):
+    def test_repo_without_loopmd_never_adds_bypass_to_a_second_gate(self):
         # Migration step 3 made a no-bypass PR ruleset before LOOP.md flips: it must stay no-bypass.
         gh = FakeGH([base_main(), tracker_gate()])  # no LOOP.md
         _al, gate = self.run_rulesets(gh)
@@ -1392,14 +1393,18 @@ class TrackerRulesets(WithoutTrackerPrBypass):
         (put,) = [b for m, _p, b in gh.writes if m == "PUT"]
         self.assertEqual(put["bypass_actors"], [ADMIN])
 
-    def test_landing_pr_alone_keeps_the_bypass(
-        self,
-    ):  # board-only commits still go straight to main
+    def test_loopmd_without_a_tracker_key_is_a_tracker_repo(self):
         gh = FakeGH([tracker_gate()], loopmd="# Loop: x\nlanding: pr\n")
         al, _ = self.run_rulesets(gh)
         (put,) = [b for m, _p, b in gh.writes if m == "PUT"]
-        self.assertEqual(put["bypass_actors"], [ADMIN])
+        self.assertEqual(put["bypass_actors"], [])
         self.assertFalse([f for f in al.findings if f["kind"] == "tracker-bypass"])
+
+    def test_loopmd_naming_another_tracker_keeps_the_bypass(self):
+        gh = FakeGH([tracker_gate()], loopmd="# Loop: x\ntracker: other\n")
+        self.run_rulesets(gh)
+        (put,) = [b for m, _p, b in gh.writes if m == "PUT"]
+        self.assertEqual(put["bypass_actors"], [ADMIN])
 
     def test_two_gates_still_get_the_full_floor(self):
         a, b = tracker_gate(20), tracker_gate(30)
@@ -2041,7 +2046,8 @@ class FactoryAndAwsinfra(TrackerBypassFixture, WithoutTrackerPrBypass):
 
     def test_factory_before_cutover_is_untouched(self):
         gh = FakeGH(
-            [factory_main(), factory_integrity()], loopmd="# Loop: writer cutover\ntier: routine\n"
+            [factory_main(), factory_integrity()],
+            loopmd="# Loop: writer cutover\ntier: routine\ntracker: other\n",
         )
         self.run_rulesets(gh, FACTORY, std=factory_standard())
         self.assertEqual([w for w in gh.writes if w[0] in ("PUT", "POST")], [])
@@ -2206,7 +2212,7 @@ class TrackerPrBypass(TrackerBypassFixture, unittest.TestCase):
             align.reconcile_main_ruleset(None, False, STD, tracker=True, pr=pr)["bypass_actors"], []
         )
 
-    def test_backlog_repo_keeps_the_always_admin(self):
+    def test_repo_without_loopmd_keeps_the_always_admin(self):
         gh = FakeGH([tracker_gate(bypass=(ADMIN,))])  # no LOOP.md
         self.run_plain(gh)
         for _m, p, b in self.writes(gh):

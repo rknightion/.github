@@ -15,9 +15,10 @@ on:
         type: boolean
         default: false
       check-backlog:
-        description: Prevent additions and changes under the retired backlog/ path.
+        description: "Deprecated, no effect: the retired backlog/ freeze is gone. Still accepted so callers that pass it keep starting."
+        required: false
         type: boolean
-        default: true
+        default: false
       check-acceptance:
         description: Run the acceptance checker alongside the existing tracker-recognised check during evaluation.
         type: boolean
@@ -87,7 +88,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
-          ENABLED: ${{ inputs.check-backlog || inputs.check-acceptance || inputs.check-privacy || inputs.check-actionlint || inputs.check-zizmor }}
+          ENABLED: ${{ inputs.check-acceptance || inputs.check-privacy || inputs.check-actionlint || inputs.check-zizmor }}
         run: |
           if [[ "$EVENT_NAME" != pull_request ]]; then
             echo '::error title=PR metadata::call this workflow from a pull_request event'
@@ -122,17 +123,17 @@ jobs:
 
       - name: Checkout the pull request head
         id: head
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-backlog || inputs.check-acceptance || inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-acceptance || inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
-          fetch-depth: ${{ (inputs.check-backlog || inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) && '0' || '1' }}
+          fetch-depth: ${{ (inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) && '0' || '1' }}
           persist-credentials: false
 
       - name: Classify the complete pull request diff
         id: paths
-        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && (inputs.check-backlog || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
+        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && ((inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -144,17 +145,6 @@ jobs:
           if [[ "$CONSIDER_ZIZMOR_SKIP" == true ]]; then args+=(--zizmor-policy="$ZIZMOR_CONFIG"); fi
           if [[ "$CONSIDER_ACTIONLINT_SKIP" == true ]]; then args+=(--actionlint-scope); fi
           python3 -I judge/scripts/pr-metadata/metadata.py classify head "$BASE_SHA" "$HEAD_SHA" "${args[@]}"
-
-      - name: Verify backlog/ is frozen
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' && inputs.check-backlog }}
-        env:
-          BACKLOG: ${{ steps.paths.outputs.backlog }}
-        run: |
-          case "$BACKLOG" in
-            frozen) echo 'No file under backlog/ is added or changed.' ;;
-            modified) echo '::error title=Backlog freeze::this pull request adds or changes files under backlog/'; exit 1 ;;
-            *) echo '::error title=Backlog freeze::the complete pull request file list could not be proved'; exit 1 ;;
-          esac
 
       - name: Set up Node for acceptance evidence
         id: node

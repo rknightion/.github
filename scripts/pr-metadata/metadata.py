@@ -41,7 +41,7 @@ def changed_files(repository, base, head):
     if len(merge_bases) != 1 or not COMMIT.fullmatch(merge_bases[0]):
         raise ValueError("the PR does not have exactly one merge base")
     # Keep both sides of a move as separate paths. A workflow moved out of .github still
-    # needs lint, while a frozen file moved out of backlog/ is a permitted removal.
+    # needs lint.
     # Override .gitmodules and local config: ignoring a gitlink change can hide a lint input.
     diff = git(
         repository,
@@ -139,11 +139,8 @@ def classify(repository, base, head, *, zizmor_policy=None, actionlint_scope=Fal
         files = changed_files(repository, base, head)
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"Pull request file list unavailable. Running full lint. ({error})", file=sys.stderr)
-        return {"skip-zizmor": "false", "skip-actionlint": "false", "backlog": "unknown"}
+        return {"skip-zizmor": "false", "skip-actionlint": "false"}
 
-    offending = [name for status, name, _ in files if status != "D" and name.startswith("backlog/")]
-    for name in offending:
-        print(f"Frozen backlog path added or changed: {name!a}")
     # Custom policy paths can overlap the documentation paths, including after a rename.
     default_policy = zizmor_policy is not None and Path(zizmor_policy) == DEFAULT_ZIZMOR_CONFIG
     skip_zizmor = (
@@ -183,7 +180,6 @@ def classify(repository, base, head, *, zizmor_policy=None, actionlint_scope=Fal
     return {
         "skip-zizmor": str(skip_zizmor).lower(),
         "skip-actionlint": str(skip_actionlint).lower(),
-        "backlog": "modified" if offending else "frozen",
     }
 
 
