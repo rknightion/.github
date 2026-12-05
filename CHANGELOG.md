@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.44.1](https://github.com/rknightion/.github/compare/v1.44.0...v1.44.1) (2026-12-05)
+
+
+### Documentation
+
+* **python:** document avoiding exact == pins in [tool.uv] required-version ([#544](https://github.com/rknightion/.github/issues/544)) ([01d409b](https://github.com/rknightion/.github/commit/01d409b9fece409bf19b642f630f3cfd3b71b889))
+
 ## [1.44.0](https://github.com/rknightion/.github/compare/v1.43.0...v1.44.0) (2026-12-05)
 
 
