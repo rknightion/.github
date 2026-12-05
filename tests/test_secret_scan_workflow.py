@@ -22,6 +22,7 @@ from typing import TypedDict
 class BetterleaksCall(TypedDict):
     args: list[str]
     config: str | None
+    ignore: str | None
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -404,13 +405,18 @@ class BetterleaksScanExecutionTest(unittest.TestCase):
                 "from pathlib import Path\n"
                 "args = sys.argv[1:]\n"
                 "cfg_content = None\n"
+                "ign_content = None\n"
                 "for i, a in enumerate(args):\n"
                 "    if a == '--config' and i + 1 < len(args):\n"
                 "        cfg_content = Path(args[i + 1]).read_text()\n"
                 "    elif a.startswith('--config='):\n"
                 "        cfg_content = Path(a.split('=', 1)[1]).read_text()\n"
+                "    elif a == '--ignore-file' and i + 1 < len(args):\n"
+                "        ign_content = Path(args[i + 1]).read_text()\n"
+                "    elif a.startswith('--ignore-file='):\n"
+                "        ign_content = Path(a.split('=', 1)[1]).read_text()\n"
                 "with open(os.environ['CALL_LOG'], 'a') as fh:\n"
-                "    fh.write(json.dumps({'args': args, 'config': cfg_content}) + '\\n')\n"
+                "    fh.write(json.dumps({'args': args, 'config': cfg_content, 'ignore': ign_content}) + '\\n')\n"
                 "bad = os.environ.get('FAIL_CONFIG_SUBSTRING', '')\n"
                 "if bad and args[:2] == ['config', 'check'] and cfg_content and bad in cfg_content:\n"
                 "    sys.stderr.write('invalid config\\n')\n"
@@ -474,9 +480,10 @@ class BetterleaksScanExecutionTest(unittest.TestCase):
             self.assertEqual(scan_calls[0]["config"], "# base-config-marker\n")
             args = scan_calls[0]["args"]
             self.assertIn(f"--revision={base_sha}..{head_sha}", args)
-            self.assertIn("--include=commit-messages", args)
+            self.assertIn("--include=merges,commit-messages", args)
             self.assertIn("--redact", args)
             self.assertIn("--no-banner", args)
+            self.assertEqual(scan_calls[0]["ignore"], "")
 
     def test_pr_with_invalid_head_config_fails_even_when_base_config_is_valid(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -688,6 +695,127 @@ class BetterleaksScanExecutionTest(unittest.TestCase):
             self.assertEqual(len(calls), 1)
             self.assertEqual(calls[0]["args"][:1], ["git"])
             self.assertIsNone(calls[0]["config"])
+            self.assertEqual(calls[0]["ignore"], "")
+
+    def test_pr_reads_ignore_file_from_base_and_uses_empty_when_absent(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / "repo"
+            base_no_ignore = init_repo(repo)
+            (repo / ".betterleaksignore").write_text("head-fingerprint-1\n")
+            git(repo, "add", ".betterleaksignore")
+            git(repo, "commit", "-q", "-m", "pr adds ignore file")
+            head_adds_ignore = git(repo, "rev-parse", "HEAD")
+
+            res, calls = self.run_scan(
+                repo,
+                event_name="pull_request",
+                base_sha=base_no_ignore,
+                head_sha=head_adds_ignore,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            scan_calls = [c for c in calls if c["args"][:1] == ["git"]]
+            self.assertEqual(len(scan_calls), 1)
+            self.assertEqual(scan_calls[0]["ignore"], "")
+
+            # Now base has an ignore file and PR edits it to add another fingerprint.
+            (repo / ".betterleaksignore").write_text("base-fingerprint\n")
+            git(repo, "add", ".betterleaksignore")
+            git(repo, "commit", "-q", "-m", "base ignore file")
+            base_with_ignore = git(repo, "rev-parse", "HEAD")
+
+            (repo / ".betterleaksignore").write_text("base-fingerprint\nhead-sneak\n")
+            git(repo, "add", ".betterleaksignore")
+            git(repo, "commit", "-q", "-m", "pr loosens ignore file")
+            head_edits_ignore = git(repo, "rev-parse", "HEAD")
+
+            res, calls = self.run_scan(
+                repo,
+                event_name="pull_request",
+                base_sha=base_with_ignore,
+                head_sha=head_edits_ignore,
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            scan_calls = [c for c in calls if c["args"][:1] == ["git"]]
+            self.assertEqual(len(scan_calls), 1)
+            self.assertEqual(scan_calls[0]["ignore"], "base-fingerprint\n")
+
+            # On push, HEAD's ignore file is used explicitly.
+            res, calls = self.run_scan(repo, event_name="push", before_sha=base_with_ignore)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            scan_calls = [c for c in calls if c["args"][:1] == ["git"]]
+            self.assertEqual(scan_calls[0]["ignore"], "base-fingerprint\nhead-sneak\n")
+
+    def test_symlink_ignore_file_on_base_or_head_is_refused(self):
+        for where in ("base", "head"):
+            with self.subTest(where=where), tempfile.TemporaryDirectory() as directory:
+                repo = Path(directory) / "repo"
+                init_repo(repo)
+                (repo / "target.txt").write_text("fp\n")
+                git(repo, "add", "target.txt")
+                if where == "base":
+                    (repo / ".betterleaksignore").symlink_to("target.txt")
+                    git(repo, "add", ".betterleaksignore")
+                git(repo, "commit", "-q", "-m", "base")
+                base_sha = git(repo, "rev-parse", "HEAD")
+
+                if where == "head":
+                    (repo / ".betterleaksignore").symlink_to("target.txt")
+                    git(repo, "add", ".betterleaksignore")
+                else:
+                    (repo / ".betterleaksignore").unlink()
+                    (repo / ".betterleaksignore").write_text("fp\n")
+                    git(repo, "add", ".betterleaksignore")
+                git(repo, "commit", "-q", "-m", "head")
+                head_sha = git(repo, "rev-parse", "HEAD")
+
+                res, calls = self.run_scan(
+                    repo, event_name="pull_request", base_sha=base_sha, head_sha=head_sha
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("::error", res.stdout)
+                self.assertFalse([c for c in calls if c["args"][:1] == ["git"]])
+
+    def test_pr_merge_resolution_scans_merges(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repo = Path(directory) / "repo"
+            init_repo(repo)
+            (repo / "conflict.txt").write_text("base\n")
+            git(repo, "add", "conflict.txt")
+            git(repo, "commit", "-q", "-m", "base conflict file")
+
+            git(repo, "checkout", "-q", "-b", "pr")
+            (repo / "conflict.txt").write_text("pr-side\n")
+            git(repo, "add", "conflict.txt")
+            git(repo, "commit", "-q", "-m", "pr edit")
+
+            git(repo, "checkout", "-q", "main")
+            (repo / "conflict.txt").write_text("main-side\n")
+            git(repo, "add", "conflict.txt")
+            git(repo, "commit", "-q", "-m", "main edit")
+            base_sha = git(repo, "rev-parse", "HEAD")
+
+            git(repo, "checkout", "-q", "pr")
+            subprocess.run(
+                ["git", "merge", "-q", "--no-commit", "main"],
+                cwd=repo,
+                capture_output=True,
+                check=False,
+                stdin=subprocess.DEVNULL,
+            )
+            (repo / "conflict.txt").write_text("resolved-in-merge\n")
+            git(repo, "add", "conflict.txt")
+            git(repo, "commit", "-q", "-m", "resolve conflict")
+            head_sha = git(repo, "rev-parse", "HEAD")
+
+            res, calls = self.run_scan(
+                repo, event_name="pull_request", base_sha=base_sha, head_sha=head_sha
+            )
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            scan_calls = [c for c in calls if c["args"][:1] == ["git"]]
+            self.assertEqual(len(scan_calls), 1)
+            args = scan_calls[0]["args"]
+            self.assertIn("--include=merges,commit-messages", args)
+            self.assertIn(f"--revision={base_sha}..{head_sha}", args)
 
 
 class TruffleHogScanExecutionTest(unittest.TestCase):
@@ -737,7 +865,16 @@ class TruffleHogScanExecutionTest(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(
             calls,
-            [["git", "file://.", "--results=verified,unknown", "--fail", "--no-update"]],
+            [
+                [
+                    "git",
+                    "file://.",
+                    "--results=verified,unknown",
+                    "--fail",
+                    "--fail-on-scan-errors",
+                    "--no-update",
+                ]
+            ],
         )
 
     def test_verify_false_disables_verification_and_includes_unverified_results(self):
@@ -752,6 +889,7 @@ class TruffleHogScanExecutionTest(unittest.TestCase):
                     "--no-verification",
                     "--results=verified,unknown,unverified",
                     "--fail",
+                    "--fail-on-scan-errors",
                     "--no-update",
                 ]
             ],
