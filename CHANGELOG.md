@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.42.6](https://github.com/rknightion/.github/compare/v1.42.5...v1.42.6) (2026-12-05)
+
+
+### Miscellaneous
+
+* retire the Backlog freeze check and the aligner's Backlog default ([#533](https://github.com/rknightion/.github/issues/533)) ([4d70672](https://github.com/rknightion/.github/commit/4d70672d4592b5ccd82c27bc2b17c2e07a4f4722))
+
 ## [1.42.5](https://github.com/rknightion/.github/compare/v1.42.4...v1.42.5) (2026-12-05)
 
 
