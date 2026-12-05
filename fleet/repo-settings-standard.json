@@ -312,7 +312,6 @@
       "extractions/setup-crate@*",
       "extractions/setup-just@*",
       "frenck/action-addon-linter@*",
-      "gitleaks/gitleaks-action@*",
       "golangci/golangci-lint-action@*",
       "googleapis/release-please-action@*",
       "goreleaser/goreleaser-action@*",
