@@ -108,7 +108,10 @@ with the hub release commit and version.
 
 `setup-uv` installs uv on `PATH`; it does not choose a Python version or sync the project.
 Its optional `uv-version` input takes an exact `X.Y.Z` pin. Prefer its hub-owned default
-(`0.13.12` at adoption). The action delegates caching of uv downloads to upstream in automatic
+(`0.13.12` at adoption). Keep exact `X.Y.Z` uv pins in CI (`setup-uv`) only; never set
+`required-version = "==X.Y.Z"` in `[tool.uv]` inside `pyproject.toml`, because Homebrew patch
+updates break local checks and git hooks. Omit `required-version` or use a minor range such as
+`">=0.13.6,<0.14"`. The action delegates caching of uv downloads to upstream in automatic
 mode, keyed by `uv.lock`, not by the virtual environment. GitHub-hosted PR and branch-push jobs
 cache by default. Do not call it after checking out untrusted code in a privileged job.
 
