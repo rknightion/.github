@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.43.0](https://github.com/rknightion/.github/compare/v1.42.6...v1.43.0) (2026-12-05)
+
+
+### Features
+
+* add reusable secret-scan workflow ([#535](https://github.com/rknightion/.github/issues/535)) ([37f5999](https://github.com/rknightion/.github/commit/37f59996481ddf71715b3c9f0dddd01bd286447c))
+
 ## [1.42.6](https://github.com/rknightion/.github/compare/v1.42.5...v1.42.6) (2026-12-05)
 
 
