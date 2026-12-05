@@ -750,8 +750,10 @@ class Allowlist(unittest.TestCase):
             self.assertTrue(align.action_allowed(uses, self.allow), uses)
 
     def test_not_allowed(self):
+        self.assertNotIn("gitleaks/gitleaks-action@*", self.allow["patterns_allowed"])
         for uses in (
             f"tj-actions/changed-files@{SHA}",  # deliberately blocked
+            f"gitleaks/gitleaks-action@{SHA}",  # retired; migrated to secret-scan.yml
             f"home-assistant/actions/other@{SHA}",  # only the listed subpaths
             f"rknightion/gcx/something@{SHA}",  # own owner, but not the .github hub
             "docker://alpine:3",
