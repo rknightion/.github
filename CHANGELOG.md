@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.44.0](https://github.com/rknightion/.github/compare/v1.43.0...v1.44.0) (2026-12-05)
+
+
+### Features
+
+* support trufflehog_exclude_detectors in secret-scan workflow ([#539](https://github.com/rknightion/.github/issues/539)) ([c03472e](https://github.com/rknightion/.github/commit/c03472e3ed110c20c4c4bb122264c7ccd72aadf3))
+
 ## [1.43.0](https://github.com/rknightion/.github/compare/v1.42.6...v1.43.0) (2026-12-05)
 
 
