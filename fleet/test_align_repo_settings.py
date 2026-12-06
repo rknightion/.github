@@ -2763,9 +2763,15 @@ class TransientServerError(unittest.TestCase):
         import email.message
         import urllib.error
 
-        class Reply(io.BytesIO):
+        class Reply:
             status = 200
             headers: ClassVar[dict] = {}
+
+            def __init__(self, data: bytes):
+                self.data = data
+
+            def read(self) -> bytes:
+                return self.data
 
             def __enter__(self):
                 return self
