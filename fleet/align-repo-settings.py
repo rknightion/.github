@@ -127,7 +127,9 @@ class GitHub:
                 except json.JSONDecodeError:
                     parsed = txt
                 limited = e.code == 429 or (e.code == 403 and "rate limit" in txt.lower())
-                if (limited or e.code in (502, 503, 504)) and attempt + 1 < attempts:
+                # GitHub answers a passing fault with 500 as well as 502-504; a destructive write
+                # opts out of every retry with retry=False.
+                if (limited or e.code in (500, 502, 503, 504)) and attempt + 1 < attempts:
                     time.sleep(int(e.headers.get("Retry-After") or 0) or 2 ** (attempt + 2))
                     continue
                 return e.code, parsed, e.headers
@@ -1038,6 +1040,10 @@ def finding_key(f: dict) -> str:
     return f"{f['scope']}|{f['kind']}|{f['detail']}"
 
 
+def ignored_security_detail(key: str, status: str) -> str:
+    return f"{key}: GitHub accepted but did not apply '{status}'"
+
+
 # ---------------------------------------------------------------- aligner
 
 
@@ -1056,6 +1062,7 @@ class Aligner:
         blob_cache: dict | None = None,
         *,
         migrate_labels: bool = False,
+        known_findings: set[str] | None = None,
     ):
         validate_standard(std)
         self.gh, self.std, self.sweep = gh, std, sweep
@@ -1066,6 +1073,8 @@ class Aligner:
         self._org_actions: dict[str, dict] = {}
         self.changes, self.findings, self.errors = [], [], []
         self.reclaimed = {"caches": 0, "bytes": 0}
+        # finding_key()s of the last full run: a security setting GitHub ignored then is not re-sent.
+        self.known_findings = known_findings or set()
 
     # -- bookkeeping
     def change(self, scope: str, area: str, detail: str):
@@ -1738,6 +1747,15 @@ class Aligner:
             for k, v in sec["security_and_analysis"].items()
             if (cur.get(k) or {}).get("status") != v
         }
+        # GitHub ignored these last run (a licence the account lacks): sending them again only
+        # risks a failed write. Report them again so they stay known; removing the finding from
+        # findings-seen.json makes the next run try once more.
+        for k in list(diff):
+            detail = ignored_security_detail(k, diff[k]["status"])
+            key = finding_key({"scope": full, "kind": "security-unavailable", "detail": detail})
+            if key in self.known_findings:
+                self.finding(full, "security-unavailable", detail)
+                del diff[k]
         if diff:
             try:
                 self.gh.write("PATCH", f"/repos/{full}", {"security_and_analysis": diff})
@@ -1755,7 +1773,7 @@ class Aligner:
                         self.finding(
                             full,
                             "security-unavailable",
-                            f"{k}: GitHub accepted but did not apply '{diff[k]['status']}'",
+                            ignored_security_detail(k, diff[k]["status"]),
                         )
                         del diff[k]
             for k, v in diff.items():
@@ -2387,6 +2405,12 @@ def main() -> int:
             blob_cache = json.load(fh)
     except OSError, json.JSONDecodeError:
         blob_cache = {}
+    seen_path = os.path.join(args.state_dir, "findings-seen.json")
+    try:
+        with open(seen_path) as fh:
+            seen = set(json.load(fh))
+    except OSError, json.JSONDecodeError:
+        seen = set()
 
     owners = args.owner or list(std["owners"])
     if args.repo:
@@ -2402,6 +2426,7 @@ def main() -> int:
             sweep=not args.no_cache_sweep,
             blob_cache=blob_cache,
             migrate_labels=args.migrate_labels,
+            known_findings=seen,
         )
         kind = std["owners"][o]["kind"]
         plans = {}
@@ -2465,12 +2490,6 @@ def main() -> int:
 
     # Findings persist until fixed; only report the ones not seen last run, so a scheduled caller
     # can stay quiet when nothing is new. Scoped runs (--owner/--repo) and dry runs never update it.
-    seen_path = os.path.join(args.state_dir, "findings-seen.json")
-    try:
-        with open(seen_path) as fh:
-            seen = set(json.load(fh))
-    except OSError, json.JSONDecodeError:
-        seen = set()
     keys = {finding_key(f): f for f in findings}
     new_findings = [f for k, f in sorted(keys.items()) if k not in seen]
     if not args.dry_run and not args.owner and not args.repo:
