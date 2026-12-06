@@ -314,7 +314,9 @@ under immutability.
 
 Public repos (all free): secret scanning and push protection on; non-provider patterns requested but
 **not available here**: GitHub returns 200 to the PATCH and leaves it disabled (verified 2026-09-26), so
-the aligner reads it back and reports `security-unavailable` once instead of re-applying it; Dependabot
+the aligner reads it back and reports `security-unavailable`. A later full run finds that finding in
+`findings-seen.json` and reports it again without sending the PATCH (each no-op write could fail the run);
+delete its line there to make the next run try once more. Dependabot
 alerts on (Renovate's `vulnerabilityAlerts` reads them); Dependabot security updates off (Renovate
 raises the PRs); private vulnerability reporting on. Validity checks need a paid licence and stay
 off. Code scanning is the `codeql.yml` reusable, so default setup stays off.

@@ -2694,5 +2694,108 @@ class CacheSweep(unittest.TestCase):
         )
 
 
+class SecurityGH:
+    """The calls align_security makes, for one repository whose security settings GitHub ignores."""
+
+    def __init__(self, after):
+        self.writes, self.after, self.dry_run = [], after, False
+
+    def write(self, method, path, body=None, ok=None, *, retry=True):
+        self.writes.append((method, path, copy.deepcopy(body)))  # the caller edits its dict after
+
+    def get(self, path, ok=(200,)):
+        if path.endswith("/automated-security-fixes"):
+            return 200, {"enabled": False}
+        return 200, {"security_and_analysis": self.after}
+
+    def call(self, method, path, body=None, raw_url=None):
+        return 204, None, {}  # vulnerability alerts already on
+
+
+class IgnoredSecuritySetting(unittest.TestCase):
+    FULL = "rknightion/example"
+    PROFILE: ClassVar[dict] = STD["profiles"]["oss"]
+    CURRENT: ClassVar[dict] = {
+        "secret_scanning": {"status": "enabled"},
+        "secret_scanning_push_protection": {"status": "enabled"},
+        "secret_scanning_non_provider_patterns": {"status": "disabled"},
+    }
+
+    def run_security(self, known):
+        gh = SecurityGH(self.CURRENT)
+        al = align.Aligner(gh, STD, sweep=False, known_findings=known)
+        al.align_security(
+            {"full_name": self.FULL, "security_and_analysis": self.CURRENT}, self.PROFILE
+        )
+        return gh, al
+
+    def test_first_ignored_write_is_reported(self):
+        gh, al = self.run_security(set())
+        self.assertEqual(
+            [w for w in gh.writes if w[0] == "PATCH"],
+            [
+                (
+                    "PATCH",
+                    f"/repos/{self.FULL}",
+                    {
+                        "security_and_analysis": {
+                            "secret_scanning_non_provider_patterns": {"status": "enabled"}
+                        }
+                    },
+                )
+            ],
+        )
+        self.assertFalse([c for c in al.changes if "non_provider" in c["detail"]])
+        self.assertEqual(len(al.findings), 1)
+        self.assertEqual(al.findings[0]["kind"], "security-unavailable")
+
+    def test_setting_ignored_last_run_is_not_sent_again(self):
+        _, first = self.run_security(set())
+        known = {align.finding_key(f) for f in first.findings}
+        gh, al = self.run_security(known)
+        self.assertEqual([w for w in gh.writes if w[0] == "PATCH"], [])
+        self.assertEqual(al.findings, first.findings)
+        self.assertEqual(al.errors, [])
+
+
+class TransientServerError(unittest.TestCase):
+    def test_500_is_retried_like_502(self):
+        import email.message
+        import urllib.error
+
+        class Reply:
+            status = 200
+            headers: ClassVar[dict] = {}
+
+            def __init__(self, data: bytes):
+                self.data = data
+
+            def read(self) -> bytes:
+                return self.data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        fault = urllib.error.HTTPError(
+            "https://api.github.com/repos/x/y",
+            500,
+            "fixture",
+            email.message.Message(),
+            io.BytesIO(b""),
+        )
+        gh = align.GitHub("synthetic", dry_run=False)
+        with (
+            patch.object(
+                align.urllib.request, "urlopen", side_effect=[fault, Reply(b'{"ok": true}')]
+            ) as request,
+            patch.object(align.time, "sleep"),
+        ):
+            self.assertEqual(gh.write("PATCH", "/repos/x/y", {"a": 1}), {"ok": True})
+        self.assertEqual(request.call_count, 2)
+
+
 if __name__ == "__main__":
     unittest.main()
