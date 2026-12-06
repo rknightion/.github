@@ -13,6 +13,7 @@ name: Container publish (reusable)
 #     HIGH/CRITICAL finding the caller has not accepted. Release candidates (-rc. tags) and edge
 #     builds scan linux/amd64 only and gate only on findings with a fix; their SARIF still
 #     carries the unfixed findings, so the Security tab does not close and reopen alerts.
+#     trivy-scan-all-platforms runs that light scan, SARIF upload and gate on every platform.
 # Callers trigger on push:main (edge) + release-please workflow_call (release) +
 # workflow_dispatch + merge_group (build-only gate). Concurrency cancels superseded
 # EDGE builds but never a release publish.
@@ -84,6 +85,10 @@ on:
         description: "Upload the Trivy SARIF to code scanning; set false on a private repository whose plan has no code scanning, the HIGH/CRITICAL gate still runs"
         type: boolean
         default: true
+      trivy-scan-all-platforms:
+        description: "Run the light Trivy scope (edge builds and release candidates) on every platform, not linux/amd64 only: each platform is scanned, uploads its SARIF and gates on fixable HIGH/CRITICAL findings. Full-scope builds already scan every platform."
+        type: boolean
+        default: false
       provenance:
         description: "Generate a GitHub build-provenance attestation (private repositories need a plan that allows attestations; cosign signing is unaffected)"
         type: boolean
@@ -304,7 +309,7 @@ jobs:
           echo "OCI revision ${revision}; licences ${licenses:-<none>}"
 
       - name: Install verified Trivy release
-        if: inputs.trivy && (env.IMAGE_SCAN_SCOPE == 'full' || matrix.platform == 'linux/amd64')
+        if: inputs.trivy && (env.IMAGE_SCAN_SCOPE == 'full' || inputs.trivy-scan-all-platforms || matrix.platform == 'linux/amd64')
         env:
           RUNNER_ARCH: ${{ runner.arch }}
         run: |
@@ -334,11 +339,12 @@ jobs:
           "$RUNNER_TEMP/trivy-bin/trivy" --version
           echo "$RUNNER_TEMP/trivy-bin" >> "$GITHUB_PATH"
 
-      # A light scope scans linux/amd64 only: both platforms build the same source, and a stable
-      # release still scans both before anything is published as latest.
+      # A light scope scans linux/amd64 only unless the caller sets trivy-scan-all-platforms: both
+      # platforms build the same source, and a stable release still scans both before anything is
+      # published as latest.
       - name: Run Trivy vulnerability scanner
         id: trivy
-        if: inputs.trivy && (env.IMAGE_SCAN_SCOPE == 'full' || matrix.platform == 'linux/amd64')
+        if: inputs.trivy && (env.IMAGE_SCAN_SCOPE == 'full' || inputs.trivy-scan-all-platforms || matrix.platform == 'linux/amd64')
         continue-on-error: true
         env:
           TRIVY_IGNORE_UNFIXED: ${{ inputs.trivy-ignore-unfixed }}

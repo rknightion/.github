@@ -93,8 +93,9 @@ For product repositories, `auto-rc` cuts no candidate when everything since the 
 last candidate for the same pending version unless a feat, fix or breaking commit landed since. A
 `workflow_dispatch` run skips both rules. `container-publish` gives release candidates (`-rc.` tags)
 and edge builds a light Trivy scope: linux/amd64 only, gating on fixable findings, with the SARIF
-still carrying the unfixed ones. Stable releases, pull requests and merge-queue builds keep the full
-scan on both platforms.
+still carrying the unfixed ones. A caller that sets `trivy-scan-all-platforms: true` gets that
+light scan, SARIF upload and gate on every platform. Stable releases, pull requests and merge-queue
+builds keep the full scan on both platforms.
 
 ## Task interface
 
