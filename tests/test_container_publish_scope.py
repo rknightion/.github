@@ -2,8 +2,9 @@
 
 Stable releases, pull requests and merge-queue builds keep the full scan on both platforms.
 Release candidates and edge builds scan linux/amd64 only and gate only on fixable findings,
-while their SARIF keeps the unfixed ones. The step conditions are read from the workflow and
-evaluated, so an edit to an `if:` is what these tests observe.
+while their SARIF keeps the unfixed ones. A caller that sets `trivy-scan-all-platforms` gets
+that light scan, SARIF upload and gate on every platform. The step conditions are read from the
+workflow and evaluated, so an edit to an `if:` is what these tests observe.
 """
 
 import re
@@ -50,6 +51,7 @@ if SCOPE_MATCH is None:
 SCOPE = SCOPE_MATCH.group(1)
 INSTALL = step("Install verified Trivy release")
 SCAN = step("Run Trivy vulnerability scanner")
+UPLOAD = step("Upload Trivy SARIF")
 LIGHT = step("Gate a release candidate or edge build on fixable findings")
 ENFORCE = step("Enforce Trivy security gate")
 PLATFORMS = ("linux/amd64", "linux/arm64")
@@ -77,9 +79,18 @@ class Scope(unittest.TestCase):
             with self.subTest(event=event, tag=tag):
                 self.assertEqual(scope(event, tag), expected)
 
-    def context(self, scope_value, platform, trivy=True, scan_outcome=None, light_outcome=None):
+    def context(
+        self,
+        scope_value,
+        platform,
+        trivy=True,
+        scan_outcome=None,
+        light_outcome=None,
+        all_platforms=False,
+    ):
         return {
             "inputs.trivy": trivy,
+            "inputs.trivy-scan-all-platforms": all_platforms,
             "env.IMAGE_SCAN_SCOPE": scope_value,
             "matrix.platform": platform,
             "steps.trivy.outcome": scan_outcome,
@@ -131,6 +142,81 @@ class Scope(unittest.TestCase):
                 ),
             )
         )
+
+    def test_all_platforms_input_is_an_opt_in_boolean(self):
+        match = re.search(
+            r"^      trivy-scan-all-platforms:\n((?:^        .*\n)+)", WORKFLOW, re.MULTILINE
+        )
+        if match is None:
+            self.fail("missing trivy-scan-all-platforms input")
+        self.assertEqual(field(match.group(1), "type"), "boolean")
+        self.assertEqual(field(match.group(1), "default"), "false")
+
+    def test_opt_in_light_scope_scans_uploads_and_gates_every_platform(self):
+        for platform in PLATFORMS:
+            with self.subTest(platform=platform):
+                ctx = self.context("light", platform, all_platforms=True)
+                self.assertTrue(self.runs(INSTALL, ctx))
+                self.assertTrue(self.runs(SCAN, ctx))
+                # Still the light scope: the SARIF scan does not fail on findings.
+                self.assertEqual(evaluate(field(SCAN, "exit-code", 10), ctx), "0")
+                self.assertTrue(
+                    self.runs(
+                        LIGHT,
+                        self.context("light", platform, scan_outcome="success", all_platforms=True),
+                    )
+                )
+                self.assertTrue(
+                    self.runs(
+                        ENFORCE,
+                        self.context(
+                            "light",
+                            platform,
+                            scan_outcome="success",
+                            light_outcome="failure",
+                            all_platforms=True,
+                        ),
+                    )
+                )
+                self.assertTrue(
+                    self.runs(
+                        ENFORCE,
+                        self.context(
+                            "light",
+                            platform,
+                            scan_outcome="failure",
+                            light_outcome="skipped",
+                            all_platforms=True,
+                        ),
+                    )
+                )
+
+    def test_sarif_upload_follows_the_scan_on_each_platform(self):
+        # The upload runs wherever the scan wrote this platform's SARIF, under a per-platform
+        # category, so it reaches arm64 whenever the scan does.
+        condition = field(UPLOAD, "if")
+        self.assertEqual(
+            condition,
+            "inputs.trivy && inputs.trivy-upload-sarif && "
+            "hashFiles(format('trivy-{0}.sarif', env.PLATFORM_PAIR)) != ''",
+        )
+        self.assertEqual(field(SCAN, "output", 10), "trivy-${{ env.PLATFORM_PAIR }}.sarif")
+        self.assertEqual(field(UPLOAD, "sarif_file", 10), field(SCAN, "output", 10))
+        self.assertIn("${{ env.PLATFORM_PAIR }}", field(UPLOAD, "category", 10))
+
+    def test_opt_in_leaves_the_full_scope_unchanged(self):
+        for platform in PLATFORMS:
+            with self.subTest(platform=platform):
+                ctx = self.context("full", platform, all_platforms=True)
+                self.assertTrue(self.runs(INSTALL, ctx))
+                self.assertTrue(self.runs(SCAN, ctx))
+                self.assertEqual(evaluate(field(SCAN, "exit-code", 10), ctx), "1")
+                self.assertFalse(
+                    self.runs(
+                        LIGHT,
+                        self.context("full", platform, scan_outcome="success", all_platforms=True),
+                    )
+                )
 
     def test_light_scope_writes_full_sarif_then_gates_on_fixable_findings(self):
         amd = self.context("light", "linux/amd64", scan_outcome="success")
@@ -184,15 +270,17 @@ class Scope(unittest.TestCase):
     def test_trivy_off_runs_nothing(self):
         for scope_value in ("full", "light"):
             for platform in PLATFORMS:
-                ctx = self.context(
-                    scope_value,
-                    platform,
-                    trivy=False,
-                    scan_outcome="skipped",
-                    light_outcome="skipped",
-                )
-                for text in (INSTALL, SCAN, LIGHT, ENFORCE):
-                    self.assertFalse(self.runs(text, ctx))
+                for all_platforms in (False, True):
+                    ctx = self.context(
+                        scope_value,
+                        platform,
+                        trivy=False,
+                        scan_outcome="skipped",
+                        light_outcome="skipped",
+                        all_platforms=all_platforms,
+                    )
+                    for text in (INSTALL, SCAN, LIGHT, ENFORCE):
+                        self.assertFalse(self.runs(text, ctx))
 
     def test_gate_order_and_publish_after_it(self):
         names = re.findall(r"(?m)^      - name: (.+)$", BUILD)
