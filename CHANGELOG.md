@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.45.1](https://github.com/rknightion/.github/compare/v1.45.0...v1.45.1) (2026-12-06)
+
+
+### Build & CI
+
+* **deps:** update dependency goreleaser/goreleaser to v2.20.5 ([#550](https://github.com/rknightion/.github/issues/550)) ([a29221e](https://github.com/rknightion/.github/commit/a29221e347d6c2d6fe05545de27bba35ac4a7d45))
+* **deps:** update dependency ubuntu to v26 ([#517](https://github.com/rknightion/.github/issues/517)) ([52ac253](https://github.com/rknightion/.github/commit/52ac253cd86372e521fadc374b6337f15be698c6))
+
 ## [1.45.0](https://github.com/rknightion/.github/compare/v1.44.0...v1.45.0) (2026-12-06)
 
 
