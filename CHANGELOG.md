@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.45.0](https://github.com/rknightion/.github/compare/v1.44.0...v1.45.0) (2026-12-06)
+
+
+### Features
+
+* **container-publish:** opt in to the light Trivy scan on every platform ([#547](https://github.com/rknightion/.github/issues/547)) ([c29e45b](https://github.com/rknightion/.github/commit/c29e45bf80175988e226d6871bc90175a7f87b5d))
+
+
+### Documentation
+
+* **python:** document avoiding exact == pins in [tool.uv] required-version ([#544](https://github.com/rknightion/.github/issues/544)) ([01d409b](https://github.com/rknightion/.github/commit/01d409b9fece409bf19b642f630f3cfd3b71b889))
+
 ## [1.44.0](https://github.com/rknightion/.github/compare/v1.43.0...v1.44.0) (2026-12-05)
 
 
