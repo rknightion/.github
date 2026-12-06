@@ -39,7 +39,7 @@ on:
         required: false
         type: string
         # renovate: datasource=github-releases depName=goreleaser/goreleaser
-        default: "v2.20.4"
+        default: "v2.20.5"
       goreleaser-args:
         description: "Args passed to goreleaser. Default builds+publishes; pass --skip=docker for binary-only."
         required: false
