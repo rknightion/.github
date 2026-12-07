@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.45.2](https://github.com/rknightion/.github/compare/v1.45.1...v1.45.2) (2026-12-07)
+
+
+### Build & CI
+
+* **deps:** update dependency helm/helm to v4.3.3 ([#556](https://github.com/rknightion/.github/issues/556)) ([dd6dfe0](https://github.com/rknightion/.github/commit/dd6dfe038cbdcc5ee21b33f6cc2272e38dddba36))
+
 ## [1.45.1](https://github.com/rknightion/.github/compare/v1.45.0...v1.45.1) (2026-12-06)
 
 
