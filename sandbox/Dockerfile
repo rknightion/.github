@@ -32,7 +32,7 @@ RUN set -eu; f="go${GO_VERSION}.linux-arm64.tar.gz"; \
     /opt/sandbox/go/bin/go version
 
 # renovate: datasource=github-releases depName=helm/helm
-ARG HELM_VERSION=v4.3.2
+ARG HELM_VERSION=v4.3.3
 RUN set -eu; f="helm-${HELM_VERSION}-linux-arm64.tar.gz"; \
     curl -fsSLo "$f" "https://get.helm.sh/$f"; \
     echo "$(curl -fsSL "https://get.helm.sh/$f.sha256sum" | cut -d' ' -f1)  $f" | sha256sum -c -; \
