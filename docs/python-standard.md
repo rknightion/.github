@@ -55,7 +55,7 @@ Ruff infers its target from `requires-python`; do not carry a lower tool or synt
   jobs use the Glue runtime; the fleet `rrsync-*` wrappers use their host's Python. Do not rewrite
   third-party vendored code to raise its floor.
 
-The base adds the `PGH` and `TID251` rules to Ruff's defaults and uses 100 columns. Keep every
+The base adds the `PGH`, `TID251`, `I`, `UP`, `B`, `C4`, `SIM` and `RUF` rules to Ruff's defaults and uses 100 columns. Keep every
 rule the project already passes: move a project's previous `select` to `extend-select`, not
 a new `select` that replaces the base. For project-owned extensionless Python, list each script
 or glob in Ruff's `extend-include` so check and format discover it. Pass those scripts to ty as

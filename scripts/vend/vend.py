@@ -18,6 +18,7 @@ Stdlib only, Python 3.15+. See vended/README.md for what lands in a repository.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import os
@@ -870,10 +871,8 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
             mode = stat.S_IMODE(src.stat().st_mode)
             data = render_skill_file(name, relf, src.read_bytes())
             guarded(plan_whole_file, rel, target, rel, data, mode, recorded, force, plan)
-            try:
+            with contextlib.suppress(UnicodeDecodeError):
                 vended_text[rel] = data.decode("utf-8")
-            except UnicodeDecodeError:
-                pass
         plan_link(target, name, plan)
 
     if entry.get("contributing", True):

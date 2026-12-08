@@ -414,9 +414,9 @@ class LabelReconciliation(unittest.TestCase):
     def test_unscoped_pass_prunes_only_unreferenced_nonstandard_labels(self):
         cfg = {
             "managed": [label(n) for n in ("area:api", "p1", "p2", "ready")],
-            "renames": {
-                name: "area:api" for name in ("component", "old api", "bot: waiting", "repo-only")
-            },
+            "renames": dict.fromkeys(
+                ("component", "old api", "bot: waiting", "repo-only"), "area:api"
+            ),
             "keep": ["BOT: *"],
             "repo_local": {"Example/Widget": ["REPO-ONLY"], "example/other": ["unused"]},
         }
@@ -1381,7 +1381,7 @@ class TrackerRulesets(WithoutTrackerPrBypass):
         gh = FakeGH([base_main(), tracker_gate()])  # no LOOP.md
         _al, gate = self.run_rulesets(gh)
         self.assertEqual(gate, "ci")  # the second ruleset's gate is seen, so auto-merge stays on
-        for m, p, b in gh.writes:
+        for _m, p, b in gh.writes:
             self.assertNotEqual(
                 p, "/repos/rknightion/x/rulesets/10"
             )  # the base ruleset is left alone
@@ -1600,7 +1600,7 @@ class TrackerBypassAllow(TrackerBypassFixture, WithoutTrackerPrBypass):
         gh = FakeGH([main, history_ruleset()], loopmd=LOOPMD)
         al, _ = self.run_rulesets(gh, LISTED, default_branch="trunk")
         put = self.puts_by_id(gh).get("10")
-        self.assertTrue(put is None or HISTORY_RULES <= rule_types(put))
+        self.assertTrue(put is None or rule_types(put) >= HISTORY_RULES)
         self.assertTrue(
             put is None or not any(align.same_actor(a, BROKER) for a in put["bypass_actors"])
         )
@@ -1801,7 +1801,7 @@ class TrackerBypassAllow(TrackerBypassFixture, WithoutTrackerPrBypass):
         self.assertNotIn("40", self.puts_by_id(gh))  # its rules and bypass untouched
         main_put = self.puts_by_id(gh).get("10")
         self.assertTrue(
-            main_put is None or HISTORY_RULES <= rule_types(main_put)
+            main_put is None or rule_types(main_put) >= HISTORY_RULES
         )  # nothing split onto it
         (f,) = [f for f in al.findings if f["kind"] == "tracker-history-ruleset"]
         self.assertIn("pull_request", f["detail"])

@@ -1852,7 +1852,7 @@ class Aligner:
         if not add_ci and full not in self.std["ungated_repos"]:
             add_ci = self.ci_success_reported(full)
         # A ruleset that already requires other checks is a working gate even without ci-success.
-        gated = add_ci or any(required_contexts(r) for r in [main] + live_others)
+        gated = add_ci or any(required_contexts(r) for r in [main, *live_others])
         if not add_ci and full not in self.std["ungated_repos"]:
             self.finding(
                 full,

@@ -180,7 +180,7 @@ class HubPinsOnly(unittest.TestCase):
             "status": "modified",
             "patch": "@@ -1 +1 @@\n-package a\n+package b",
         }
-        out = run(pins_only() + [code])
+        out = run([*pins_only(), code])
         self.assertEqual(out["hub_pins_only"], "false")
         self.assertEqual(out["app"], "true")
 
@@ -335,7 +335,8 @@ class ReleaseOnly(unittest.TestCase):
 
     def test_dependency_bump_in_a_version_file_is_not(self):
         # package.json is a version file, but this line moves a dependency.
-        files = load("release-please-chart.json") + [
+        files = [
+            *load("release-please-chart.json"),
             {
                 "filename": "package.json",
                 "status": "modified",
@@ -343,9 +344,9 @@ class ReleaseOnly(unittest.TestCase):
                     '@@ -3,3 +3,3 @@\n   "dependencies": {\n'
                     '-    "left-pad": "1.3.0"\n+    "left-pad": "1.4.0"\n   }'
                 ),
-            }
+            },
         ]
-        out = run(files, version_files=self.CHART + ["package.json"])
+        out = run(files, version_files=[*self.CHART, "package.json"])
         self.assertEqual(out["release_only"], "false")
         self.assertIn(
             "package.json is a JSON version file with no version field named",
@@ -384,12 +385,13 @@ class ReleaseOnly(unittest.TestCase):
         self.assertEqual(run(files)["release_only"], "false")
 
     def test_release_files_plus_code_is_not(self):
-        files = load("release-please-hub.json") + [
+        files = [
+            *load("release-please-hub.json"),
             {
                 "filename": "main.go",
                 "status": "modified",
                 "patch": "@@ -1 +1 @@\n-a\n+b",
-            }
+            },
         ]
         out = run(files)
         self.assertEqual(out["release_only"], "false")
@@ -410,8 +412,9 @@ class ReleaseVersionFieldsOnly(unittest.TestCase):
     """Only designated version fields may move, even to exactly the new version."""
 
     def hub_release_plus(self, name, patch):
-        return load("release-please-hub.json") + [
-            {"filename": name, "status": "modified", "patch": patch}
+        return [
+            *load("release-please-hub.json"),
+            {"filename": name, "status": "modified", "patch": patch},
         ]
 
     def test_dependency_bump_to_exactly_the_release_version_is_not(self):
@@ -584,7 +587,7 @@ class VendedOnly(unittest.TestCase):
     def test_an_unlisted_file_is_not(self):
         out = run(load("vend-sync.json"), vended=".vended.json")
         self.assertEqual(out["vended_only"], "false")
-        files = load("vend-sync.json") + [{"filename": "src/app.py", "status": "added"}]
+        files = [*load("vend-sync.json"), {"filename": "src/app.py", "status": "added"}]
         self.assertEqual(run(files, vended=VENDED)["vended_only"], "false")
 
     def test_a_rename_from_outside_the_vended_paths_is_not(self):
@@ -954,14 +957,15 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(out["docs_only"], "false")
 
     def test_json_version_file_is_read_at_the_merge_base_and_head(self):
-        files = load("release-please-hub.json") + [
+        files = [
+            *load("release-please-hub.json"),
             {
                 "filename": "package.json",
                 "status": "modified",
                 "additions": 1,
                 "deletions": 1,
                 "patch": "@@ -1 +1 @@\n-x\n+y",
-            }
+            },
         ]
         body = '{"version": "%s", "dependencies": {"left-pad": "%s"}}'
         for dep, want in (("1.0.0", "true"), ("1.35.0", "false")):

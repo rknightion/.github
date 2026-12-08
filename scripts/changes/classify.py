@@ -290,7 +290,7 @@ def pin_only_patch(
     for removed, added, _ in blocks:
         if not removed or len(removed) != len(added):
             return None
-        for old, new in zip(removed, added):
+        for old, new in zip(removed, added, strict=True):
             old_key, new_key = pin_key(old), pin_key(new)
             if old_key is None or new_key is None or old_key != new_key:
                 return None
@@ -311,7 +311,7 @@ def version_only_patch(
     for removed, added, inside in blocks:
         if not removed or len(removed) != len(added):
             return None
-        for old, new, between in zip(removed, added, inside):
+        for old, new, between in zip(removed, added, inside, strict=True):
             found = VERSION_RE.findall(new)
             if not found or mask_versions(old) != mask_versions(new):
                 return None
