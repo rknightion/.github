@@ -14,11 +14,14 @@ import {
   acRowsOf,
   checkEvidence,
   citedPaths,
+  isAutomatedBotPull,
   isReleaseNotesOverflow,
+  isWorkflowOrActionPath,
   parseAcceptanceCriteria,
   parseClosesTargets,
   parseEvidenceLine,
   parseEvidenceTable,
+  parseReviewLine,
   parseTaskNone,
 } from "./ac-evidence-check.mjs";
 
@@ -86,6 +89,7 @@ The run summary keeps the retry-after.
 
 <!-- Closes #999 would close the wrong issue if this comment counted. -->
 ${closes}
+Review: none, test fixture
 
 ## Gate
 
@@ -262,7 +266,7 @@ test("a pull request with no Closes target is untouched until enforcement for ev
   const on = await checkEvidence({ ...base, body: none, enforceAll: true });
   assert.equal(on.applicable, true);
   bad(on, /Closes.*Task: none/);
-  ok(await checkEvidence({ ...base, body: "A doc fix.\n\nTask: none, documentation only\n", enforceAll: true }));
+  ok(await checkEvidence({ ...base, body: "A doc fix.\n\nTask: none, documentation only\nReview: none, documentation only\n", enforceAll: true }));
   bad(await checkEvidence({ ...base, body: "A doc fix.\n\nTask: none\n", enforceAll: true }), /reason/);
   // Closes still wins over Task: none.
   bad(await checkEvidence({ ...base, body: prBody("Closes #101\nTask: none, x", table()), enforceAll: true }), /empty|no rows/i);
@@ -329,15 +333,31 @@ async function run(env, { server } = {}) {
   const calls = [];
   const srv = createServer((req, res) => {
     calls.push({ url: req.url, auth: req.headers.authorization });
-    const [, , , , kind, number] = req.url.split("/");
+    const parsed = new URL(req.url, "http://127.0.0.1");
+    const [, , , , kind, number, sub] = parsed.pathname.split("/");
     const respond = (status, value) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     if (server?.[req.url]) return respond(...server[req.url]);
-    if (kind === "pulls") return respond(200, { number: Number(number), body: env.__body });
+    if (kind === "pulls" && sub === "files") {
+      const all = env.__files ?? [];
+      const perPage = Number(parsed.searchParams.get("per_page") ?? "100");
+      const page = Number(parsed.searchParams.get("page") ?? "1");
+      const start = (page - 1) * perPage;
+      return respond(200, all.slice(start, start + perPage));
+    }
+    if (kind === "pulls") {
+      return respond(200, {
+        number: Number(number),
+        body: env.__body,
+        user: env.__user ?? { login: "author", type: "User" },
+        head: { ref: env.__headRef ?? "feature" },
+        changed_files: env.__changedFiles ?? (env.__files ?? []).length,
+      });
+    }
     const issue = issues[`example-org/app#${number}`];
     return issue ? respond(200, issue) : respond(404, { message: "Not Found" });
   });
   await new Promise((done) => srv.listen(0, "127.0.0.1", done));
-  const { __body, ...rest } = env;
+  const { __body, __files, __user, __headRef, __changedFiles, ...rest } = env;
   const child = spawn(process.execPath, [tool], {
     env: { PATH: process.env.PATH, GITHUB_API_URL: `http://127.0.0.1:${srv.address().port}`, GITHUB_REPOSITORY: "example-org/app", GH_TOKEN: "synthetic-token", PR_NUMBER: "7", AC_EVIDENCE_ENFORCE_ALL_PRS: "false", ...rest },
     stdio: ["ignore", "pipe", "pipe"],
@@ -485,6 +505,7 @@ test("the vended pull request block, left untouched, closes nothing and is not e
   const block = repoFile("vended/pull-request-block.md");
   assert.deepEqual(parseClosesTargets(block, "example-org/app"), []);
   assert.equal(parseEvidenceLine(block), false);
+  assert.equal(parseReviewLine(block), false);
   assert.equal(parseTaskNone(block), false);
   // The comment offers the Evidence line, and the table is still there as the longer form.
   assert.match(block, /Evidence: <command and result>/);
@@ -492,10 +513,12 @@ test("the vended pull request block, left untouched, closes nothing and is not e
   const parsed = parseEvidenceTable(block);
   assert.deepEqual(parsed.errors, []);
   assert.equal(parsed.rows.length, 1);
-  // Closing an issue with the block untouched fails; with an Evidence line added it passes.
+  // Closing an issue with the block untouched fails; with an Evidence line and Review line added it passes.
   const untouched = await checkEvidence({ ...base, body: `${block}\nCloses #101\n` });
   assert.ok(untouched.errors.length > 0);
-  const withLine = await checkEvidence({ ...base, body: `${block}\nCloses #101\nEvidence: just check exit 0\n` });
+  const missingReview = await checkEvidence({ ...base, body: `${block}\nCloses #101\nEvidence: just check exit 0\n` });
+  bad(missingReview, /Review:/);
+  const withLine = await checkEvidence({ ...base, body: `${block}\nCloses #101\nEvidence: just check exit 0\nReview: none, test fixture\n` });
   assert.deepEqual(withLine.errors, []);
   // And an untouched block alone does not satisfy the enforce-all rule for a change that closes nothing.
   const none = await checkEvidence({ ...base, body: block, enforceAll: true });
@@ -655,13 +678,14 @@ test("a closing form names an issue in any owner, and the command refuses an iss
 
 // One evidence line is enough: a pull request that closes an issue passes with the table or with a line that starts
 // "Evidence:" and says something, and fails with neither.
-const lineBody = (closes, evidence) => `## What changed
+const lineBody = (closes, evidence, review = "Review: none, test fixture") => `## What changed
 
 The run summary keeps the retry-after.
 
 ${closes}
 
 ${evidence}
+${review}
 `;
 
 test("an Evidence line is read only at the start of a line, outside a comment, with text after it", () => {
@@ -710,5 +734,261 @@ test("an Evidence line changes nothing for a pull request that closes no issue",
   assert.equal(dormant.applicable, false);
   // With enforcement on, an Evidence line is not a Task: none line.
   bad(await checkEvidence({ ...base, body: "A doc fix.\n\nEvidence: just check exit 0\n", enforceAll: true }), /Task: none/);
-  ok(await checkEvidence({ ...base, body: "A doc fix.\n\nTask: none, documentation only\nEvidence: just check exit 0\n", enforceAll: true }));
+  ok(await checkEvidence({ ...base, body: "A doc fix.\n\nTask: none, documentation only\nReview: none, documentation only\nEvidence: just check exit 0\n", enforceAll: true }));
+});
+
+test("parseReviewLine accepts Review: none with a reason or a named reviewer, and rejects empty, bare none, placeholders and comments", () => {
+  for (const good of [
+    "Review: none, CI workflow YAML only",
+    "Review: none - docs only",
+    "Review: none: trivial rename",
+    "Review: none (typo fix)",
+    "Review: codex",
+    "Review: codex, touches public interface",
+    "Review: owner, security boundary",
+    "Review: fresh reviewer, checked head",
+    "  review: codex",
+    "Review: none, fixes <tag> handling",
+  ]) {
+    assert.equal(parseReviewLine(good), true, `expected valid: ${good}`);
+  }
+  for (const invalid of [
+    "",
+    "Review:",
+    "Review:   ",
+    "Review: none",
+    "Review: none   ",
+    "Review: none,",
+    "Review: none,   ",
+    "Review: none - ",
+    "Review: none:",
+    "Review: none, ---",
+    "Review: none, <why>",
+    "Review: <none or who>, <why>",
+    "Review: --",
+    "<!-- Review: codex -->",
+    "The Review: codex line goes here",
+  ]) {
+    assert.equal(parseReviewLine(invalid), false, `expected invalid: ${invalid}`);
+  }
+});
+
+test("isAutomatedBotPull recognises Bot accounts, [bot] logins, configured releaseAuthor and release-notes overflow", () => {
+  assert.equal(isAutomatedBotPull({ userType: "Bot", author: "custom-app" }, "example-org/app", "", ""), true);
+  assert.equal(isAutomatedBotPull({ author: "renovate[bot]", userType: "User" }, "example-org/app", "", ""), true);
+  assert.equal(isAutomatedBotPull({ author: "github-actions[bot]" }, "example-org/app", "", ""), true);
+  assert.equal(isAutomatedBotPull({ author: "rknightion-token-broker[bot]" }, "example-org/app", "", ""), true);
+  assert.equal(isAutomatedBotPull({ author: "release-app", userType: "User" }, "example-org/app", "release-app", ""), true);
+  assert.equal(isAutomatedBotPull(releasePull, "example-org/app", releaseAuthor, overflow), true);
+  assert.equal(isAutomatedBotPull({ author: "human-author", userType: "User" }, "example-org/app", releaseAuthor, ""), false);
+  assert.equal(isAutomatedBotPull({}, "example-org/app", "", ""), false);
+});
+
+test("applicable non-bot pull requests require a valid Review line, while automated bot pull requests are exempt", async () => {
+  // Missing Review fails on Closes + Evidence, Closes + table, and enforceAll + Task: none.
+  bad(await checkEvidence({ ...base, body: lineBody("Closes #101", "Evidence: just check exit 0", "") }), /Review:/);
+  bad(await checkEvidence({ ...base, body: prBody("Closes #101", table(...row101)).replace("Review: none, test fixture\n", "") }), /Review:/);
+  bad(await checkEvidence({ ...base, body: "A doc fix.\n\nTask: none, documentation only\n", enforceAll: true }), /Review:/);
+
+  // Bare Review: none (no reason) and commented-out Review: both fail.
+  bad(await checkEvidence({ ...base, body: lineBody("Closes #101", "Evidence: just check exit 0", "Review: none") }), /Review:/);
+  bad(await checkEvidence({ ...base, body: "A doc fix.\n\nTask: none, docs\nReview: none\n", enforceAll: true }), /Review:/);
+  bad(await checkEvidence({ ...base, body: lineBody("Closes #101", "Evidence: just check exit 0", "<!-- Review: codex -->") }), /Review:/);
+
+  // Valid Review forms pass on both Closes and enforceAll + Task: none.
+  for (const review of ["Review: none, CI workflow YAML only", "Review: codex", "Review: codex, touches public interface"]) {
+    ok(await checkEvidence({ ...base, body: lineBody("Closes #101", "Evidence: just check exit 0", review) }));
+    ok(await checkEvidence({ ...base, body: `A doc fix.\n\nTask: none, docs\n${review}\n`, enforceAll: true }));
+  }
+
+  // Automated bot PRs pass without a Review line.
+  for (const [label, pull, extra] of [
+    ["renovate[bot]", { author: "renovate[bot]", userType: "Bot" }, {}],
+    ["github-actions[bot]", { author: "github-actions[bot]" }, {}],
+    ["rknightion-token-broker[bot]", { author: "rknightion-token-broker[bot]" }, {}],
+    ["Bot userType", { author: "automation-app", userType: "Bot" }, {}],
+    ["configured releaseAuthor", { author: "custom-release-app", userType: "User" }, { releaseAuthor: "custom-release-app" }],
+  ]) {
+    const rTaskNone = await checkEvidence({
+      ...base,
+      body: "Automated update.\n\nTask: none, automated dependency bump\n",
+      enforceAll: true,
+      pull,
+      ...extra,
+    });
+    assert.deepEqual(rTaskNone.errors, [], `${label} Task: none: ${rTaskNone.errors.join("\n")}`);
+    const rCloses = await checkEvidence({
+      ...base,
+      body: lineBody("Closes #101", "Evidence: just check exit 0", ""),
+      pull,
+      ...extra,
+    });
+    assert.deepEqual(rCloses.errors, [], `${label} Closes: ${rCloses.errors.join("\n")}`);
+  }
+});
+
+test("isWorkflowOrActionPath matches .github/workflows/ and .github/actions/ only", () => {
+  for (const match of [
+    ".github/workflows/ci.yml",
+    ".github/workflows/sub/release.yaml",
+    ".github/actions/setup/action.yml",
+  ]) {
+    assert.equal(isWorkflowOrActionPath(match), true, match);
+  }
+  for (const nonMatch of [
+    ".github/actionlint.yml",
+    ".github/CODEOWNERS",
+    "docs/.github/workflows/ci.yml",
+    "workflows/ci.yml",
+    "src/app.js",
+    "",
+    null,
+  ]) {
+    assert.equal(isWorkflowOrActionPath(nonMatch), false, String(nonMatch));
+  }
+});
+
+test("pull requests touching .github/workflows/ or .github/actions/ cannot carry closing keywords", async () => {
+  bad(
+    await checkEvidence({
+      ...base,
+      body: lineBody("Closes #101", "Evidence: just check exit 0"),
+      getChangedFiles: async () => [".github/workflows/ci.yml"],
+    }),
+    /\.github\/workflows\/.*\.github\/actions\/.*Task: none/i,
+  );
+  bad(
+    await checkEvidence({
+      ...base,
+      body: lineBody("Fixes #101", "Evidence: just check exit 0"),
+      getChangedFiles: async () => [{ filename: ".github/actions/helper/action.yml" }],
+    }),
+    /\.github\/actions\/helper\/action\.yml/,
+  );
+  // Renaming a workflow or action out of .github/ still trips the guard via previous_filename.
+  bad(
+    await checkEvidence({
+      ...base,
+      body: lineBody("Resolves #101", "Evidence: just check exit 0"),
+      getChangedFiles: async () => [{ filename: "docs/retired.yml", previous_filename: ".github/workflows/old.yml" }],
+    }),
+    /\.github\/workflows\/old\.yml/,
+  );
+  // Ordinary changed files pass.
+  ok(
+    await checkEvidence({
+      ...base,
+      body: lineBody("Closes #101", "Evidence: just check exit 0"),
+      getChangedFiles: async () => [{ filename: "src/app.js" }, { filename: "docs/guide.md" }],
+    }),
+  );
+  // Non-closing workflow PRs pass and never call getChangedFiles.
+  let called = false;
+  ok(
+    await checkEvidence({
+      ...base,
+      body: "Workflow change.\n\nTask: none, workflow PR carries no closing keyword\nRefs #101\nReview: codex\n",
+      enforceAll: true,
+      getChangedFiles: async () => {
+        called = true;
+        return [".github/workflows/ci.yml"];
+      },
+    }),
+  );
+  assert.equal(called, false, "non-closing PR must not query changed files");
+
+  // Failing to read changed files on a closing PR fails closed.
+  bad(
+    await checkEvidence({
+      ...base,
+      body: lineBody("Closes #101", "Evidence: just check exit 0"),
+      getChangedFiles: async () => { throw new Error("API unavailable"); },
+    }),
+    /could not read changed files.*API unavailable/i,
+  );
+});
+
+test("CLI enforces Review line, Bot exemption, workflow-PR Closes ban and paginated files API fail-closed rules", async () => {
+  const env = { PR_HEAD_SHA: "a".repeat(40) };
+
+  // Missing Review fails on non-bot PR.
+  const noReview = await run({
+    ...env,
+    __body: lineBody("Closes #101", "Evidence: just check exit 0", ""),
+    __files: [{ filename: "src/app.js" }],
+  });
+  assert.equal(noReview.status, 1, noReview.out);
+  assert.match(noReview.out, /::error title=Acceptance evidence::.*Review:/);
+
+  // Bot user.type passes without Review.
+  const botPr = await run({
+    ...env,
+    __body: lineBody("Closes #101", "Evidence: just check exit 0", ""),
+    __user: { login: "automation-service", type: "Bot" },
+    __files: [{ filename: "src/app.js" }],
+  });
+  assert.equal(botPr.status, 0, botPr.out);
+
+  // Workflow file on closing PR fails.
+  const workflowPr = await run({
+    ...env,
+    __body: lineBody("Closes #101", "Evidence: just check exit 0"),
+    __files: [{ filename: ".github/workflows/pr-metadata.yml" }],
+  });
+  assert.equal(workflowPr.status, 1, workflowPr.out);
+  assert.match(workflowPr.out, /::error title=Acceptance evidence::.*\.github\/workflows\/pr-metadata\.yml/);
+
+  // Paginated files (> 100 files) reads page 2 and catches a workflow/action path on page 2.
+  const manyFiles = Array.from({ length: 104 }, (_, i) => ({ filename: `src/file-${i}.js` }));
+  manyFiles.push({ filename: ".github/actions/custom/action.yml" });
+  const paginated = await run({
+    ...env,
+    __body: lineBody("Closes #101", "Evidence: just check exit 0"),
+    __files: manyFiles,
+  });
+  assert.equal(paginated.status, 1, paginated.out);
+  assert.match(paginated.out, /\.github\/actions\/custom\/action\.yml/);
+  assert.ok(paginated.calls.some((c) => c.url.includes("page=2")), "must paginate to page 2");
+
+  // 3000+ changed files fails closed without making a partial assumption.
+  const tooMany = await run({
+    ...env,
+    __body: lineBody("Closes #101", "Evidence: just check exit 0"),
+    __changedFiles: 3000,
+    __files: [],
+  });
+  assert.equal(tooMany.status, 1, tooMany.out);
+  assert.match(tooMany.out, /3000/);
+
+  // Count mismatch between live.changed_files and files API fails closed.
+  const mismatch = await run({
+    ...env,
+    __body: lineBody("Closes #101", "Evidence: just check exit 0"),
+    __changedFiles: 5,
+    __files: [{ filename: "src/a.js" }, { filename: "src/b.js" }],
+  });
+  assert.equal(mismatch.status, 1, mismatch.out);
+  assert.match(mismatch.out, /expected 5.*returned 2/i);
+
+  // Files API HTTP error fails closed.
+  const filesError = await run(
+    {
+      ...env,
+      __body: lineBody("Closes #101", "Evidence: just check exit 0"),
+      __changedFiles: 1,
+    },
+    { server: { "/repos/example-org/app/pulls/7/files?per_page=100&page=1": [500, { message: "boom" }] } },
+  );
+  assert.equal(filesError.status, 1, filesError.out);
+  assert.match(filesError.out, /HTTP 500/);
+
+  // Non-closing PR makes zero /files API calls.
+  const taskNone = await run({
+    ...env,
+    AC_EVIDENCE_ENFORCE_ALL_PRS: "true",
+    __body: "Workflow change.\n\nTask: none, workflow PR\nRefs #101\nReview: codex\n",
+    __files: [{ filename: ".github/workflows/pr-metadata.yml" }],
+  });
+  assert.equal(taskNone.status, 0, taskNone.out);
+  assert.ok(!taskNone.calls.some((c) => c.url.includes("/files")), "non-closing PR must not call /files");
 });
