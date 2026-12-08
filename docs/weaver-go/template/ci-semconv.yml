@@ -1,0 +1,31 @@
+# CI check snippet for Go repositories using the shared Weaver template.
+#
+# Either add `just semconv-check </dev/null` to your existing Go build/test job
+# (after setup-go and setup-just on a Linux runner with Docker), or include this
+# standalone job and list it in your `ci-success` needs array.
+# Replace `<release-sha>` and `vX.Y.Z` with the pinned rknightion/.github release.
+
+jobs:
+  semconv:
+    name: semconv check
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up just
+        uses: rknightion/.github/.github/actions/setup-just@<release-sha> # vX.Y.Z
+
+      - name: Verify Weaver registry and generated semconv files
+        run: just semconv-check </dev/null

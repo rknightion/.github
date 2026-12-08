@@ -1,0 +1,32 @@
+groups:
+  - id: metric.myapp.job.runs
+    type: metric
+    metric_name: myapp.job.runs
+    stability: development
+    brief: "Background job runs by name and outcome."
+    instrument: counter
+    unit: "{run}"
+    attributes:
+      - ref: myapp.job.name
+        requirement_level: required
+      - ref: myapp.job.outcome
+        requirement_level: required
+  - id: metric.myapp.job.duration
+    type: metric
+    metric_name: myapp.job.duration
+    stability: development
+    brief: "Wall-clock duration of a background job run."
+    instrument: histogram
+    unit: "s"
+    attributes:
+      - ref: myapp.job.name
+        requirement_level: required
+      - ref: myapp.job.outcome
+        requirement_level: required
+  - id: metric.myapp.queue.depth
+    type: metric
+    metric_name: myapp.queue.depth
+    stability: development
+    brief: "Items currently queued for processing."
+    instrument: gauge
+    unit: "{item}"
