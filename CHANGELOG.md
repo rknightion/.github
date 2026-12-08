@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.45.3](https://github.com/rknightion/.github/compare/v1.45.2...v1.45.3) (2026-12-08)
+
+
+### Build & CI
+
+* **deps:** update dependency go to v1.27.5 ([#562](https://github.com/rknightion/.github/issues/562)) ([a274a08](https://github.com/rknightion/.github/commit/a274a08b3a544a97a31ca565b2fa751a94b68199))
+
+
+### Miscellaneous
+
+* **deps:** update dependency ty to v1.3.0 ([#558](https://github.com/rknightion/.github/issues/558)) ([b7362b0](https://github.com/rknightion/.github/commit/b7362b0969a610e0dd09f8b22862f28fa1680f0c))
+
 ## [1.45.2](https://github.com/rknightion/.github/compare/v1.45.1...v1.45.2) (2026-12-07)
 
 
