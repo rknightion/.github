@@ -53,8 +53,26 @@ with a Renovate regex annotation immediately above it:
 weaver_version := "v0.29.0@sha256:b54cbea7eab65797a68523244dfe91b075dcdca5da08138725c4380450b1f9ee"
 ```
 
-Renovate's default `just` or custom-regex docker manager updates the tag and digest together so
-local runs and CI always execute the exact same Weaver binary. Keep the digest pin intact; do not
+Renovate has no built-in `just` manager, so the annotation alone will not update the pin. Add this
+`customManagers` entry to the consumer repository's `renovate.json` so Renovate updates the tag
+and SHA-256 digest together:
+
+```json
+{
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track digest-pinned tool and container versions in justfile and semconv.just.",
+      "managerFilePatterns": ["/^(?:justfile|semconv\\.just)$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>[^\\s]+) depName=(?<depName>[^\\s]+)\\s*\\n[a-z_]+_version := \"(?<currentValue>[^\"@]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?\""
+      ]
+    }
+  ]
+}
+```
+
+Keep the digest pin intact so local runs and CI always execute the exact same Weaver binary; do not
 switch to a floating tag.
 
 ## Core Weaver commands

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -7,8 +8,10 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+RENOVATE_CONFIG_PATH = REPO_ROOT / "renovate.json"
 WEAVER_DIR = REPO_ROOT / "docs" / "weaver-go"
 TEMPLATE_DIR = WEAVER_DIR / "template"
 README_PATH = WEAVER_DIR / "README.md"
@@ -34,6 +37,68 @@ DIGEST_PIN_RE = re.compile(
     r"#\s*renovate:\s*datasource=docker\s+depName=otel/weaver\n"
     r'weaver_version\s*:=\s*"v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}"'
 )
+
+
+def _renovate_regex_to_python(pattern: str) -> re.Pattern[str]:
+    converted = re.sub(r"\(\?<([A-Za-z_][A-Za-z0-9_]*)>", r"(?P<\1>", pattern)
+    return re.compile(converted)
+
+
+def _renovate_file_pattern_matches(pattern: str, rel_path: str) -> bool:
+    if len(pattern) >= 2 and pattern.startswith("/") and pattern.endswith("/"):
+        return re.search(pattern[1:-1], rel_path) is not None
+    return pattern == rel_path
+
+
+def _assert_weaver_custom_manager(
+    test: unittest.TestCase,
+    managers: list[dict[str, Any]],
+    *,
+    expected_files: list[str],
+    semconv_just_text: str,
+    source_label: str,
+) -> None:
+    matching = [
+        m
+        for m in managers
+        if m.get("customType") == "regex"
+        and all(
+            any(
+                _renovate_file_pattern_matches(fp, rel_path)
+                for fp in m.get("managerFilePatterns", [])
+            )
+            for rel_path in expected_files
+        )
+    ]
+    test.assertTrue(
+        matching,
+        f"{source_label} must define a customManagers regex entry matching {expected_files}",
+    )
+    manager = matching[0]
+    test.assertNotIn(
+        "extractVersion",
+        manager,
+        f"{source_label} must not use unsupported extractVersion field",
+    )
+    match_strings = manager.get("matchStrings", [])
+    test.assertTrue(match_strings, f"{source_label} customManager must define matchStrings")
+
+    found: re.Match[str] | None = None
+    for raw_pattern in match_strings:
+        compiled = _renovate_regex_to_python(raw_pattern)
+        found = compiled.search(semconv_just_text)
+        if found is not None:
+            break
+    test.assertIsNotNone(
+        found,
+        f"{source_label} matchStrings did not match docs/weaver-go/template/semconv.just",
+    )
+    assert found is not None
+    groups = found.groupdict()
+    test.assertEqual(groups.get("datasource"), "docker")
+    test.assertEqual(groups.get("depName"), "otel/weaver")
+    test.assertEqual(groups.get("currentValue"), "v0.29.0")
+    test.assertRegex(groups.get("currentDigest", ""), r"^sha256:[0-9a-f]{64}$")
 
 
 def _run(
@@ -130,6 +195,37 @@ class WeaverTemplateStaticTests(unittest.TestCase):
             self.assertIn(token, readme, f"README must document {token!r}")
         self.assertNotIn("\u2014", readme, "README must not contain em dashes")
         self.assertNotIn("\u2013", readme, "README must not contain en dashes")
+
+    def test_renovate_custom_managers_match_semconv_just(self) -> None:
+        semconv_text = SEMCONV_JUST_PATH.read_text(encoding="utf-8")
+
+        repo_renovate = json.loads(RENOVATE_CONFIG_PATH.read_text(encoding="utf-8"))
+        _assert_weaver_custom_manager(
+            self,
+            repo_renovate.get("customManagers", []),
+            expected_files=["docs/weaver-go/template/semconv.just"],
+            semconv_just_text=semconv_text,
+            source_label="renovate.json",
+        )
+
+        readme = README_PATH.read_text(encoding="utf-8")
+        json_blocks = re.findall(r"```json\n(.*?)\n```", readme, flags=re.DOTALL)
+        self.assertTrue(
+            json_blocks,
+            "docs/weaver-go/README.md must include a JSON Renovate customManagers snippet",
+        )
+        snippet_managers: list[dict[str, Any]] = []
+        for block in json_blocks:
+            parsed = json.loads(block)
+            if isinstance(parsed, dict) and isinstance(parsed.get("customManagers"), list):
+                snippet_managers.extend(parsed["customManagers"])
+        _assert_weaver_custom_manager(
+            self,
+            snippet_managers,
+            expected_files=["justfile", "semconv.just"],
+            semconv_just_text=semconv_text,
+            source_label="docs/weaver-go/README.md JSON snippet",
+        )
 
 
 class WeaverTemplateEndToEndTests(unittest.TestCase):
