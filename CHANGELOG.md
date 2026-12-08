@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.46.0](https://github.com/rknightion/.github/compare/v1.45.3...v1.46.0) (2026-12-08)
+
+
+### Features
+
+* **pr-metadata:** enforce Review line, workflow Closes ban and opt-in repo hygiene ([#570](https://github.com/rknightion/.github/issues/570)) ([015d899](https://github.com/rknightion/.github/commit/015d899062ee339da1632ca79b665d3590790f13))
+
 ## [1.45.3](https://github.com/rknightion/.github/compare/v1.45.2...v1.45.3) (2026-12-08)
 
 
