@@ -64,7 +64,7 @@ def changed_files(repository, base, head):
     if items.pop() != b"" or len(items) % 2:
         raise ValueError("git returned a malformed file list")
     files = []
-    for header, name in zip(items[::2], items[1::2]):
+    for header, name in zip(items[::2], items[1::2], strict=True):
         old_mode, new_mode, _, _, status = header.split()
         if not old_mode.startswith(b":") or status not in (b"A", b"D", b"M", b"T") or not name:
             raise ValueError("git returned an unexpected file status or empty path")

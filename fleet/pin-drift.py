@@ -167,7 +167,8 @@ def summary(
                 f"**INCOMPLETE: {len(failures)} file(s) could not be read, "
                 "so this report may miss stale pins.**"
             ),
-        ] + lines[1:]
+            *lines[1:],
+        ]
         lines += ["", "| Repository | File | Status |", "| --- | --- | --- |"]
         lines += [
             f"| {x['repo']} | {x['path']} | unreadable (fetch failed: {x['status']}) |"

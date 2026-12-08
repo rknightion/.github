@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_skills
 
 DASH_EM = "—"
-DASH_EN = "–"
+DASH_EN = "\u2013"
 MIT_TEXT = "MIT License\n\nCopyright (c) 2026 Example\n\nPermission is hereby granted, free of charge, ...\n"
 APACHE_TEXT = "                                 Apache License\n                           Version 2.0, January 2004\n"
 LICENSE_TEXTS = {

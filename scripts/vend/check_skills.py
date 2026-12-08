@@ -90,7 +90,7 @@ LICENSE_MARKERS = {
     "Apache-2.0": ("Apache License", "Version 2.0"),
 }
 EXTRA_TERMS_ENV = "VENDED_EXTRA_TERMS_FILE"
-DASHES = {"–": "en dash", "—": "em dash"}
+DASHES = {"\u2013": "en dash", "—": "em dash"}
 
 
 def extra_terms() -> tuple[str, ...]:
