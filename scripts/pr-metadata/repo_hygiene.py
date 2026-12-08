@@ -90,6 +90,7 @@ def _check_markdown_dashes(
         repository,
         "diff",
         "-U0",
+        "--text",
         "--no-renames",
         "--ignore-submodules=none",
         "--no-ext-diff",

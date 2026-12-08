@@ -206,6 +206,20 @@ class RepoHygieneTests(unittest.TestCase):
         self.assertEqual(len(violations), 1, violations)
         self.assertIn("docs/linked.md:2:", violations[0])
 
+    def test_gitattributes_no_diff_and_nul_bytes_cannot_bypass_markdown_dash_check(self):
+        self.write(".gitattributes", "*.md -diff\n")
+        self.write("docs/attributed.md", "Clean line\nAdded em \u2014 dash\n")
+        (self.tree / "docs/with-nul.md").write_bytes(
+            b"Header\x00byte\nAdded en \xe2\x80\x93 dash\n"
+        )
+        head = self.commit("gitattributes and nul bypass attempt")
+
+        violations = self.module.check_hygiene(self.tree, self.base, head)
+        self.assertEqual(len(violations), 2, violations)
+        joined = "\n".join(violations)
+        self.assertIn("docs/attributed.md:2:", joined)
+        self.assertIn("docs/with-nul.md:2:", joined)
+
     def test_git_safety_errors_fail_closed(self):
         self.write("docs/ok.md", "Clean\n")
         head = self.commit("ok")
