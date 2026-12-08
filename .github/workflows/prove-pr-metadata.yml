@@ -1,0 +1,23 @@
+name: prove-pr-metadata
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions: {}
+
+jobs:
+  prove:
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: rknightion/.github/.github/workflows/pr-metadata.yml@1ba0a902605188034c6a265bdcbdd5b93e47e956 # v1.46.0
+    with:
+      runs-on: ubuntu-latest
+      check-acceptance: true
+      enforce-all-prs: true
+      check-repo-hygiene: true
+      check-privacy: true
+      check-actionlint: true
+      check-zizmor: true
