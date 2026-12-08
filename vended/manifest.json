@@ -50,5 +50,6 @@
   {"repo": "rknightion/otel-instrumentation-skills", "grafana_sandbox": true},
   {"repo": "rknightion/agent-history", "grafana_sandbox": true},
   {"repo": "m7kni/ci-tools"},
-  {"repo": "m7kni/design-system", "python_standard": true}
+  {"repo": "m7kni/design-system", "python_standard": true},
+  {"repo": "rknightion/dispatcharr2otel", "grafana_sandbox": true, "python_standard": true}
 ]}
