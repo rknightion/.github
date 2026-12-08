@@ -196,7 +196,7 @@ replacing `vX.Y.Z` with the pinned `golang.org/x/tools` release tag:
 
 ```bash
 # Repo-local binary install
-GOBIN=.tools go install golang.org/x/tools/cmd/deadcode@vX.Y.Z
+GOBIN="$PWD/.tools" go install golang.org/x/tools/cmd/deadcode@vX.Y.Z
 
 # Or track in go.mod (Go 1.24+)
 go get -tool golang.org/x/tools/cmd/deadcode@vX.Y.Z

@@ -129,6 +129,10 @@ class GoStandard(unittest.TestCase):
         text = DOC.read_text(encoding="utf-8")
         for dash in FORBIDDEN_DASHES:
             self.assertNotIn(dash, text, f"forbidden dash U+{ord(dash):04X} in {DOC}")
+        self.assertIsNone(
+            re.search(r'\bGOBIN=(?!["\']?(?:/|\$|\{\{))', text),
+            f"GOBIN must be an absolute path in {DOC}",
+        )
         for required in (
             "go/.golangci.yml",
             "depguard",
