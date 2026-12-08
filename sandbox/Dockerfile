@@ -22,7 +22,7 @@ WORKDIR /work
 RUN mkdir -p /opt/sandbox/bin
 
 # renovate: datasource=golang-version depName=go
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 RUN set -eu; f="go${GO_VERSION}.linux-arm64.tar.gz"; \
     sum="$(curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg f "$f" '.[].files[] | select(.filename == $f) | .sha256')"; \
     test -n "$sum"; \
