@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.47.0](https://github.com/rknightion/.github/compare/v1.46.0...v1.47.0) (2026-12-08)
+
+
+### Features
+
+* **standards:** publish shared digest-pinned Go OTel Weaver template ([#567](https://github.com/rknightion/.github/issues/567)) ([2b085a8](https://github.com/rknightion/.github/commit/2b085a8b4475bc9264d9da7d2e66676e531b0072))
+
+
+### Miscellaneous
+
+* **vended:** enrol rknightion/dispatcharr2otel ([#568](https://github.com/rknightion/.github/issues/568)) ([be63c99](https://github.com/rknightion/.github/commit/be63c993d7b67f0bcca5e9a4e63fc70bfb464743))
+
 ## [1.46.0](https://github.com/rknightion/.github/compare/v1.45.3...v1.46.0) (2026-12-08)
 
 
