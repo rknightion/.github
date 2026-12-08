@@ -56,6 +56,8 @@ def _assert_weaver_custom_manager(
     *,
     expected_files: list[str],
     semconv_just_text: str,
+    expected_tag: str,
+    expected_digest: str,
     source_label: str,
 ) -> None:
     matching = [
@@ -83,9 +85,10 @@ def _assert_weaver_custom_manager(
     match_strings = manager.get("matchStrings", [])
     test.assertTrue(match_strings, f"{source_label} customManager must define matchStrings")
 
+    compiled_patterns = [_renovate_regex_to_python(raw) for raw in match_strings]
+
     found: re.Match[str] | None = None
-    for raw_pattern in match_strings:
-        compiled = _renovate_regex_to_python(raw_pattern)
+    for compiled in compiled_patterns:
         found = compiled.search(semconv_just_text)
         if found is not None:
             break
@@ -97,8 +100,31 @@ def _assert_weaver_custom_manager(
     groups = found.groupdict()
     test.assertEqual(groups.get("datasource"), "docker")
     test.assertEqual(groups.get("depName"), "otel/weaver")
-    test.assertEqual(groups.get("currentValue"), "v0.29.0")
-    test.assertRegex(groups.get("currentDigest", ""), r"^sha256:[0-9a-f]{64}$")
+    test.assertEqual(groups.get("currentValue"), expected_tag)
+    test.assertEqual(groups.get("currentDigest"), expected_digest)
+
+    # Also verify exact capture extraction on a synthetic future bump fixture so the
+    # regex stays tested independently of whichever version is currently pinned.
+    synthetic_digest = "sha256:" + "a1b2c3d4" * 8
+    synthetic_fixture = (
+        "# renovate: datasource=docker depName=otel/weaver\n"
+        f'weaver_version := "v9.8.7@{synthetic_digest}"\n'
+    )
+    synthetic_match: re.Match[str] | None = None
+    for compiled in compiled_patterns:
+        synthetic_match = compiled.search(synthetic_fixture)
+        if synthetic_match is not None:
+            break
+    test.assertIsNotNone(
+        synthetic_match,
+        f"{source_label} matchStrings did not match synthetic bump fixture",
+    )
+    assert synthetic_match is not None
+    syn_groups = synthetic_match.groupdict()
+    test.assertEqual(syn_groups.get("datasource"), "docker")
+    test.assertEqual(syn_groups.get("depName"), "otel/weaver")
+    test.assertEqual(syn_groups.get("currentValue"), "v9.8.7")
+    test.assertEqual(syn_groups.get("currentDigest"), synthetic_digest)
 
 
 def _run(
@@ -198,6 +224,19 @@ class WeaverTemplateStaticTests(unittest.TestCase):
 
     def test_renovate_custom_managers_match_semconv_just(self) -> None:
         semconv_text = SEMCONV_JUST_PATH.read_text(encoding="utf-8")
+        live_pin = re.search(
+            r'^weaver_version\s*:=\s*"([^"@]+)@(sha256:[0-9a-f]+)"',
+            semconv_text,
+            flags=re.MULTILINE,
+        )
+        self.assertIsNotNone(
+            live_pin,
+            "docs/weaver-go/template/semconv.just must define a digest-pinned weaver_version",
+        )
+        assert live_pin is not None
+        live_tag, live_digest = live_pin.group(1), live_pin.group(2)
+        self.assertRegex(live_tag, r"^v\d+\.\d+\.\d+$")
+        self.assertRegex(live_digest, r"^sha256:[0-9a-f]{64}$")
 
         repo_renovate = json.loads(RENOVATE_CONFIG_PATH.read_text(encoding="utf-8"))
         _assert_weaver_custom_manager(
@@ -205,6 +244,8 @@ class WeaverTemplateStaticTests(unittest.TestCase):
             repo_renovate.get("customManagers", []),
             expected_files=["docs/weaver-go/template/semconv.just"],
             semconv_just_text=semconv_text,
+            expected_tag=live_tag,
+            expected_digest=live_digest,
             source_label="renovate.json",
         )
 
@@ -224,6 +265,8 @@ class WeaverTemplateStaticTests(unittest.TestCase):
             snippet_managers,
             expected_files=["justfile", "semconv.just"],
             semconv_just_text=semconv_text,
+            expected_tag=live_tag,
+            expected_digest=live_digest,
             source_label="docs/weaver-go/README.md JSON snippet",
         )
 
