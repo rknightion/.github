@@ -35,6 +35,10 @@ on:
         description: Run enforcing Zizmor with annotations and read-only PR permissions.
         type: boolean
         default: true
+      check-repo-hygiene:
+        description: Opt-in repository hygiene check rejecting newly added root Makefile, scripts/*.sh, tracked codex/ files, or em/en dashes in newly added Markdown lines.
+        type: boolean
+        default: false
       skip-docs-only-lint:
         description: Skip Zizmor for a proved root or docs/ Markdown-only diff with independent lint inputs. Actionlint still runs unless skip-actionlint-without-workflow-changes is enabled.
         type: boolean
@@ -88,7 +92,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
-          ENABLED: ${{ inputs.check-acceptance || inputs.check-privacy || inputs.check-actionlint || inputs.check-zizmor }}
+          ENABLED: ${{ inputs.check-acceptance || inputs.check-privacy || inputs.check-actionlint || inputs.check-zizmor || inputs.check-repo-hygiene }}
         run: |
           if [[ "$EVENT_NAME" != pull_request ]]; then
             echo '::error title=PR metadata::call this workflow from a pull_request event'
@@ -123,12 +127,12 @@ jobs:
 
       - name: Checkout the pull request head
         id: head
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-acceptance || inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-acceptance || inputs.check-privacy || inputs.check-repo-hygiene || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
-          fetch-depth: ${{ (inputs.check-privacy || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) && '0' || '1' }}
+          fetch-depth: ${{ (inputs.check-privacy || inputs.check-repo-hygiene || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) && '0' || '1' }}
           persist-credentials: false
 
       - name: Classify the complete pull request diff
@@ -175,6 +179,13 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           STRICT_ADDRESSES: ${{ inputs.strict-addresses && 'true' || 'false' }}
         run: bash ../judge/scripts/pr-metadata/privacy.sh
+
+      - name: Check repository hygiene
+        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && inputs.check-repo-hygiene }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: python3 -I judge/scripts/pr-metadata/repo_hygiene.py head "$BASE_SHA" "$HEAD_SHA"
 
       # Keep the old lint target: the PR merge commit, distinct from the head
       # used by the acceptance and privacy checkers. Only an explicit skip from

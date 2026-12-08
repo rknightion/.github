@@ -62,6 +62,35 @@ export function parseTaskNone(body) {
   return /^[ \t]*Task:[ \t]*none\b[ \t]*[-:,]?[ \t]*\(?[ \t]*\w/im.test(stripComments(body));
 }
 
+// "Review: <who>" or "Review: none, <why>": on a line of its own outside HTML comments.
+// Accepts bare named reviewers (such as "Review: codex") and "Review: none" with a reason, and
+// rejects bare "Review: none", empty values and angle-bracket placeholders.
+export function parseReviewLine(body) {
+  const text = stripComments(body ?? "").replace(/\r\n?/g, "\n");
+  for (const line of text.split("\n")) {
+    const match = /^[ \t]*Review:[ \t]*(.*?)[ \t]*$/i.exec(line);
+    if (!match) continue;
+    const value = match[1];
+    if (!value) continue;
+    const none = /^none\b(.*)$/i.exec(value);
+    if (none) {
+      const reason = /^(?:[ \t]*[,:\-][ \t]*|[ \t]*\([ \t]*)(.+)$/.exec(none[1]);
+      if (!reason) continue;
+      const detail = reason[1].replace(/\)$/, "").trim();
+      if (!/\w/.test(detail) || /^<[^<>]+>$/.test(detail)) continue;
+      return true;
+    }
+    if (/^@?[A-Za-z0-9]/.test(value)) return true;
+  }
+  return false;
+}
+
+const WORKFLOW_OR_ACTION = /^\.github\/(?:workflows|actions)\//;
+
+export function isWorkflowOrActionPath(path) {
+  return typeof path === "string" && WORKFLOW_OR_ACTION.test(path);
+}
+
 // The release pull request carries its Task: none line in the footer release-please-config.json sets. When its
 // notes outgrow a pull request body, release-please replaces the whole body, footer included, with this one
 // sentence and stores the notes on a branch of its own. That body is accepted as the release's Task: none only
@@ -72,6 +101,16 @@ export function isReleaseNotesOverflow(body, { author, headRef } = {}, repo = ""
   if (!releaseAuthor || author !== releaseAuthor || headRef !== RELEASE_BRANCH) return false;
   const url = `https://github.com/${repo}/blob/${RELEASE_BRANCH}--release-notes/release-notes.md`;
   return body.trim() === `This release is too large to preview in the pull request body. View the full release notes here: ${url}`;
+}
+
+// Automated bot pull requests (Renovate, release-please, GitHub Actions, token broker and other GitHub Apps)
+// are exempt from carrying a Review: line.
+export function isAutomatedBotPull(pull = {}, defaultRepo = "", releaseAuthor = "", body = "") {
+  if (!pull) return false;
+  if (pull.userType === "Bot") return true;
+  if (typeof pull.author === "string" && pull.author.endsWith("[bot]")) return true;
+  if (Boolean(releaseAuthor) && pull.author === releaseAuthor) return true;
+  return isReleaseNotesOverflow(body ?? "", pull, defaultRepo, releaseAuthor);
 }
 
 // The section under a heading when the body has one, otherwise the whole body. It runs to the next heading of the
@@ -260,14 +299,49 @@ function parseIssueCell(cell, defaultRepo) {
   return match ? { repo: match[1] ?? defaultRepo, number: Number(match[2]) } : null;
 }
 
-export async function checkEvidence({ body, defaultRepo, enforceAll = false, getIssue, pathExists, pull = {}, releaseAuthor = "" }) {
+export async function checkEvidence({
+  body,
+  defaultRepo,
+  enforceAll = false,
+  getIssue,
+  pathExists,
+  getChangedFiles = async () => [],
+  pull = {},
+  releaseAuthor = "",
+}) {
   const errors = [];
   const targets = parseClosesTargets(body, defaultRepo);
   if (targets.length === 0) {
     if (!enforceAll) return { applicable: false, errors, checked: [] };
-    if (parseTaskNone(body) || isReleaseNotesOverflow(body, pull, defaultRepo, releaseAuthor)) return { applicable: true, errors, checked: [], taskNone: true };
-    errors.push("this pull request needs either a Closes target (Closes #N) with an \"Evidence: <command and result>\" line or an Acceptance evidence table, or a line \"Task: none, <reason>\"");
-    return { applicable: true, errors, checked: [] };
+    const taskNone = parseTaskNone(body) || isReleaseNotesOverflow(body, pull, defaultRepo, releaseAuthor);
+    if (!taskNone) {
+      errors.push("this pull request needs either a Closes target (Closes #N) with an \"Evidence: <command and result>\" line or an Acceptance evidence table, or a line \"Task: none, <reason>\"");
+    }
+    if (!isAutomatedBotPull(pull, defaultRepo, releaseAuthor, body) && !parseReviewLine(body)) {
+      errors.push("this pull request needs a \"Review: <who>\" or \"Review: none, <why>\" line on a line of its own");
+    }
+    return { applicable: true, errors, checked: [], ...(taskNone ? { taskNone: true } : {}) };
+  }
+  if (!isAutomatedBotPull(pull, defaultRepo, releaseAuthor, body) && !parseReviewLine(body)) {
+    errors.push("this pull request needs a \"Review: <who>\" or \"Review: none, <why>\" line on a line of its own");
+  }
+  try {
+    const files = await getChangedFiles();
+    if (!Array.isArray(files)) throw new Error("changed files list is not an array");
+    const forbidden = [];
+    for (const entry of files) {
+      const candidates = typeof entry === "string" ? [entry] : [entry?.filename, entry?.previous_filename];
+      for (const path of candidates) {
+        if (isWorkflowOrActionPath(path) && !forbidden.includes(path)) forbidden.push(path);
+      }
+    }
+    if (forbidden.length > 0) {
+      errors.push(
+        `pull requests that change .github/workflows/ or .github/actions/ must not carry closing keywords (Closes, Fixes, Resolves); use "Task: none, <reason>" (with "Refs #N") and close the issue manually after proving on a real caller (changed: ${forbidden.join(", ")})`,
+      );
+    }
+  } catch (error) {
+    errors.push(`could not read changed files for this pull request: ${error.message}`);
   }
   if (targets.length > MAX_TARGETS) {
     errors.push(`this pull request closes ${targets.length} issues; the check reads at most ${MAX_TARGETS}`);
@@ -405,10 +479,12 @@ async function main(env) {
 
   let body;
   let pull;
+  let changedFilesCount;
   try {
     const live = await api(base, token, `/repos/${repo}/pulls/${pr}`);
     body = live.body ?? "";
-    pull = { author: live.user?.login, headRef: live.head?.ref };
+    pull = { author: live.user?.login, userType: live.user?.type, headRef: live.head?.ref };
+    changedFilesCount = live.changed_files;
   } catch (error) {
     console.log(`::error title=Acceptance evidence::${escapeData(`could not read pull request ${pr}: ${error.message}`)}`);
     return 1;
@@ -419,6 +495,25 @@ async function main(env) {
     enforceAll: mode === "true",
     pull,
     releaseAuthor: env.AC_EVIDENCE_RELEASE_AUTHOR ?? "",
+    getChangedFiles: async () => {
+      if (!Number.isInteger(changedFilesCount) || changedFilesCount < 0) {
+        throw new Error("pull request changed_files count is missing or invalid");
+      }
+      if (changedFilesCount >= 3000) {
+        throw new Error(`pull request has ${changedFilesCount} changed files (GitHub truncates the files API at 3000), so .github/workflows/ and .github/actions/ paths cannot be verified`);
+      }
+      const files = [];
+      for (let page = 1; files.length < changedFilesCount && page <= 30; page += 1) {
+        const batch = await api(base, token, `/repos/${repo}/pulls/${pr}/files?per_page=100&page=${page}`);
+        if (!Array.isArray(batch)) throw new Error("pull request files response was not a list");
+        files.push(...batch);
+        if (batch.length < 100) break;
+      }
+      if (files.length !== changedFilesCount) {
+        throw new Error(`expected ${changedFilesCount} changed files from the pull request metadata, but the files API returned ${files.length}`);
+      }
+      return files;
+    },
     getIssue: async ({ repo: owner, number }) => {
       // The job's token reads this repository only, so another repository's issue can never be verified here.
       if (owner.toLowerCase() !== repo.toLowerCase()) {

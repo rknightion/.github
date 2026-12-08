@@ -32,6 +32,10 @@ With `enforce-all-prs: true` a pull request that closes nothing must say
 `Task: none, <reason>` on a line of its own. With `false`, a pull request with no closing keyword is not
 checked at all (the default). Public repositories get outside and bot pull requests, so they keep `false`; a private repository with no outside contributors sets `true`.
 
+Every checked non-bot pull request (one that closes an issue, or any pull request when `enforce-all-prs` is `true`) must also carry a `Review:` line on a line of its own outside HTML comments: either a named reviewer (`Review: codex` or `Review: <who>, <why>`) or `Review: none, <why>` with a reason. Bare `Review: none` fails. Automated bot pull requests (GitHub `Bot` accounts, `*[bot]` logins, the configured `release-please-author` and release-notes overflow bodies) are exempt.
+
+A pull request that carries a closing keyword (`Closes`, `Fixes` or `Resolves`) is also checked against its changed file list from the pull request files API and fails if any added, changed, deleted or renamed path is under `.github/workflows/` or `.github/actions/` (failing closed if the file list cannot be read or reaches GitHub's 3,000-file truncation limit). Workflow and action pull requests use `Task: none, <reason>` (with `Refs #N`) instead and close the issue manually after proving on a real caller.
+
 The checker reads closing keywords in the pull request body only. GitHub also closes an issue on merge
 through paths the checker never sees, so with `enforce-all-prs: false` a pull request that closes an
 issue only through one of these is not checked at all (with `true` it passes on a `Task: none` line):
