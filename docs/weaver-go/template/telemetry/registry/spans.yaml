@@ -1,0 +1,32 @@
+groups:
+  - id: span.myapp.job.run
+    type: span
+    span_kind: internal
+    stability: development
+    brief: "One background job execution."
+    attributes:
+      - ref: myapp.job.name
+        requirement_level: required
+      - ref: myapp.job.outcome
+        requirement_level: required
+      - ref: myapp.batch.items
+        requirement_level: recommended
+  - id: span.myapp.upstream.http
+    type: span
+    span_kind: client
+    stability: development
+    brief: "HTTP call to an upstream dependency, named after the HTTP method."
+    note: "References standard OpenTelemetry HTTP attributes instead of redefining them."
+    attributes:
+      - ref: http.request.method
+        requirement_level: required
+      - ref: server.address
+        requirement_level: required
+      - ref: server.port
+        requirement_level: recommended
+      - ref: http.response.status_code
+        requirement_level:
+          conditionally_required: "when a response arrived"
+      - ref: error.type
+        requirement_level:
+          conditionally_required: "when the exchange failed"

@@ -1,0 +1,28 @@
+groups:
+  - id: registry.myapp
+    type: attribute_group
+    brief: Attributes myapp records on its own metrics and spans.
+    attributes:
+      - id: myapp.job.name
+        type: string
+        stability: development
+        brief: Configured name of the background job.
+        examples: ["sync"]
+      - id: myapp.job.outcome
+        type:
+          members:
+            - id: ok
+              value: "ok"
+              brief: "The job finished without error."
+              stability: development
+            - id: error
+              value: "error"
+              brief: "The job failed."
+              stability: development
+        stability: development
+        brief: "Outcome of a background job run."
+      - id: myapp.batch.items
+        type: int
+        stability: development
+        brief: "Items processed in one batch."
+        examples: [25]

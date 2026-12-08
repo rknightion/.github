@@ -1,0 +1,289 @@
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+WEAVER_DIR = REPO_ROOT / "docs" / "weaver-go"
+TEMPLATE_DIR = WEAVER_DIR / "template"
+README_PATH = WEAVER_DIR / "README.md"
+SEMCONV_JUST_PATH = TEMPLATE_DIR / "semconv.just"
+CI_SNIPPET_PATH = TEMPLATE_DIR / "ci-semconv.yml"
+
+EXPECTED_TEMPLATE_FILES = [
+    "semconv.just",
+    "ci-semconv.yml",
+    "telemetry/registry/manifest.yaml",
+    "telemetry/registry/attributes.yaml",
+    "telemetry/registry/metrics.yaml",
+    "telemetry/registry/spans.yaml",
+    "telemetry/templates/registry/go/weaver.yaml",
+    "telemetry/templates/registry/go/attributes.go.j2",
+    "telemetry/templates/registry/go/metrics.go.j2",
+    "telemetry/templates/registry/go/spans.go.j2",
+    "telemetry/templates/registry/markdown/weaver.yaml",
+    "telemetry/templates/registry/markdown/telemetry.md.j2",
+]
+
+DIGEST_PIN_RE = re.compile(
+    r"#\s*renovate:\s*datasource=docker\s+depName=otel/weaver\n"
+    r'weaver_version\s*:=\s*"v\d+\.\d+\.\d+@sha256:[0-9a-f]{64}"'
+)
+
+
+def _run(
+    cmd: list[str],
+    *,
+    cwd: Path,
+    timeout: int = 120,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        cwd=cwd,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def _docker_available() -> tuple[bool, str]:
+    for tool in ("docker", "just", "go", "gofmt"):
+        if shutil.which(tool) is None:
+            return False, f"required tool {tool!r} is not on PATH"
+    probe = _run(["docker", "info", "--format", "{{.ServerVersion}}"], cwd=REPO_ROOT, timeout=15)
+    if probe.returncode != 0:
+        detail = (probe.stderr or probe.stdout).strip()
+        return False, f"docker daemon is not reachable: {detail}"
+    return True, probe.stdout.strip()
+
+
+class WeaverTemplateStaticTests(unittest.TestCase):
+    def test_expected_files_exist_and_are_generic(self) -> None:
+        self.assertTrue(README_PATH.is_file(), f"missing {README_PATH}")
+        for rel in EXPECTED_TEMPLATE_FILES:
+            path = TEMPLATE_DIR / rel
+            self.assertTrue(path.is_file(), f"missing template file {path}")
+            content = path.read_text(encoding="utf-8")
+            self.assertNotIn(
+                "rss2torznab",
+                content.lower(),
+                f"template file {rel} must not hardcode a consumer repository name",
+            )
+
+    def test_semconv_just_has_digest_pin_and_recipes(self) -> None:
+        content = SEMCONV_JUST_PATH.read_text(encoding="utf-8")
+        self.assertRegex(
+            content,
+            DIGEST_PIN_RE,
+            "semconv.just must carry a Renovate-annotated digest pin for otel/weaver",
+        )
+        for recipe in ("semconv:", "semconv-check:", "semconv-live-check"):
+            self.assertIn(recipe, content, f"semconv.just must define {recipe}")
+        self.assertNotIn(
+            "set shell",
+            content,
+            "semconv.just should stay importable without clashing with a root justfile shell",
+        )
+        if shutil.which("just") is not None:
+            fmt = _run(
+                ["just", "--fmt", "--check", "--justfile", str(SEMCONV_JUST_PATH)],
+                cwd=REPO_ROOT,
+                timeout=15,
+            )
+            self.assertEqual(
+                fmt.returncode,
+                0,
+                f"semconv.just is not formatted for just --fmt:\n{fmt.stdout}\n{fmt.stderr}",
+            )
+
+    def test_ci_snippet_calls_semconv_check_safely(self) -> None:
+        content = CI_SNIPPET_PATH.read_text(encoding="utf-8")
+        self.assertIn("just semconv-check </dev/null", content)
+        self.assertIn("persist-credentials: false", content)
+        self.assertIn("permissions:", content)
+        self.assertIn("timeout-minutes:", content)
+
+    def test_manifest_uses_v2_format_and_pinned_upstream_semconv(self) -> None:
+        manifest = (TEMPLATE_DIR / "telemetry" / "registry" / "manifest.yaml").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("file_format: definition_manifest/2.0", manifest)
+        self.assertIn("https://opentelemetry.io/schemas/1.43.0", manifest)
+        self.assertIn("v1.43.0.zip[model]", manifest)
+
+    def test_readme_documents_commands_and_uses_plain_dashes(self) -> None:
+        readme = README_PATH.read_text(encoding="utf-8")
+        for token in (
+            "weaver registry check",
+            "weaver registry generate",
+            "weaver registry live-check",
+            "just semconv-check </dev/null",
+            "renovate: datasource=docker depName=otel/weaver",
+        ):
+            self.assertIn(token, readme, f"README must document {token!r}")
+        self.assertNotIn("\u2014", readme, "README must not contain em dashes")
+        self.assertNotIn("\u2013", readme, "README must not contain en dashes")
+
+
+class WeaverTemplateEndToEndTests(unittest.TestCase):
+    def _setup_fixture_repo(self, root: Path) -> None:
+        shutil.copytree(TEMPLATE_DIR / "telemetry", root / "telemetry")
+        shutil.copy2(SEMCONV_JUST_PATH, root / "semconv.just")
+        (root / "justfile").write_text(
+            'set shell := ["bash", "-euo", "pipefail", "-c"]\n\nimport \'semconv.just\'\n',
+            encoding="utf-8",
+        )
+        # Provide a local stub for go.opentelemetry.io/otel/attribute so `go build`
+        # and `go vet` type-check the generated package without network access.
+        stub_dir = root / "stub-otel" / "attribute"
+        stub_dir.mkdir(parents=True)
+        (root / "stub-otel" / "go.mod").write_text(
+            "module go.opentelemetry.io/otel\n\ngo 1.24\n",
+            encoding="utf-8",
+        )
+        (stub_dir / "attribute.go").write_text(
+            "package attribute\n\n"
+            "type Key string\n\n"
+            "type KeyValue struct {\n"
+            "\tKey   Key\n"
+            "\tValue any\n"
+            "}\n\n"
+            "func (k Key) String(v string) KeyValue { return KeyValue{Key: k, Value: v} }\n"
+            "func (k Key) Int(v int) KeyValue       { return KeyValue{Key: k, Value: v} }\n",
+            encoding="utf-8",
+        )
+        (root / "go.mod").write_text(
+            "module example.com/myapp\n\n"
+            "go 1.24\n\n"
+            "require go.opentelemetry.io/otel v0.0.0\n\n"
+            "replace go.opentelemetry.io/otel => ./stub-otel\n",
+            encoding="utf-8",
+        )
+
+    def test_semconv_generate_compile_check_and_detect_drift(self) -> None:
+        ok, detail = _docker_available()
+        if not ok:
+            if os.environ.get("CI"):
+                self.fail(f"end-to-end Weaver test cannot run in CI: {detail}")
+            self.skipTest(detail)
+
+        with tempfile.TemporaryDirectory(prefix="weaver-go-template-") as raw_tmp:
+            repo = Path(raw_tmp).resolve()
+            self._setup_fixture_repo(repo)
+
+            # 1. Generate Go constants and Markdown docs from the starter registry.
+            gen = _run(["just", "semconv"], cwd=repo, timeout=180)
+            self.assertEqual(
+                gen.returncode,
+                0,
+                f"just semconv failed:\nstdout:\n{gen.stdout}\nstderr:\n{gen.stderr}",
+            )
+
+            semconv_dir = repo / "internal" / "telemetry" / "semconv"
+            attrs_go = semconv_dir / "attributes.go"
+            metrics_go = semconv_dir / "metrics.go"
+            spans_go = semconv_dir / "spans.go"
+            docs_md = repo / "docs" / "telemetry.md"
+
+            for generated in (attrs_go, metrics_go, spans_go, docs_md):
+                self.assertTrue(generated.is_file(), f"expected generated file {generated}")
+
+            attrs_text = attrs_go.read_text(encoding="utf-8")
+            self.assertIn('JobNameKey = attribute.Key("myapp.job.name")', attrs_text)
+            self.assertIn('JobOutcomeOk = JobOutcomeKey.String("ok")', attrs_text)
+            self.assertNotIn(
+                "http.request.method",
+                attrs_text,
+                "upstream dependency attributes must not leak into custom attributes.go",
+            )
+
+            # 2. Generated Go files must be gofmt-clean and compile/vet cleanly.
+            gofmt = _run(["gofmt", "-l", str(semconv_dir)], cwd=repo, timeout=30)
+            self.assertEqual(gofmt.returncode, 0, gofmt.stderr)
+            self.assertEqual(gofmt.stdout.strip(), "", f"unformatted Go files: {gofmt.stdout}")
+
+            build = _run(["go", "build", "./internal/telemetry/semconv/..."], cwd=repo, timeout=60)
+            self.assertEqual(build.returncode, 0, f"go build failed:\n{build.stderr}")
+
+            vet = _run(["go", "vet", "./internal/telemetry/semconv/..."], cwd=repo, timeout=60)
+            self.assertEqual(vet.returncode, 0, f"go vet failed:\n{vet.stderr}")
+
+            # 3. Clean semconv-check must pass and leave no temp directory behind.
+            clean_check = _run(["just", "semconv-check"], cwd=repo, timeout=180)
+            self.assertEqual(
+                clean_check.returncode,
+                0,
+                f"just semconv-check failed on clean output:\n{clean_check.stdout}\n{clean_check.stderr}",
+            )
+            self.assertIn("semconv: generated files are current", clean_check.stdout)
+            tools_dir = repo / ".tools"
+            leftover = list(tools_dir.glob("semconv-check*")) if tools_dir.exists() else []
+            self.assertEqual(leftover, [], f"semconv-check left temp dirs behind: {leftover}")
+
+            # 4. Mutate a generated Go constant -> semconv-check must fail with diff.
+            original_attrs = attrs_text
+            drifted_attrs = original_attrs.replace(
+                'attribute.Key("myapp.job.name")',
+                'attribute.Key("myapp.job.drifted")',
+            )
+            self.assertNotEqual(original_attrs, drifted_attrs)
+            attrs_go.write_text(drifted_attrs, encoding="utf-8")
+
+            go_drift = _run(["just", "semconv-check"], cwd=repo, timeout=180)
+            self.assertNotEqual(
+                go_drift.returncode,
+                0,
+                "just semconv-check must fail when a generated Go constant drifts",
+            )
+            combined_go_drift = go_drift.stdout + go_drift.stderr
+            self.assertIn("myapp.job.drifted", combined_go_drift)
+            attrs_go.write_text(original_attrs, encoding="utf-8")
+
+            # 5. Mutate docs/telemetry.md -> semconv-check must fail with diff.
+            original_docs = docs_md.read_text(encoding="utf-8")
+            docs_md.write_text(original_docs + "\nstale line\n", encoding="utf-8")
+
+            doc_drift = _run(["just", "semconv-check"], cwd=repo, timeout=180)
+            self.assertNotEqual(
+                doc_drift.returncode,
+                0,
+                "just semconv-check must fail when docs/telemetry.md drifts",
+            )
+            combined_doc_drift = doc_drift.stdout + doc_drift.stderr
+            self.assertIn("stale line", combined_doc_drift)
+            docs_md.write_text(original_docs, encoding="utf-8")
+
+            # 6. Break a registry reference -> semconv-check must fail in weaver registry check.
+            metrics_yaml = repo / "telemetry" / "registry" / "metrics.yaml"
+            original_metrics_yaml = metrics_yaml.read_text(encoding="utf-8")
+            metrics_yaml.write_text(
+                original_metrics_yaml.replace("myapp.job.name", "myapp.does.not.exist", 1),
+                encoding="utf-8",
+            )
+
+            invalid_reg = _run(["just", "semconv-check"], cwd=repo, timeout=180)
+            self.assertNotEqual(
+                invalid_reg.returncode,
+                0,
+                "just semconv-check must fail when the registry references an unknown attribute",
+            )
+            metrics_yaml.write_text(original_metrics_yaml, encoding="utf-8")
+
+            # 7. Restoring the clean files must return semconv-check to green.
+            restored_check = _run(["just", "semconv-check"], cwd=repo, timeout=180)
+            self.assertEqual(
+                restored_check.returncode,
+                0,
+                f"just semconv-check failed after restore:\n{restored_check.stdout}\n{restored_check.stderr}",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
