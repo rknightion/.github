@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.48.0](https://github.com/rknightion/.github/compare/v1.47.1...v1.48.0) (2026-12-09)
+
+
+### Features
+
+* **vended:** vend the fleet docs style guide ([#591](https://github.com/rknightion/.github/issues/591)) ([9bd0c68](https://github.com/rknightion/.github/commit/9bd0c68ef7aa2d55bf9f3a2a701257d6412f28f2))
+
+
+### Miscellaneous
+
+* **vended:** retire deleted rknightion/openai2otel from manifest and fleet config ([#587](https://github.com/rknightion/.github/issues/587)) ([1b487b4](https://github.com/rknightion/.github/commit/1b487b49063416f76e7f9eaf9e893c5201555f91))
+
 ## [1.47.1](https://github.com/rknightion/.github/compare/v1.47.0...v1.47.1) (2026-12-09)
 
 
