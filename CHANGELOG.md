@@ -1,5 +1,27 @@
 # Changelog
 
+## [1.47.1](https://github.com/rknightion/.github/compare/v1.47.0...v1.47.1) (2026-12-09)
+
+
+### Bug Fixes
+
+* **vend:** tighten workflow closing-keyword and config-bound test guidance ([#586](https://github.com/rknightion/.github/issues/586)) ([6d48dad](https://github.com/rknightion/.github/commit/6d48dadccd7b6c71c1bc2eba3888ba0558f06950))
+
+
+### Build & CI
+
+* **deps:** update dependency kubernetes/kubernetes to v1.37.4 ([#582](https://github.com/rknightion/.github/issues/582)) ([98841cd](https://github.com/rknightion/.github/commit/98841cd85ffb35e16be70df0a38682758a4f7e8a))
+* **deps:** update dependency python to v3.15.3 ([#583](https://github.com/rknightion/.github/issues/583)) ([8c49486](https://github.com/rknightion/.github/commit/8c49486db37d4e2f8816d529668023bc5eb480fc))
+* **deps:** update github/codeql-action action to v4.39.6 ([#585](https://github.com/rknightion/.github/issues/585)) ([4d65402](https://github.com/rknightion/.github/commit/4d6540209f1e75164aa2523b7828b62846c948e8))
+* **deps:** update googleapis/release-please-action action to v5.0.1 ([#580](https://github.com/rknightion/.github/issues/580)) ([6e5737f](https://github.com/rknightion/.github/commit/6e5737f33975b06e808c8b292b93e2052cb05fa1))
+
+
+### Miscellaneous
+
+* **vend:** drop archived hub entry from vended/manifest.json ([#576](https://github.com/rknightion/.github/issues/576)) ([c840f29](https://github.com/rknightion/.github/commit/c840f29c140d8472c0ab33cdc534180872056561))
+* **vended:** remove retired m7kni/ci-tools from manifest ([#581](https://github.com/rknightion/.github/issues/581)) ([24b77fd](https://github.com/rknightion/.github/commit/24b77fd2dcdce64671b3fd9a9d0fb556fe981da6))
+* **vend:** remove retired dsreview reference from skill checks ([#584](https://github.com/rknightion/.github/issues/584)) ([d98f879](https://github.com/rknightion/.github/commit/d98f87996859896e64d4f5b9baac9b636703d5ef))
+
 ## [1.47.0](https://github.com/rknightion/.github/compare/v1.46.0...v1.47.0) (2026-12-08)
 
 
