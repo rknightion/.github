@@ -14,6 +14,7 @@ and `.github/workflows/vend-sync.yml` runs it on every push to `main` that chang
 | `CONTRIBUTING.md` | `CONTRIBUTING.md` | The template, with the repository's own text kept between `<!-- vended:repo-facts:begin -->` and `<!-- vended:repo-facts:end -->`. |
 | `AGENTS-block.md` | `AGENTS.md` | Only the text between `<!-- BEGIN vended: rknightion/.github -->` and `<!-- END vended: rknightion/.github -->` is managed. Without the markers the block goes after the first H1 and its first paragraph, or at the top when there is no H1. A missing `AGENTS.md` is created with the repository name as its H1. |
 | `pull-request-block.md` | `.github/pull_request_template.md` | Only the text between the same `<!-- BEGIN vended: rknightion/.github -->` and `<!-- END vended: rknightion/.github -->` markers is managed: the `## Issue` and `## Acceptance evidence` sections, offering the one `Evidence:` line first and the table as the longer form. See Pull request template. |
+| `docs-style.md` | `.github/docs-style.md` | Copied byte for byte and recorded with its SHA-256. The fleet documentation style guide; the vended `AGENTS.md` block points contributors and agents at it. On by default; opt out with `"docs_style": false`, which leaves the file in place and drops its record. |
 | `privacy/sweep` | `.github/privacy/sweep` | Copied for local runs. CI runs the reusable `privacy-sweep.yml` instead. |
 | `privacy/identifier-patterns.txt` | `.github/privacy/identifier-patterns.txt` | Copied beside the sweep, which reads it as its default patterns. |
 | `grafana/Dockerfile` | `.grafana/Dockerfile` | Copied byte for byte, only where the manifest entry sets `"grafana_sandbox": true`. It is the Grafana Assistant sandbox image; the root `README.md` says how it is built. The rest of `.grafana/` belongs to the repository. |
@@ -103,7 +104,7 @@ that cannot be read is a usage error (exit 2).
    ```
 
    Leave out `skills` to get the default set, or list skill names to choose them. A flag left out
-   counts as true, except `grafana_sandbox` and `python_standard`, which count as false. Opt in to
+   counts as true (this includes `docs_style`), except `grafana_sandbox` and `python_standard`, which count as false. Opt in to
    either with `true`. Do not opt in for Python before the [consumer gate](../docs/python-standard.md)
    is green.
 2. Add the repository to the `repositories` list of the OpenBao permission set for its owner,
@@ -140,7 +141,7 @@ Deleting is not an edit and not an opt-out. A deleted managed file is written ag
 sync, an `AGENTS.md` whose block (markers included) was removed gets the block inserted again, and
 a deleted `AGENTS.md` is recreated. To stop receiving a file, opt out in the repository's entry in
 `manifest.json` here: set the relevant flag to `false`, or list only the wanted skills in `skills`.
-The next sync leaves `CONTRIBUTING.md`, `AGENTS.md` and the pull request template in place for the
+The next sync leaves `CONTRIBUTING.md`, `AGENTS.md`, `.github/docs-style.md` and the pull request template in place for the
 repository to own. It removes a dropped skill, the privacy files, the Grafana Dockerfile or the
 Ruff base when they still match the record. Remove the project's `extend` setting before opting out
 of the Ruff base. If `agents_block` remains on, opting out of `python_standard` also removes the
@@ -148,7 +149,7 @@ Python guidance from the managed block.
 
 The record is trusted only for paths the engine can own: files under `.agents/skills/<name>/`,
 `.github/privacy/sweep`, `.github/privacy/identifier-patterns.txt`, `.grafana/Dockerfile`,
-`.github/python/ruff.toml`, `CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`,
+`.github/python/ruff.toml`, `.github/docs-style.md`, `CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`,
 the root or `docs/`. A record naming any other path is a usage error (exit 2). `--force` then treats the
 record as absent; it never deletes a path outside that set.
 

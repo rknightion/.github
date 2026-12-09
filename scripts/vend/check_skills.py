@@ -37,6 +37,8 @@ from refs import TOLERATED_ABSENT_SKILLS, dead_references, path_set, prose_lines
 from vend import (
     AGENTS_PATH,
     CONTRIBUTING_PATH,
+    DOCS_STYLE_PATH,
+    DOCS_STYLE_SRC,
     PRIVACY_DEST,
     PRIVACY_FILES,
     SKILL_REWRITES,
@@ -365,7 +367,12 @@ def load_lock(root: Path, out: list[str]) -> dict:
 def consumer_paths(root: Path, skills_root: Path):
     """`exists` for a consumer that receives every skill and the privacy files and has no other
     conditional file, release-please-config.json above all."""
-    files = {AGENTS_PATH, CONTRIBUTING_PATH, *(f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES)}
+    files = {
+        AGENTS_PATH,
+        CONTRIBUTING_PATH,
+        DOCS_STYLE_PATH,
+        *(f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES),
+    }
     for d in skills_root.iterdir():
         if d.is_dir() and not d.is_symlink():
             files.add(f"{SKILLS_DIR}/{d.name}")
@@ -404,7 +411,7 @@ def run(root: Path) -> list[str]:
         for name, spec in sorted(locked.items()):
             if spec.get("vend") and not (skills_root / name).is_dir():
                 out.append(f"{skills_root / name}:0: missing; {LOCK_NAME} vends it")
-    for name in ("CONTRIBUTING.md", "AGENTS-block.md"):
+    for name in ("CONTRIBUTING.md", "AGENTS-block.md", DOCS_STYLE_SRC):
         p = root / name
         if not p.is_file():
             out.append(f"{p}:0: missing")
@@ -414,6 +421,8 @@ def run(root: Path) -> list[str]:
             if skills_root.is_dir():
                 if name == "CONTRIBUTING.md":
                     as_path, text = CONTRIBUTING_PATH, outside_region(text.replace("\r\n", "\n"))
+                elif name == DOCS_STYLE_SRC:
+                    as_path = DOCS_STYLE_PATH
                 else:
                     as_path = AGENTS_PATH
                 for no, message in dead_references(as_path, text, consumer, conditional=True):

@@ -429,7 +429,9 @@ class TestDocsStyle(VendCase):
         rc, _, err = self.run_vend()
         self.assertEqual(rc, 0)
         self.assertEqual((self.tgt / ".github/docs-style.md").read_text(), DOCS_STYLE)
-        self.assertNotIn(".github/docs-style.md", json.loads((self.tgt / ".vended.json").read_text())["files"])
+        self.assertNotIn(
+            ".github/docs-style.md", json.loads((self.tgt / ".vended.json").read_text())["files"]
+        )
         self.assertIn("docs-style", err)
 
     def test_opt_out_from_the_start_writes_nothing(self) -> None:

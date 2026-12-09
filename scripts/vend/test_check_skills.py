@@ -50,7 +50,7 @@ class LintCase(unittest.TestCase):
         self.root = Path(self.tmp.name) / "vended"
         self.add_skill("good-skill")
         self.add_skill("opt-skill", extra_meta="metadata:\n  vended: opt-in\n")
-        for guide in ("CONTRIBUTING.md", "AGENTS-block.md"):
+        for guide in ("CONTRIBUTING.md", "AGENTS-block.md", "docs-style.md"):
             (self.root / guide).write_text("A plain guide.\n")
 
     def tearDown(self) -> None:
@@ -110,10 +110,11 @@ class TestClean(LintCase):
 
 class TestStructure(LintCase):
     def test_missing_guide_files_are_findings(self) -> None:
-        for guide in ("CONTRIBUTING.md", "AGENTS-block.md"):
+        for guide in ("CONTRIBUTING.md", "AGENTS-block.md", "docs-style.md"):
             (self.root / guide).unlink()
         rc, out = self.lint()
         self.assertEqual(rc, 1, out)
+        self.assertIn("docs-style.md:0: missing", out)
         self.assertIn("CONTRIBUTING.md:0: missing", out)
         self.assertIn("AGENTS-block.md:0: missing", out)
 
@@ -490,6 +491,12 @@ class TestDeadReferences(LintCase):
     def test_agents_block_is_read_as_agents_md(self) -> None:
         (self.root / "AGENTS-block.md").write_text("See [x](nowhere.md).\n")
         self.assertFinding("AGENTS-block.md:1: links 'nowhere.md'")
+
+    def test_docs_style_follows_the_guide_rules(self) -> None:
+        (self.root / "docs-style.md").write_text("One — two.\n")
+        self.assertFinding("docs-style.md:1: em dash")
+        (self.root / "docs-style.md").write_text("See [x](nowhere.md).\n")
+        self.assertFinding("docs-style.md:1: links 'nowhere.md'")
 
     def test_conditional_file_in_a_guide_is_a_finding(self) -> None:
         for guide in ("CONTRIBUTING.md", "AGENTS-block.md"):

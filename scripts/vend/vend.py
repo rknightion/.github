@@ -52,6 +52,10 @@ PR_TEMPLATE_FULL = "docs/ac-evidence/pull_request_template.md"
 # allow.txt and exempt.txt are never written.
 PRIVACY_FILES = ("sweep", "identifier-patterns.txt")
 PRIVACY_DEST = ".github/privacy"
+# vended/docs-style.md becomes .github/docs-style.md, the fleet documentation style guide. On by
+# default; "docs_style": false stops it and leaves the repository's copy in place.
+DOCS_STYLE_SRC = "docs-style.md"
+DOCS_STYLE_PATH = ".github/docs-style.md"
 # vended/grafana/Dockerfile becomes .grafana/Dockerfile, the Grafana Assistant sandbox image, in a
 # repository whose manifest entry sets grafana_sandbox. Opt-in: the rest of .grafana/ is the repository's.
 GRAFANA_FILES = ("Dockerfile",)
@@ -82,6 +86,7 @@ MANIFEST_FLAGS = (
     "grafana_sandbox",
     "pr_template",
     "python_standard",
+    "docs_style",
 )
 MANIFEST_KEYS = {"repo", "skills", *MANIFEST_FLAGS}
 
@@ -470,14 +475,14 @@ class UnsafePath(Exception):
 def recordable(rel: str) -> bool:
     """True for a path the engine can own, so a record key outside it is never deleted.
 
-    Skill files, the two privacy files, the Grafana Dockerfile, the Ruff base, CONTRIBUTING.md,
+    Skill files, the two privacy files, the docs style guide, the Grafana Dockerfile, the Ruff base, CONTRIBUTING.md,
     AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
     """
     if rel in (CONTRIBUTING_PATH, AGENTS_PATH) or rel in {
         f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES
     }:
         return True
-    if rel == RUFF_BASE_DEST or is_pr_template_path(rel):
+    if rel in (RUFF_BASE_DEST, DOCS_STYLE_PATH) or is_pr_template_path(rel):
         return True
     if rel in {f"{GRAFANA_DEST}/{n}" for n in GRAFANA_FILES}:
         return True
@@ -933,6 +938,26 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
                 plan_whole_file, rel, target, rel, src.read_bytes(), mode, recorded, force, plan
             )
 
+    if entry.get("docs_style", True):
+        src = source / "vended" / DOCS_STYLE_SRC
+        if not src.is_file() or src.is_symlink():
+            raise UsageError(
+                f"docs_style is on but vended/{DOCS_STYLE_SRC} does not exist in the source"
+            )
+        guarded(
+            plan_whole_file,
+            DOCS_STYLE_PATH,
+            target,
+            DOCS_STYLE_PATH,
+            src.read_bytes(),
+            stat.S_IMODE(src.stat().st_mode),
+            recorded,
+            force,
+            plan,
+        )
+    elif DOCS_STYLE_PATH in recorded:
+        plan.notes.append(f"{DOCS_STYLE_PATH}: no longer vended; left in place")
+
     if entry.get("grafana_sandbox", False):
         for name in GRAFANA_FILES:
             src = source / "vended" / "grafana" / name
@@ -963,7 +988,7 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
         )
 
     # Files vended before and not any more: remove them only when untouched.
-    keep_as_is = {CONTRIBUTING_PATH, AGENTS_PATH}
+    keep_as_is = {CONTRIBUTING_PATH, AGENTS_PATH, DOCS_STYLE_PATH}
     dropped_skills = set()
     for rel, rec_hash in sorted(recorded.items()):
         if rel in plan.record_files or rel in keep_as_is or is_pr_template_path(rel):
