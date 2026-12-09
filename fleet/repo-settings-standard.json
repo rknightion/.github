@@ -272,7 +272,6 @@
         "area: appliance", "area: camera", "area: cellular", "area: organization", "area: sensor",
         "area: switch", "area: wireless", "mt", "organization"
       ],
-      "rknightion/openai2otel": ["seam"],
       "rknightion/synthkit": ["ai-factory", "causal", "engine", "fleet", "realism"],
       "rknightion/tailscale2otel": ["area: streaming", "guarded"]
     }
