@@ -63,7 +63,7 @@ RUN set -eu; f="tflint_linux_arm64.zip"; \
     unzip -q "$f" tflint; install -m 0755 tflint /opt/sandbox/bin/tflint; rm -f "$f" tflint
 
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-ARG KUBECTL_VERSION=v1.37.3
+ARG KUBECTL_VERSION=v1.37.4
 RUN set -eu; b="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/arm64"; \
     curl -fsSLo kubectl "$b/kubectl"; \
     echo "$(curl -fsSL "$b/kubectl.sha256")  kubectl" | sha256sum -c -; \
