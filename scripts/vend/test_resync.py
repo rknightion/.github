@@ -584,7 +584,7 @@ class TestResync(ResyncCase):
         import check_skills
 
         self.run_resync("--sha", self.sha1)
-        for guide in ("CONTRIBUTING.md", "AGENTS-block.md"):
+        for guide in ("CONTRIBUTING.md", "AGENTS-block.md", "docs-style.md"):
             (self.root / guide).write_text("A plain guide.\n")
         self.assertEqual(check_skills.run(self.root), [])
 

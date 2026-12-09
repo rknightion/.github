@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -23,6 +24,7 @@ TEMPLATE = (
     "<!-- vended:repo-facts:begin -->\nPLACEHOLDER\n<!-- vended:repo-facts:end -->\n\n"
     "## Tail\n\nTail text.\n"
 )
+DOCS_STYLE = "# Documentation style guide\n\nRules.\n"
 BLOCK = "## Contributor rules (vended)\n\nRule one.\n"
 PR_BLOCK = (
     "## Issue\n\n<!-- Closes #<number> -->\n\n## Acceptance evidence\n\n<!-- Evidence: <command and result> -->\n\n"
@@ -63,6 +65,7 @@ class VendCase(unittest.TestCase):
         (v / "pull-request-block.md").write_text(PR_BLOCK)
         (self.src / "docs" / "ac-evidence").mkdir(parents=True)
         (self.src / "docs" / "ac-evidence" / "pull_request_template.md").write_text(PR_FULL)
+        (v / "docs-style.md").write_text(DOCS_STYLE)
         (v / "privacy").mkdir()
         (v / "privacy" / "sweep").write_text("#!/usr/bin/env python3\nprint('sweep')\n")
         os.chmod(v / "privacy" / "sweep", 0o755)
@@ -360,6 +363,7 @@ class TestLocalEdits(VendCase):
             ".agents/skills/x/references/a.sh",
             ".github/privacy/sweep",
             ".github/privacy/identifier-patterns.txt",
+            ".github/docs-style.md",
             "CONTRIBUTING.md",
             "AGENTS.md",
             ".github/pull_request_template.md",
@@ -375,6 +379,8 @@ class TestLocalEdits(VendCase):
             ".github/privacy/patterns.txt",
             ".github/privacy/allow.txt",
             ".github/privacy/exempt.txt",
+            ".github/docs-style.txt",
+            "docs-style.md",
             ".agents/skills/x",
             ".agents/skills/Bad_Name/SKILL.md",
             ".agents/other/x",
@@ -384,6 +390,62 @@ class TestLocalEdits(VendCase):
             "src/pull_request_template.md",
         ):
             self.assertFalse(vend.recordable(bad), bad)
+
+
+class TestDocsStyle(VendCase):
+    """vended/docs-style.md lands byte for byte at .github/docs-style.md, on unless opted out."""
+
+    def test_lands_recorded_and_is_idempotent(self) -> None:
+        self.assertEqual(self.run_vend()[0], 0)
+        dest = self.tgt / ".github/docs-style.md"
+        self.assertEqual(dest.read_bytes(), DOCS_STYLE.encode())
+        rec = json.loads((self.tgt / ".vended.json").read_text())
+        self.assertEqual(
+            rec["files"][".github/docs-style.md"], hashlib.sha256(DOCS_STYLE.encode()).hexdigest()
+        )
+        rc, summary, _ = self.run_vend()
+        self.assertEqual((rc, summary["changed"]), (0, []))
+
+    def test_source_change_updates_it(self) -> None:
+        self.run_vend()
+        (self.src / "vended/docs-style.md").write_text(DOCS_STYLE + "More.\n")
+        rc, summary, _ = self.run_vend()
+        self.assertEqual(rc, 0)
+        self.assertIn(".github/docs-style.md", summary["changed"])
+        self.assertEqual((self.tgt / ".github/docs-style.md").read_text(), DOCS_STYLE + "More.\n")
+
+    def test_local_edit_refused_then_forced(self) -> None:
+        self.run_vend()
+        dest = self.tgt / ".github/docs-style.md"
+        dest.write_text("mine\n")
+        self.assertEqual(self.run_vend()[0], 1)
+        self.assertEqual(dest.read_text(), "mine\n")
+        self.assertEqual(self.run_vend("--force")[0], 0)
+        self.assertEqual(dest.read_text(), DOCS_STYLE)
+
+    def test_opt_out_leaves_the_file_and_drops_the_record(self) -> None:
+        self.run_vend()
+        self.set_manifest([{"repo": "owner/demo", "docs_style": False}])
+        rc, _, err = self.run_vend()
+        self.assertEqual(rc, 0)
+        self.assertEqual((self.tgt / ".github/docs-style.md").read_text(), DOCS_STYLE)
+        self.assertNotIn(
+            ".github/docs-style.md", json.loads((self.tgt / ".vended.json").read_text())["files"]
+        )
+        self.assertIn("docs-style", err)
+
+    def test_opt_out_from_the_start_writes_nothing(self) -> None:
+        self.set_manifest([{"repo": "owner/demo", "docs_style": False}])
+        self.assertEqual(self.run_vend()[0], 0)
+        self.assertFalse((self.tgt / ".github/docs-style.md").exists())
+
+    def test_flag_must_be_bool(self) -> None:
+        self.set_manifest([{"repo": "owner/demo", "docs_style": "no"}])
+        self.assertEqual(self.run_vend()[0], 2)
+
+    def test_missing_source_is_usage_error(self) -> None:
+        (self.src / "vended/docs-style.md").unlink()
+        self.assertEqual(self.run_vend()[0], 2)
 
 
 class TestGrafanaSandbox(VendCase):
