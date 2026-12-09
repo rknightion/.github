@@ -80,7 +80,7 @@ RUN set -eu; v="${ACTIONLINT_VERSION#v}"; f="actionlint_${v}_linux_arm64.tar.gz"
 # A python-build-standalone musl build: statically linked, so it runs on any Alpine.
 # The vended Dockerfile points UV_PYTHON_INSTALL_DIR here, so uv finds it without a download.
 # renovate: datasource=python-version depName=python
-ARG PYTHON_VERSION=3.15.2
+ARG PYTHON_VERSION=3.15.3
 ENV UV_PYTHON_INSTALL_DIR=/opt/sandbox/python
 RUN set -eu; uv python install "${PYTHON_VERSION}"; rm -rf /opt/sandbox/python/.temp /opt/sandbox/python/.cache; \
     "$(uv python find "${PYTHON_VERSION}")" --version
