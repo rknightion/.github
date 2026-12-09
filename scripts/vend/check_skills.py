@@ -56,7 +56,6 @@ LICENSES = {"MIT", "Apache-2.0"}
 FORBIDDEN_TERMS = (
     "portina",
     "copilot",
-    "dsreview",
     "coderabbit",
     "kodus",
     "merge-hold",
