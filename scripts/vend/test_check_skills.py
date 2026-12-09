@@ -306,7 +306,6 @@ class TestTextRules(LintCase):
             {
                 "portina",
                 "copilot",
-                "dsreview",
                 "coderabbit",
                 "kodus",
                 "merge-hold",
