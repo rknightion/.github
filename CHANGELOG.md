@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.48.2](https://github.com/rknightion/.github/compare/v1.48.1...v1.48.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **vend:** skip archived repositories and drop agentic-journal-v2 ([#604](https://github.com/rknightion/.github/issues/604)) ([a1f7d7c](https://github.com/rknightion/.github/commit/a1f7d7cae68c8097aa01888f296438f46b607605))
+
+
+### Build & CI
+
+* **deps:** update dependency astral-sh/uv to v0.13.14 ([#602](https://github.com/rknightion/.github/issues/602)) ([add2162](https://github.com/rknightion/.github/commit/add216290fa6d4f7bb9aa55c04040afa20600091))
+* **deps:** update dependency goreleaser/goreleaser to v2.20.6 ([#597](https://github.com/rknightion/.github/issues/597)) ([ca086e7](https://github.com/rknightion/.github/commit/ca086e7a554d294f786d8db4629c37ccd771f15a))
+
+
+### Miscellaneous
+
+* **deps:** update dependency ruff to v0.17.7 ([#603](https://github.com/rknightion/.github/issues/603)) ([a979d50](https://github.com/rknightion/.github/commit/a979d50bd411feda8df17cdf08fa24f389458cae))
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.14 ([#601](https://github.com/rknightion/.github/issues/601)) ([2f775cb](https://github.com/rknightion/.github/commit/2f775cb9d0b32ea2e88190678ced926bfeabd63f))
+
 ## [1.48.1](https://github.com/rknightion/.github/compare/v1.48.0...v1.48.1) (2026-12-10)
 
 
