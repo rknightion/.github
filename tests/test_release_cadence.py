@@ -220,7 +220,11 @@ class Cadence(unittest.TestCase):
 
     def test_triggers_and_guards(self):
         text = WORKFLOW.read_text()
-        self.assertRegex(text, r'(?m)^  schedule:\n    - cron: "0 6 \* \* \*"$')
+        # The daily 06:00 UTC run is dispatched by m7kni/homelab-jobs (hub-schedules), not GitHub cron.
+        self.assertNotRegex(text, r"(?m)^  schedule:$")
+        self.assertRegex(
+            text, r"(?m)^  # Started by homelab-jobs \(hub-schedules on camden\), daily 06:00 UTC"
+        )
         self.assertRegex(text, r"(?m)^  workflow_dispatch: \{\}$")
         self.assertRegex(text, r"(?m)^    types: \[opened, synchronize, reopened, labeled\]$")
         self.assertIn("startsWith(github.event.pull_request.head.ref, 'release-please--')", text)
