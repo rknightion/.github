@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.48.3](https://github.com/rknightion/.github/compare/v1.48.2...v1.48.3) (2026-12-10)
+
+
+### Miscellaneous
+
+* **deps:** update dependency ty to v1.4.0 ([#607](https://github.com/rknightion/.github/issues/607)) ([071f8c9](https://github.com/rknightion/.github/commit/071f8c954b9fb5127b08fd4f5fa69b17dc565115))
+
 ## [1.48.2](https://github.com/rknightion/.github/compare/v1.48.1...v1.48.2) (2026-12-10)
 
 
