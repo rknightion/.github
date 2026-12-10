@@ -9,8 +9,7 @@
 name: fleet-release-sweep
 
 on:
-  schedule:
-    - cron: "17 7 * * *"
+  # Started by homelab-jobs (hub-schedules on camden), daily 07:00 UTC: GitHub's own cron ran hours late.
   workflow_dispatch: {}
 
 permissions:

@@ -14,8 +14,7 @@
 name: repo-settings-drift
 
 on:
-  schedule:
-    - cron: "41 6 * * 1"
+  # Started by homelab-jobs (hub-schedules on camden), Mondays 06:00 UTC: GitHub's own cron ran hours late.
   workflow_dispatch: {}
 
 permissions:
