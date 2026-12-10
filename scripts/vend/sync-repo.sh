@@ -80,7 +80,13 @@ main() {
   # never lands in a URL, a remote or .git/config.
   g() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
 
-  default_branch="$(gh api "repos/${repo}" --jq .default_branch)"
+  # An archived repository refuses every push, so a sync there can only fail.
+  meta="$(gh api "repos/${repo}" --jq '"\(.archived) \(.default_branch)"')"
+  if [ "${meta%% *}" = true ]; then
+    echo "::warning::${repo} is archived, so it is skipped; remove it from vended/manifest.json"
+    exit 0
+  fi
+  default_branch="${meta#* }"
   g clone --quiet --no-tags --depth 1 --branch "${default_branch}" \
     "https://github.com/${repo}.git" "${work}/repo"
   cd "${work}/repo"

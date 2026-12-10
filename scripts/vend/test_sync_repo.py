@@ -232,6 +232,44 @@ class SyncRepoTest(unittest.TestCase):
                 ).stdout.splitlines()
                 self.assertEqual(staged, expected)
 
+    def run_main(self, repository: dict) -> tuple[subprocess.CompletedProcess, list[str]]:
+        """Run the script's main for owner/demo; a fake git logs its argv and fails, so nothing is cloned."""
+        self.json.write_text(json.dumps(repository))
+        git_log = Path(self.tmp.name) / "git.log"
+        fake_git = Path(self.tmp.name) / "bin" / "git"
+        fake_git.write_text(f'#!/usr/bin/env bash\nprintf "%s\\n" "$*" >> "{git_log}"\nexit 1\n')
+        fake_git.chmod(fake_git.stat().st_mode | stat.S_IXUSR)
+        self.env.update(
+            GH_TOKEN="t",
+            VEND_REF="main",
+            VEND_SHA="a" * 40,
+            BOT_NAME="bot",
+            BOT_EMAIL="bot@example.com",
+            SOURCE_DIR=str(SCRIPT.parents[2]),
+        )
+        done = subprocess.run(
+            ["bash", str(SCRIPT), "owner/demo"],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        return done, git_log.read_text().splitlines() if git_log.exists() else []
+
+    def test_an_archived_repository_is_skipped_with_a_warning(self) -> None:
+        done, git = self.run_main({"archived": True, "default_branch": "main"})
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("::warning::owner/demo is archived", done.stdout)
+        self.assertEqual(git, [])
+
+    def test_a_live_repository_is_cloned_at_its_default_branch(self) -> None:
+        done, git = self.run_main({"archived": False, "default_branch": "trunk"})
+        self.assertNotEqual(done.returncode, 0)
+        self.assertNotIn("archived", done.stdout)
+        self.assertEqual(len(git), 1, git)
+        self.assertIn("clone --quiet --no-tags --depth 1 --branch trunk", git[0])
+
 
 if __name__ == "__main__":
     unittest.main()
