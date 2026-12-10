@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.48.1](https://github.com/rknightion/.github/compare/v1.48.0...v1.48.1) (2026-12-10)
+
+
+### Build & CI
+
+* **deps:** update googleapis/release-please-action action to v5.0.2 ([#594](https://github.com/rknightion/.github/issues/594)) ([0b961d5](https://github.com/rknightion/.github/commit/0b961d5450822ea98495151307fabbac0551bd45))
+* hub workflows are started by homelab-jobs, not GitHub cron ([#596](https://github.com/rknightion/.github/issues/596)) ([f917846](https://github.com/rknightion/.github/commit/f9178466757e24187dac0f5a8527d9953df7fc98))
+
 ## [1.48.0](https://github.com/rknightion/.github/compare/v1.47.1...v1.48.0) (2026-12-09)
 
 
