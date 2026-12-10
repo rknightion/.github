@@ -33,8 +33,7 @@ name: self-arm-automerge
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
-  schedule:
-    - cron: "0 6 * * *"
+  # Started by homelab-jobs (hub-schedules on camden), daily 06:00 UTC: GitHub's own cron ran hours late.
   workflow_dispatch: {}
   workflow_run: # zizmor: ignore[dangerous-triggers] no checkout and no input reaches a command line; only same-repo release branches pass the job gate
     workflows: [ci]
