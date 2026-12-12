@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.49.0](https://github.com/rknightion/.github/compare/v1.48.3...v1.49.0) (2026-12-12)
+
+
+### Features
+
+* **ac-evidence:** accept standalone Refs lines under enforce-all-prs ([#611](https://github.com/rknightion/.github/issues/611)) ([f57b9ab](https://github.com/rknightion/.github/commit/f57b9ab40c37d89742208741a5bb2316e6ae979d))
+
 ## [1.48.3](https://github.com/rknightion/.github/compare/v1.48.2...v1.48.3) (2026-12-10)
 
 
