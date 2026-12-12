@@ -21,6 +21,7 @@ import {
   parseClosesTargets,
   parseEvidenceLine,
   parseEvidenceTable,
+  parseRefsLine,
   parseReviewLine,
   parseTaskNone,
 } from "./ac-evidence-check.mjs";
@@ -493,6 +494,7 @@ test("the pull request template carries an evidence table the checker reads, and
   assert.deepEqual(parsed.errors, []);
   assert.equal(parsed.rows.length, 1);
   assert.deepEqual(parseClosesTargets(template, "example-org/app"), [], "the template's own guidance is not a Closes target");
+  assert.equal(parseRefsLine(template), false);
   assert.equal(parseTaskNone(template), false);
   // Closing an issue while leaving the example row in place is a failure, not a pass.
   const result = await checkEvidence({ ...base, body: `${template}\nCloses #101\n` });
@@ -505,6 +507,7 @@ test("the vended pull request block, left untouched, closes nothing and is not e
   const block = repoFile("vended/pull-request-block.md");
   assert.deepEqual(parseClosesTargets(block, "example-org/app"), []);
   assert.equal(parseEvidenceLine(block), false);
+  assert.equal(parseRefsLine(block), false);
   assert.equal(parseReviewLine(block), false);
   assert.equal(parseTaskNone(block), false);
   // The comment offers the Evidence line, and the table is still there as the longer form.
@@ -991,4 +994,60 @@ test("CLI enforces Review line, Bot exemption, workflow-PR Closes ban and pagina
   });
   assert.equal(taskNone.status, 0, taskNone.out);
   assert.ok(!taskNone.calls.some((c) => c.url.includes("/files")), "non-closing PR must not call /files");
+
+  // Non-closing Refs-only PR passes enforceAll without Task: none and makes zero /files API calls.
+  const refsOnly = await run({
+    ...env,
+    AC_EVIDENCE_ENFORCE_ALL_PRS: "true",
+    __body: "Partial slice.\n\nRefs #101\nReview: none, partial slice\n",
+    __files: [{ filename: ".github/workflows/pr-metadata.yml" }],
+  });
+  assert.equal(refsOnly.status, 0, refsOnly.out);
+  assert.match(refsOnly.out, /Refs/);
+  assert.ok(!refsOnly.calls.some((c) => c.url.includes("/files")), "Refs-only PR must not call /files");
+});
+
+test("a standalone Refs line satisfies enforce-all-prs without Task: none, while still requiring Review and yielding to Closes", async () => {
+  for (const ref of [
+    "Refs #101",
+    "Ref #101",
+    "Refs: #101",
+    "  refs #101 (partial slice)",
+    "Refs example-org/other-repo#42",
+    "Refs https://github.com/example-org/app/issues/101",
+    "Refs http://github.com/example-org/app/issues/101",
+  ]) {
+    const r = await checkEvidence({
+      ...base,
+      body: `Partial slice.\n\n${ref}\nReview: none, partial slice\n`,
+      enforceAll: true,
+    });
+    ok(r);
+    assert.equal(r.applicable, true);
+    assert.equal(r.refsIssue, true, ref);
+  }
+  // Missing or invalid Review still fails on a Refs PR.
+  bad(await checkEvidence({ ...base, body: "Partial slice.\n\nRefs #101\n", enforceAll: true }), /Review:/);
+  bad(await checkEvidence({ ...base, body: "Partial slice.\n\nRefs #101\nReview: none\n", enforceAll: true }), /Review:/);
+  // Placeholders, comments, mid-line prose and malformed numbers do not satisfy enforceAll.
+  for (const invalid of [
+    "Refs #N",
+    "Refs #<number>",
+    "Refs #0",
+    "Refs #101abc",
+    "Refs 101",
+    "<!-- Refs #101 -->",
+    "See Refs #101 in the tracker",
+  ]) {
+    bad(
+      await checkEvidence({
+        ...base,
+        body: `Partial slice.\n\n${invalid}\nReview: none, test\n`,
+        enforceAll: true,
+      }),
+      /Refs #N.*Task: none|Task: none/,
+    );
+  }
+  // Closes still wins over Refs and requires Evidence or table.
+  bad(await checkEvidence({ ...base, body: prBody("Closes #101\nRefs #102", table()), enforceAll: true }), /empty|no rows/i);
 });

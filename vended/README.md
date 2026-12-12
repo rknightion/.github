@@ -37,7 +37,7 @@ Many enrolled repositories carry a template whose Issue and Acceptance evidence 
 - **No template.** The new file is the hub's full template, `docs/ac-evidence/pull_request_template.md`, with the block in it. That file holds the block verbatim between the markers, and `scripts/vend/test_pr_template.py` fails when it and `pull-request-block.md` differ. Edit the block in `vended/pull-request-block.md`, paste it between the markers in the docs template, and the test says whether they match.
 - **Later syncs.** The record holds the hash of the managed block only, at the path the file has. A block edited since the last sync is refused without `--force`, like the `AGENTS.md` block; text outside the markers is the repository's and is never compared. Deleting the file or the block is not an opt-out.
 - **Opt out** with `"pr_template": false`. The file is then left in place and its record is dropped.
-- **Nothing in the block counts as evidence on its own.** Every `Evidence:`, `Task: none` and closing-keyword mention is inside an HTML comment, and `scripts/ac-evidence/ac-evidence-check.test.mjs` runs the block through the checker's parse functions to prove it.
+- **Nothing in the block counts as evidence on its own.** Every `Evidence:`, `Refs`, `Task: none` and closing-keyword mention is inside an HTML comment, and `scripts/ac-evidence/ac-evidence-check.test.mjs` runs the block through the checker's parse functions to prove it.
 
 ## Skills
 
