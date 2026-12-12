@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.49.1](https://github.com/rknightion/.github/compare/v1.49.0...v1.49.1) (2026-12-12)
+
+
+### Build & CI
+
+* **deps:** update dependency astral-sh/uv to v0.13.15 ([#617](https://github.com/rknightion/.github/issues/617)) ([c64820c](https://github.com/rknightion/.github/commit/c64820cac63b4996c0c22f4b6f66517dddaa874e))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.15 ([#618](https://github.com/rknightion/.github/issues/618)) ([6bc1939](https://github.com/rknightion/.github/commit/6bc1939950fc67058ba6b678d8c3479f0529212b))
+* **vended:** enrol rknightion/hcp2otel ([#613](https://github.com/rknightion/.github/issues/613)) ([0def378](https://github.com/rknightion/.github/commit/0def378d9eb20c62300562cbaac196720f4f1f6b))
+
 ## [1.49.0](https://github.com/rknightion/.github/compare/v1.48.3...v1.49.0) (2026-12-12)
 
 
