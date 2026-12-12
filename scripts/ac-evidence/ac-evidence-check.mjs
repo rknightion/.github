@@ -11,8 +11,8 @@
 // Provenance: ported from a private project's checker, with its rules, messages and exit codes kept.
 //
 // A pull request whose body has no closing keyword for an issue is checked only while
-// AC_EVIDENCE_ENFORCE_ALL_PRS is "false". Set to "true", every pull request needs a Closes target or a
-// "Task: none, <reason>" line. The form of a closing keyword is specified in docs/ac-evidence/README.md.
+// AC_EVIDENCE_ENFORCE_ALL_PRS is "false". Set to "true", every pull request needs a Closes target, a "Refs #N" line,
+// or a "Task: none, <reason>" line. The form of a closing keyword is specified in docs/ac-evidence/README.md.
 //
 // The job runs on the pull_request event with a read-only token. The body is untrusted text: it is read live from
 // the API (a re-run of a job keeps the original event payload, so the payload goes stale after an edit), parsed
@@ -60,6 +60,14 @@ export function parseEvidenceLine(body) {
 // "Task: none, <reason>": a change that closes no issue says so, and why.
 export function parseTaskNone(body) {
   return /^[ \t]*Task:[ \t]*none\b[ \t]*[-:,]?[ \t]*\(?[ \t]*\w/im.test(stripComments(body));
+}
+
+// "Refs #N" (or "Refs owner/repo#N", or an issue URL): on a line of its own outside HTML comments,
+// for a partial slice or workflow change that relates to an issue without closing it.
+const REFS_LINE = /^[ \t]*Refs?:?[ \t]+(?:[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+#[1-9]\d*|#[1-9]\d*|https?:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9]\d*)(?!\w)/im;
+
+export function parseRefsLine(body) {
+  return REFS_LINE.test(stripComments(body ?? ""));
 }
 
 // "Review: <who>" or "Review: none, <why>": on a line of its own outside HTML comments.
@@ -314,13 +322,20 @@ export async function checkEvidence({
   if (targets.length === 0) {
     if (!enforceAll) return { applicable: false, errors, checked: [] };
     const taskNone = parseTaskNone(body) || isReleaseNotesOverflow(body, pull, defaultRepo, releaseAuthor);
-    if (!taskNone) {
-      errors.push("this pull request needs either a Closes target (Closes #N) with an \"Evidence: <command and result>\" line or an Acceptance evidence table, or a line \"Task: none, <reason>\"");
+    const refsIssue = parseRefsLine(body);
+    if (!taskNone && !refsIssue) {
+      errors.push("this pull request needs either a Closes target (Closes #N) with an \"Evidence: <command and result>\" line or an Acceptance evidence table, a \"Refs #N\" line, or a line \"Task: none, <reason>\"");
     }
     if (!isAutomatedBotPull(pull, defaultRepo, releaseAuthor, body) && !parseReviewLine(body)) {
       errors.push("this pull request needs a \"Review: <who>\" or \"Review: none, <why>\" line on a line of its own");
     }
-    return { applicable: true, errors, checked: [], ...(taskNone ? { taskNone: true } : {}) };
+    return {
+      applicable: true,
+      errors,
+      checked: [],
+      ...(taskNone ? { taskNone: true } : {}),
+      ...(refsIssue ? { refsIssue: true } : {}),
+    };
   }
   if (!isAutomatedBotPull(pull, defaultRepo, releaseAuthor, body) && !parseReviewLine(body)) {
     errors.push("this pull request needs a \"Review: <who>\" or \"Review: none, <why>\" line on a line of its own");
@@ -337,7 +352,7 @@ export async function checkEvidence({
     }
     if (forbidden.length > 0) {
       errors.push(
-        `pull requests that change .github/workflows/ or .github/actions/ must not carry closing keywords (Closes, Fixes, Resolves); use "Task: none, <reason>" (with "Refs #N") and close the issue manually after proving on a real caller (changed: ${forbidden.join(", ")})`,
+        `pull requests that change .github/workflows/ or .github/actions/ must not carry closing keywords (Closes, Fixes, Resolves); use "Refs #N" or "Task: none, <reason>" and close the issue manually after proving on a real caller (changed: ${forbidden.join(", ")})`,
       );
     }
   } catch (error) {
@@ -543,6 +558,8 @@ async function main(env) {
     console.log("Acceptance evidence not applicable: this pull request closes no issue and enforcement for every pull request is off.");
   } else if (result.taskNone) {
     console.log("Acceptance evidence not owed: this pull request states Task: none with a reason.");
+  } else if (result.refsIssue) {
+    console.log("Acceptance evidence not owed: this pull request references an issue without closing it (Refs).");
   } else {
     for (const c of result.checked) {
       console.log(c.evidenceLine ? `${c.repo}#${c.number}: closed with an Evidence line.` : `${c.repo}#${c.number}: ${c.criteria} acceptance criteria, each with one row of evidence.`);
