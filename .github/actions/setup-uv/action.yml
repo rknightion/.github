@@ -6,7 +6,7 @@ inputs:
     description: "Exact uv version to install (X.Y.Z)."
     required: false
     # renovate: datasource=github-releases depName=astral-sh/uv
-    default: "0.13.14"
+    default: "0.13.15"
 
 runs:
   using: composite
