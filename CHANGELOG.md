@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.50.0](https://github.com/rknightion/.github/compare/v1.49.1...v1.50.0) (2026-12-12)
+
+
+### Features
+
+* **vended:** enrol rknightion/1password2otel ([#621](https://github.com/rknightion/.github/issues/621)) ([db101ab](https://github.com/rknightion/.github/commit/db101ab60fda0db22994e6da9ef5ba20d5f6a38b))
+
 ## [1.49.1](https://github.com/rknightion/.github/compare/v1.49.0...v1.49.1) (2026-12-12)
 
 
