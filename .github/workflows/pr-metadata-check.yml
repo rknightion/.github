@@ -2,20 +2,15 @@ name: PR metadata
 
 # Pull request checks that read the pull request itself rather than the code, kept apart from the
 # heavy CI workflow so that editing a pull request's body or title re-runs only these jobs. The
-# required check is pr-metadata-success. The workflow name differs from the heavy workflow's because
-# the hub reusables key their own concurrency groups on github.workflow.
-run-name: PR ${{ github.event.pull_request.number }} metadata
-
-# No `edited` type, on purpose: work lands by pushing branches, and an `edited` event (a title or body
-# change, or a retarget) fired a second run that cancelled the first. The checker reads the live body, so
-# after fixing a body, re-run the job (`gh run rerun`) or push.
+# required check is pr-metadata-success. Keep `edited` out of ci.yml: edits can supersede an older
+# metadata run for the same pull request, but do not start or cancel heavy CI. Evidence is read live.
+run-name: PR ${{ github.event.pull_request.number }} metadata (${{ github.event.action }})
 
 on:
   pull_request:
-    types: [opened, reopened, synchronize]
+    types: [opened, edited, reopened, synchronize, ready_for_review]
 
-permissions:
-  contents: read
+permissions: {}
 
 concurrency:
   group: pr-meta-caller-${{ github.event.pull_request.number }}
@@ -29,9 +24,9 @@ jobs:
   ac-evidence:
     # The reusable fails on any event but pull_request; this workflow runs on pull requests only.
     permissions:
-      contents: read
-      issues: read
-      pull-requests: read
+      contents: read # read the pinned checker and the tree cited by evidence
+      issues: read # read issue acceptance criteria
+      pull-requests: read # read the live pull request and its changed files
     uses: rknightion/.github/.github/workflows/ac-evidence.yml@6df4ef367477cfa9b13a1a181c76237a71ec0c42 # v1.50.0
     with:
       enforce-all-prs: false
