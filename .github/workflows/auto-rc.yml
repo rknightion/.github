@@ -74,6 +74,9 @@ on:
           Container image the RC publishes, without a tag, e.g.
           ghcr.io/rknightion/graph2otel. Empty (the default) omits the docker
           pull hint from the release notes -- correct for repos that ship no image.
+          The hint names the tag without its leading v (:1.2.3-rc.1), the form
+          container-publish pushes. A caller whose own publisher keeps the v
+          must leave this empty, or the hint names a tag that does not exist.
         required: false
         type: string
         default: ""
