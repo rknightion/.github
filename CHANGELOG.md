@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.50.1](https://github.com/rknightion/.github/compare/v1.50.0...v1.50.1) (2026-12-13)
+
+
+### Build & CI
+
+* rerun the hub metadata check on body edits and ready for review ([#625](https://github.com/rknightion/.github/issues/625)) ([8b7a3a8](https://github.com/rknightion/.github/commit/8b7a3a812d5f4e4d2ab3f13a08f2c789505864b5))
+
+
+### Documentation
+
+* **auto-rc:** say which tag form the image-ref pull hint names ([#629](https://github.com/rknightion/.github/issues/629)) ([73a78e0](https://github.com/rknightion/.github/commit/73a78e07a1ce15dafcadefaa4a5b1658fa6b7e46))
+
 ## [1.50.0](https://github.com/rknightion/.github/compare/v1.49.1...v1.50.0) (2026-12-12)
 
 
