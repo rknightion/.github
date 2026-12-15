@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.50.3](https://github.com/rknightion/.github/compare/v1.50.2...v1.50.3) (2026-12-15)
+
+
+### Bug Fixes
+
+* **vend:** slim shared guidance and require proof of behaviour ([#639](https://github.com/rknightion/.github/issues/639)) ([7629301](https://github.com/rknightion/.github/commit/7629301ea44154ea4acfb4b76868707023b85658))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 2483b02 ([#488](https://github.com/rknightion/.github/issues/488)) ([87a2078](https://github.com/rknightion/.github/commit/87a2078c12048d226291614e36448f73b01d65b1))
+* **renovate:** leave frozen vend fixtures alone ([#635](https://github.com/rknightion/.github/issues/635)) ([04d05a4](https://github.com/rknightion/.github/commit/04d05a4702e0a56e9894fe8fd2df524f99439c9f))
+
 ## [1.50.2](https://github.com/rknightion/.github/compare/v1.50.1...v1.50.2) (2026-12-14)
 
 
