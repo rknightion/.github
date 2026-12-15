@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.50.2](https://github.com/rknightion/.github/compare/v1.50.1...v1.50.2) (2026-12-14)
+
+
+### Build & CI
+
+* **deps:** update github/codeql-action action to v4.39.7 ([#630](https://github.com/rknightion/.github/issues/630)) ([d0e4c39](https://github.com/rknightion/.github/commit/d0e4c394a4cf15f088cd7426277863340a9000a5))
+* **deps:** update googleapis/release-please-action action to v5.0.3 ([#631](https://github.com/rknightion/.github/issues/631)) ([718dc0e](https://github.com/rknightion/.github/commit/718dc0e840ad1ea7775e1c88f5d93628c9a9290c))
+
 ## [1.50.1](https://github.com/rknightion/.github/compare/v1.50.0...v1.50.1) (2026-12-13)
 
 
