@@ -11,21 +11,6 @@ landing: pr
 Issues are public: no hostname, address or email in any issue, pull request or doc. Run `just` with
 stdin from `/dev/null`.
 
-The tracker working model is `~/repos/agent-docs/docs/github-tracker.md` (maintainers only).
-
-## Queue
-
-- The queue is the open issues labelled `ready` (`gh issue list --label ready`). Use the
-  [fleet label standard](fleet/repo-settings-standard.json) and keep one status per open issue.
-  A run marks a claimed issue `queued` on admission and `in-progress` when work starts. Each
-  claim leaves a comment naming the run or session and the UTC time. No Project is read or written.
-- The bot-owned Dependency Dashboard (#3) and Release train status issue (#52) are not part of the
-  queue, regardless of their labels.
-- Issues are created, labelled, commented on and closed with `gh` (`just tracker` is a thin wrapper
-  over it); a close carries a comment with the evidence.
-- A queue row names the issue as `#N`. A legacy board id (`GHC-0001`) resolves with `just issue <ID>`;
-  `.github/tracker/id-map.json` is the map.
-
 ## Credentials
 - Reusable actions `bao-secret` and `broker-token` authenticate against the OpenBao broker, a live
   service and not a test fixture. Its host is deliberately unnamed in this public repo.
@@ -50,7 +35,7 @@ The tracker working model is `~/repos/agent-docs/docs/github-tracker.md` (mainta
 - `chore`, `ci` and `deps` commits still cut patch releases here; do not re-hide them. They wait for one
   daily release: `self-arm-automerge` arms the release PR at once only for a feature, fix or breaking
   change, and otherwise at 06:00 UTC when a release is pending, or on a manual dispatch.
-  `Closes #N` in a commit pushed to main does not reliably auto-close.
+  A closing keyword in a direct commit does not reliably auto-close an issue.
 - Repo settings and rulesets leave no git trace: record before and after values in the task and verify
   by re-reading the API.
 - Never restore a mutable cross-repository `config-file: ...@main` reference for CodeQL.

@@ -121,6 +121,52 @@ SKILL_REWRITES: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
             "[audit-tests](../../review/audit-tests/SKILL.md)",
             "[audit-tests](../audit-tests/SKILL.md)",
         ),
+        # Adapt the pinned workflow at publication, keeping the upstream files reproducible.
+        (
+            (
+                "1. **Write ONE test at a time.** Assert first, watch it go red on the un-fixed\n"
+                "   code, make the code earn green, learn, then write the next. Never a batch up\n"
+                "   front: a batch written against *imagined* behavior pins what you guessed —\n"
+                "   those tests pass when the mechanism breaks and fail when it's fine. Each\n"
+                "   green cycle tells you what the next test should actually assert.\n"
+                "2. **Iterate on the fastest focused runner** (one file, one test name), and run\n"
+                "   the full suite only as a final gate before handing off. Check the exit code,\n"
+                "   not just the output — a runner that prints nothing and a green run look the\n"
+                "   same. On failures, read EVERY red test before fixing one; they often share a\n"
+                "   root cause.\n"
+                "3. **Before calling it done**, prove the test can fail (below) and walk the\n"
+                "   review checklist."
+            ),
+            (
+                "1. Choose the smallest real entry point that shows the intended outcome. Test order is flexible.\n"
+                "2. Run the fastest relevant check and inspect its output. Leave the full suite to the required gate.\n"
+                "3. For a regression, show that the check fails on the base for the right reason and passes on the fix.\n"
+                "   Follow the repository's proof rules for other changes."
+            ),
+        ),
+        (
+            (
+                "A test you never saw fail is decoration. For any regression test — especially\n"
+                "one written *after* the fix — falsify it once: revert or break the production\n"
+                "code the way the bug would, confirm red *for the expected reason*, restore,\n"
+                "confirm green. Verify the revert actually took: a stash or checkout with a\n"
+                'wrong pathspec reverts nothing, silently, and the "red" run quietly tests the\n'
+                'fixed code. The tell: the "red" numbers equal the green numbers.'
+            ),
+            (
+                "For a later regression test, replay it against a verified, isolated base revision or in CI.\n"
+                "Leave the shared working tree and index intact. For a new feature show the real outcome.\n"
+                "For a refactor compare equivalent inputs before and after."
+            ),
+        ),
+        (
+            "Walk this on any test diff, apply fixes in the same pass, re-run the suite:",
+            "Apply relevant fixes together and rerun the affected checks.",
+        ),
+        (
+            "7. Can it fail for the right reason? → falsify once to confirm.",
+            "7. Does the check distinguish the intended result from a plausible error?",
+        ),
     ),
     # `find-overengineering` is deliberately not vended: these projects have users.
     ("refactor-change", "SKILL.md"): (
@@ -683,11 +729,7 @@ def plan_agents(
     want_inner = block[len(AGENTS_BEGIN) : -len(AGENTS_END)]
     plan.record_files[rel] = sha256(want_inner.encode())
     current = read_target(target, rel)
-    if current is None:
-        name = repo.split("/", 1)[1]
-        plan.writes[rel] = (f"# {name}\n\n{block}\n".encode(), None)
-        return
-    text = current.decode("utf-8")
+    text = current.decode("utf-8") if current is not None else f"# {repo.split('/', 1)[1]}\n"
     crlf = uses_crlf(text)
     lf = to_lf(text)
     try:
@@ -706,6 +748,16 @@ def plan_agents(
         b = lf.index(AGENTS_BEGIN)
         e = lf.index(AGENTS_END) + len(AGENTS_END)
         new_lf = lf[:b] + block + lf[e:]
+    # Report possible local exceptions against what the contributor will actually read.
+    # Never change local text or let an unreadable, unmanaged loop guide stop the sync.
+    guides = {rel: new_lf}
+    try:
+        loop = read_target(target, "LOOP.md")
+        if loop is not None:
+            guides["LOOP.md"] = loop.decode("utf-8")
+    except OSError, UnsafePath, UnicodeDecodeError:
+        plan.notes.append("LOOP.md: unable to check local instructions")
+    plan.notes.extend(refs.guide_findings(guides))
     data = from_lf(new_lf, crlf).encode("utf-8")
     if data != current:
         plan.writes[rel] = (data, None)

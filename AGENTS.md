@@ -6,7 +6,7 @@ drift apart. Edit this file, not that one.
 ## What this repo is
 
 A **hub**. Reusable workflows (`.github/workflows/`) and composite actions (`.github/actions/`) that
-roughly 18 other `rknightion` repos call instead of copying workflow bodies, so security and CI
+other repositories call instead of copying workflow bodies, so security and CI
 policy is edited in one place. Nothing here is an application; the deliverable is configuration that
 executes in someone else's CI, sometimes holding someone else's credentials.
 
@@ -125,31 +125,16 @@ This repo's task surface is a `justfile`. Discover it, don't guess it:
 
 ## Tracking work
 
-Work is tracked in this repository's GitHub issues; they are the only queue. Do not add a checklist
-file beside them.
-
-- A pull request body says how it relates to an issue, on a line of its own: `Closes #N` with a line
-  `Evidence: <command and result>` (an `Acceptance evidence` table, header exactly
-  `| Issue | AC | AC text | Evidence class | Proof |`, one row for each acceptance criterion of that
-  issue, is still accepted in its place), `Refs #N` when it only relates to one, or
-  `Task: none, <reason>`. There is no pull request template here on purpose: in this repository it
-  would become the default for every `rknightion` repository. The template that enrolled repositories receive is
-  `docs/ac-evidence/pull_request_template.md`, and the block between its `BEGIN vended` and `END vended` markers must
-  equal `vended/pull-request-block.md` (`scripts/vend/test_pr_template.py` enforces it).
-- A pull request that changes `.github/workflows/` or `.github/actions/` carries no closing keyword:
-  write `Task: none, <reason>`, with `Refs #N` beside it if you like.
-- Work is tracked in issues and labels only; no Project is read or written. The queue is the open
-  issues labelled `ready`; the other working labels are `blocked`, `needs-owner`, `p1`, `p2` and
-  `p3`. Maintainers and the owner's agents create, label, comment on and close issues with `gh`
-  (`just tracker` is a thin wrapper over it), and every close carries the evidence. Contributors
-  never label or close issues.
-- Issues and pull requests are public, so they carry no real identifiers: no email addresses,
-  handles, account ids, host or device names, addresses or coordinates. Write the shape, not the
-  instance. The `privacy-sweep` check scans the lines a pull request adds; the sweep names no real
-  host or account, because spelling one out here would put it in this public repo's history.
-- Older commits, docs and tests cite legacy board ids such as `GHC-0001`. `just issue <ID>` prints the
-  issue each one became; `.github/tracker/id-map.json` is the map.
-- The Dependency Dashboard (#3) and the Release train status issue (#52) are bot-owned: never queue,
-  edit or close them.
-- Read `~/repos/agent-docs/docs/github-tracker.md` before tracking, queueing, closing or landing work
-  here. Closed pre-tracker history is under `.github/tracker/history/`.
+- Use GitHub issues and labels. Keep one status and claim from `ready` with a public session id
+  and UTC time. Only maintainers and authorised agents label or close work. Leave the bot-owned
+  Dependency Dashboard (#3) and Release train status issue (#52) alone.
+- Put `Refs #N`, `Task: none, <reason>` or `Closes #N` on its own line. Closing requires
+  `Evidence: <command and result>` or the [acceptance table](docs/ac-evidence/README.md).
+  For changes to `.github/workflows/` or `.github/actions/`, omit closing keywords from the body
+  and squash message. Use `Refs #N` or `Task: none, <reason>` and close by hand with caller evidence.
+- Keep the hub's pull request template under `docs/ac-evidence/`. A root template becomes the
+  default for every repository. Keep the managed section identical to `vended/pull-request-block.md`.
+- Keep names, addresses, handles, account ids and other real identifiers out of public history,
+  including issue text and sweep rules. Use synthetic examples.
+- `just issue <ID>` resolves old board ids using `.github/tracker/id-map.json`. Closed
+  pre-tracker history lives under `.github/tracker/history/`.

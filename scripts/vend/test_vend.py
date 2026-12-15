@@ -834,6 +834,31 @@ class TestAgents(VendCase):
         self.assertIn("Rule two.", got)
         self.assertTrue(got.endswith("\n## Repo facts\n\nOurs.\n"))
 
+    def test_first_sync_also_reports_repeated_loop_instructions(self) -> None:
+        rule = "Maintainers claim an issue before starting work."
+        (self.src / "vended/AGENTS-block.md").write_text(BLOCK + f"\n- {rule}\n")
+        (self.tgt / "LOOP.md").write_text(f"# Run\n\n- {rule}\n")
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        self.assertIn("LOOP.md:3: repeats", "\n".join(summary["notes"]))
+
+    def test_local_overlap_and_conflicting_proof_are_notes_only(self) -> None:
+        rule = "Maintainers claim an issue before starting work."
+        (self.src / "vended/AGENTS-block.md").write_text(BLOCK + f"\n- {rule}\n")
+        agents = self.tgt / "AGENTS.md"
+        agents.write_text("# Demo\n\nLocal instructions.\n\nSee any new check fail first.\n")
+        loop = self.tgt / "LOOP.md"
+        loop.write_text(f"# Run\n\n- {rule}\n")
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        notes = "\n".join(summary["notes"])
+        self.assertIn("LOOP.md:3: repeats", notes)
+        self.assertIn("blanket failure-first", notes)
+        self.assertNotIn(rule, notes)
+        self.assertEqual(loop.read_text(), f"# Run\n\n- {rule}\n")
+        self.assertTrue(agents.read_text().endswith("See any new check fail first.\n"))
+        self.assertEqual(self.run_vend()[1]["changed"], [])
+
     def test_one_marker_refused(self) -> None:
         (self.tgt / "AGENTS.md").write_text(f"# Demo\n\n{self.BEGIN}\nx\n")
         self.assertEqual(self.run_vend()[0], 1)
