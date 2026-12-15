@@ -47,11 +47,11 @@ There are two kinds of skill under `skills/`:
   recorded in `upstream.lock.json`, with that repository's `LICENSE` beside them. Today they all
   come from [dzhng/skills](https://github.com/dzhng/skills). Never edit one: change the pin with
   `just vend-resync <sha>` (which runs `scripts/vend/resync.py` and then the checker) and review the
-   upstream diff in the pull request. If an upstream skill moves, update its path in the lock
-   before resyncing. `SKILL_REWRITES` in `scripts/vend/vend.py` adjusts links for the consumer's flat
-   skill layout and drops links to skills it does not receive. Each edit
-  names the exact text and it must occur exactly once, so a resync that moves it fails `check-vended`
-  and a sync instead of leaving a dead link. The lock also pins upstream skills marked `"vend": false`;
+  upstream diff in the pull request. If an upstream skill moves, update its path in the lock
+  before resyncing. `SKILL_REWRITES` in `scripts/vend/vend.py` adjusts links for the consumer's flat
+  skill layout, drops links to skills it does not receive and aligns the test workflow with
+  the repository's proof rules. Each edit must match its source exactly once. Upstream drift
+  fails both `check-vended` and sync. The lock also pins upstream skills marked `"vend": false`,
   those are not vended to repositories, but the owner's agent homes install the same pin.
 - **Our own skills** carry a `Source:` line, a "Changes from the source" note and a `LICENSE`
   matching their frontmatter `license:`. `repo-conventions` holds everything the pinned skills get
@@ -77,6 +77,11 @@ in `skills`. No skill in the default set may cite or link an opt-in skill.
   `](../<name>/...)` link, read as a consumer receives the skill, must reach a vended skill.
   Upstream links to `review` and `code-review` are allowed on purpose; the `AGENTS.md` block says
   what they mean here.
+- The contributor guide, shared block and optional Python fragment are checked for repeated maintainer
+  instructions. The check flags known blanket failure-first wording in these files and the testing
+  skills as published. Sync reports matching paragraphs or proof exceptions in a consumer's
+  `AGENTS.md` and `LOOP.md` as notes with line numbers only. Maintainers decide which local rules
+  are intentional. The publisher leaves local text intact.
 - Dead references, in every skill and in the two contributor files: a relative markdown link must
   resolve to a file a consumer has (a link into another skill is left to the rule above), and
   `CONTRIBUTING.md` and the `AGENTS.md` block may not name `release-please-config.json`, which many

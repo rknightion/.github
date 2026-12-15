@@ -1,8 +1,6 @@
 ### Python
 
-Run `just check` with the locked toolchain. Do not edit the vended Ruff base here. Turn local
-conventions into banned APIs or ast-grep rules with repair messages. A waiver names the rule in a
-`noqa` or `ty: ignore` and gives a reason on the line. Never apply unsafe fixes wholesale. Do not
-narrow a catch just to satisfy `BLE001` or `S110`. Keep the documented error behaviour and test the
-error path. See the [shared Python standard](https://github.com/rknightion/.github/blob/main/docs/python-standard.md)
+Use the locked toolchain. Keep local rules outside the shared Ruff base. Name the rule and reason
+for any waiver. Avoid bulk unsafe fixes. Keep exception handling specific and test the error path.
+See the [Python standard](https://github.com/rknightion/.github/blob/main/docs/python-standard.md)
 for recipes, CI and examples.

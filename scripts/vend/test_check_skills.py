@@ -108,6 +108,38 @@ class TestClean(LintCase):
         self.assertRegex(out, r"bad-skill/SKILL\.md:\d+: forbidden term 'kodus'")
 
 
+class TestGuidePolicy(LintCase):
+    def test_repeated_maintainer_rule_in_python_variant(self) -> None:
+        (self.root / "AGENTS-block.md").write_text(
+            "- Maintainers claim an issue before starting work.\n- Run the local gate.\n"
+        )
+        (self.root / "python").mkdir()
+        (self.root / "python/AGENTS-fragment.md").write_text(
+            "### Python\n\nMaintainers claim an issue\nbefore starting work.\n"
+        )
+        self.assertFinding("AGENTS-fragment.md:3: repeats")
+
+    def test_contributor_guide_cannot_reintroduce_a_blanket_test_rule(self) -> None:
+        with (self.root / "CONTRIBUTING.md").open("a") as guide:
+            guide.write("\n\nSee any new check fail first.\n")
+        self.assertFinding("blanket failure-first")
+
+    def test_unconditional_red_proof_in_owned_guidance(self) -> None:
+        self.add_skill(
+            "repo-conventions",
+            body="Every new or changed check is seen failing for the right reason before it passes.",
+        )
+        self.assertFinding("blanket failure-first")
+
+    def test_examples_and_targeted_proof_are_allowed(self) -> None:
+        (self.root / "AGENTS-block.md").write_text(
+            "Show the regression failing on the base and passing after the fix.\n"
+            "```text\nSee any new check fail first.\n```\n"
+            "Keep a local gate where CI is absent.\n"
+        )
+        self.assertEqual(self.lint(), (0, ""))
+
+
 class TestStructure(LintCase):
     def test_missing_guide_files_are_findings(self) -> None:
         for guide in ("CONTRIBUTING.md", "AGENTS-block.md", "docs-style.md"):

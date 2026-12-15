@@ -59,6 +59,48 @@ def prose_lines(text: str, keep_inline_code: bool = False):
             fence = None
 
 
+# Compare complete operating instructions, ignoring wrapping and Markdown list markers.
+# Keep this narrow: a project-specific condition or command can change the rule.
+OPERATING_RULE = re.compile(
+    r"\b(?:maintainers?|issues?|pull requests?|labels?|queue|closing keyword|red proof)\b",
+    re.IGNORECASE,
+)
+BLANKET_RED = re.compile(
+    r"\b(?:see any new check fail first|every new or changed check is seen failing|"
+    r"test-first regardless of change size|assert first, watch it go red)\b",
+    re.IGNORECASE,
+)
+
+
+def guide_findings(guides: dict[str, str]) -> list[str]:
+    """Report locations only. Consumer text may be private."""
+    seen: dict[str, str] = {}
+    findings = []
+    for path, text in guides.items():
+        paragraphs: dict[int, list[str]] = {}
+        start = previous = 0
+        for no, line in prose_lines(text, keep_inline_code=True):
+            line = line.strip()
+            if not line or line.startswith(("#", "<!--")):
+                continue
+            item = re.match(r"^(?:[-*+]|\d+\.)\s+", line)
+            if no != previous + 1 or item or not start:
+                start = no
+                paragraphs[start] = []
+            paragraphs[start].append(line[item.end() :] if item else line)
+            previous = no
+        for no, parts in paragraphs.items():
+            rule = " ".join(" ".join(parts).split())
+            location = f"{path}:{no}"
+            if BLANKET_RED.search(rule):
+                findings.append(f"{location}: blanket failure-first rule, check its scope")
+            if OPERATING_RULE.search(rule):
+                first = seen.setdefault(rule, location)
+                if first != location:
+                    findings.append(f"{location}: repeats the instruction at {first}")
+    return findings
+
+
 def resolve(path: str, target: str) -> str | None:
     """The repository-relative path a link in `path` points at, or None when it is not a local path."""
     if target.startswith(("#", "/")) or SCHEME_RE.match(target):

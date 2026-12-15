@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from refs import TOLERATED_ABSENT_SKILLS, dead_references, path_set, prose_lines
+from refs import TOLERATED_ABSENT_SKILLS, dead_references, guide_findings, path_set, prose_lines
 from vend import (
     AGENTS_PATH,
     CONTRIBUTING_PATH,
@@ -255,6 +255,12 @@ def check_skill(
                 text = apply_rewrites(d.name, rel, text)  # what a consumer receives
             except RewriteError as exc:
                 out.append(f"{f}:0: {exc}")
+            if rel == "SKILL.md" and d.name in {
+                "repo-conventions",
+                "write-tests",
+                "diagnosing-bugs",
+            }:
+                out.extend(guide_findings({str(f): text}))
             link_rules(f, text, d.name, names, out)
             if pinned is None:
                 ref_rules(f, text, d.name, names, out)
@@ -427,6 +433,15 @@ def run(root: Path) -> list[str]:
                     as_path = AGENTS_PATH
                 for no, message in dead_references(as_path, text, consumer, conditional=True):
                     out.append(f"{p}:{no}: {message}")
+    # Include the optional Python section in the same duplicate check as the shared block.
+    guides = (
+        root / "AGENTS-block.md",
+        root / "python/AGENTS-fragment.md",
+        root / CONTRIBUTING_PATH,
+    )
+    out.extend(
+        guide_findings({str(p): p.read_text(encoding="utf-8") for p in guides if p.is_file()})
+    )
     return out
 
 
