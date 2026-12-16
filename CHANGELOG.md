@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.50.4](https://github.com/rknightion/.github/compare/v1.50.3...v1.50.4) (2026-12-16)
+
+
+### Build & CI
+
+* **deps:** update dependency astral-sh/uv to v0.13.16 ([#645](https://github.com/rknightion/.github/issues/645)) ([f14fdae](https://github.com/rknightion/.github/commit/f14fdae7d44b76d0b3510d8fba61ac2bfea32b68))
+
+
+### Miscellaneous
+
+* **deps:** update alpine:3.25 docker digest to 5cae533 ([#642](https://github.com/rknightion/.github/issues/642)) ([c0c6825](https://github.com/rknightion/.github/commit/c0c6825a0de1411c0585938497972aeeb32b63b6))
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.13.16 ([#646](https://github.com/rknightion/.github/issues/646)) ([9f89f0a](https://github.com/rknightion/.github/commit/9f89f0a56e1fbbf3093c789536408e8d45492007))
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 141b0ef ([#647](https://github.com/rknightion/.github/issues/647)) ([5e5db97](https://github.com/rknightion/.github/commit/5e5db97a7831dc44f1fa35907ad900a3a9ca5493))
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 8c4e0b8 ([#644](https://github.com/rknightion/.github/issues/644)) ([c3c62f5](https://github.com/rknightion/.github/commit/c3c62f57e7ef66d8a3f8a915c2f8d58edcce3313))
+
 ## [1.50.3](https://github.com/rknightion/.github/compare/v1.50.2...v1.50.3) (2026-12-15)
 
 
