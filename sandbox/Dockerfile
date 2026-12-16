@@ -12,7 +12,7 @@
 # Each download is checked against the checksum its publisher serves beside it.
 # Versions are tracked by the custom Renovate manager in renovate.json.
 
-FROM alpine:3.25@sha256:5cae533270ab7301a6d13ec3c452b0c9e5b5072dd042cd66a03b3d870b7ee0f1 AS fetch
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS fetch
 SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # The fetch stage is thrown away; only the checked downloads below reach the image.
 # hadolint ignore=DL3018
