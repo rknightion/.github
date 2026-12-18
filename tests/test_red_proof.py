@@ -95,3 +95,7 @@ class RedProof(unittest.TestCase):
             self.assertIn("wrong result", failure.stdout)
             for pattern in ["test_missing", "test_skipped"]:
                 self.assertNotEqual(run(pattern).returncode, 0)
+
+
+def test_selector_confines_paths_comparator():
+    raise AssertionError("intentional focused proof failure")
