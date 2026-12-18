@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.51.0](https://github.com/rknightion/.github/compare/v1.50.6...v1.51.0) (2026-12-18)
+
+
+### Features
+
+* **ci:** run focused Go and Python tests against a pushed ref ([#673](https://github.com/rknightion/.github/issues/673)) ([e1fadc9](https://github.com/rknightion/.github/commit/e1fadc9934600257b7b467458f7afd29af0e697c))
+
+
+### Build & CI
+
+* **deps:** update googleapis/release-please-action action to v5.0.4 ([#669](https://github.com/rknightion/.github/issues/669)) ([8a6492d](https://github.com/rknightion/.github/commit/8a6492df5a2aff69ea91a1614eef57c32a5ba800))
+
 ## [1.50.6](https://github.com/rknightion/.github/compare/v1.50.5...v1.50.6) (2026-12-18)
 
 
