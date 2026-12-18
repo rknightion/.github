@@ -187,7 +187,7 @@ jobs:
           GO
           go test -count=1 -json -run "$PATTERN" "$PACKAGE" | go run "$work/proof.go"
 
-      - uses: rknightion/.github/.github/actions/setup-uv@89e9fb65bcda119fa5bcf905de38dd7623e7fed6 # v1.50.6
+      - uses: rknightion/.github/.github/actions/setup-uv@b55269dec73ed4b3c36a161f92be4d03fc77e676 # v1.51.0
         if: env.RUNTIME == 'pytest'
       - name: Run selected Python tests
         if: env.RUNTIME == 'pytest'
