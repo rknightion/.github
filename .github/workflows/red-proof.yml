@@ -1,0 +1,209 @@
+name: Focused test proof
+run-name: Proof of ${{ inputs.ref }} in ${{ inputs.package }} for ${{ inputs.run_pattern }}
+
+# Both halves of a proof are dispatched from the same default branch.
+# Keep the runs independent even when their selectors match.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Pushed branch, tag or commit to test
+        type: string
+        required: true
+      package:
+        description: Test path in this repository
+        type: string
+        required: true
+      run_pattern:
+        description: pytest -k expression
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      ref:
+        description: Pushed branch, tag or commit to test
+        type: string
+        required: true
+      package:
+        description: Relative Go package (./path or .) or pytest path
+        type: string
+        required: true
+      run_pattern:
+        description: Go -run regexp or pytest -k expression
+        type: string
+        required: true
+      runtime:
+        description: go or pytest
+        type: string
+        required: true
+      python-group:
+        description: Dependency group in the caller's locked uv project
+        type: string
+        default: dev
+      pytest-no-cov:
+        description: Disable pytest-cov suite coverage thresholds for a focused test
+        type: boolean
+        default: false
+      runs-on:
+        description: Linux runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  proof:
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.runs-on || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    env:
+      RUNTIME: ${{ inputs.runtime || 'pytest' }}
+      PACKAGE: ${{ inputs.package }}
+      PATTERN: ${{ inputs.run_pattern }}
+    steps:
+      - name: Check the selector
+        env:
+          TARGET: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          if [[ ! "$TARGET" =~ ^[[:alnum:]_][[:alnum:]_./-]*$ || "$TARGET" == *..* ||
+                ! "$PATTERN" =~ [^[:space:]] || "$PATTERN" == *$'\n'* || "$PATTERN" == *$'\r'* ||
+                ! "$PACKAGE" =~ ^[[:alnum:]_.][[:alnum:]_./-]*$ || "/$PACKAGE/" == */../* ]]; then
+            echo "::error::Expected a ref, a relative package or path and a test pattern"
+            exit 1
+          fi
+          case "$RUNTIME:$PACKAGE" in
+            go:.|go:./*|pytest:*) ;;
+            *) echo "::error::Use go with a local package or pytest with a test path"; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Record the tested commit
+        run: git rev-parse HEAD
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: env.RUNTIME == 'go'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run selected Go tests
+        if: env.RUNTIME == 'go'
+        shell: bash
+        run: |
+          work=$(mktemp -d)
+          trap 'rm -f "$work/proof.go" && rmdir "$work"' EXIT
+          cat > "$work/proof.go" <<'GO'
+          package main
+
+          import (
+              "encoding/json"
+              "fmt"
+              "io"
+              "os"
+              "regexp"
+              "strconv"
+              "strings"
+              "unicode"
+          )
+
+          // Match go test -run. Only unescaped separators outside groups
+          // and character classes split alternatives and path components.
+          func filters(pattern string) [][]*regexp.Regexp {
+              var paths [][]*regexp.Regexp
+              var path []*regexp.Regexp
+              start, groups, classes := 0, 0, 0
+              for i := 0; i <= len(pattern); i++ {
+                  if i < len(pattern) {
+                      switch pattern[i] {
+                      case '\\': i++; continue
+                      case '[': classes++
+                      case ']': if classes > 0 { classes-- }
+                      case '(': if classes == 0 { groups++ }
+                      case ')': if classes == 0 { groups-- }
+                      }
+                      if classes != 0 || groups != 0 || !strings.ContainsRune("/|", rune(pattern[i])) { continue }
+                  }
+                  var part strings.Builder
+                  for _, r := range pattern[start:i] {
+                      switch {
+                      case unicode.IsSpace(r): part.WriteByte('_')
+                      case !strconv.IsPrint(r):
+                          quoted := strconv.QuoteRune(r)
+                          part.WriteString(quoted[1:len(quoted)-1])
+                      default: part.WriteRune(r)
+                      }
+                  }
+                  path = append(path, regexp.MustCompile(part.String()))
+                  if i == len(pattern) || pattern[i] == '|' {
+                      paths = append(paths, path)
+                      path = nil
+                  }
+                  start = i+1
+              }
+              return paths
+          }
+
+          func selected(name string, paths [][]*regexp.Regexp) bool {
+              parts := strings.Split(name, "/")
+              next:
+              for _, path := range paths {
+                  if len(parts) < len(path) { continue }
+                  for i, re := range path {
+                      if !re.MatchString(parts[i]) { continue next }
+                  }
+                  return true
+              }
+              return false
+          }
+
+          func main() {
+              paths := filters(os.Getenv("PATTERN"))
+              type test struct { pkg, name string }
+              parents, passed := map[test]bool{}, map[test]bool{}
+              events := json.NewDecoder(os.Stdin)
+              for {
+                  var e struct { Package, Action, Test, Output string }
+                  if err := events.Decode(&e); err == io.EOF { break } else if err != nil { panic(err) }
+                  fmt.Print(e.Output)
+                  if e.Test == "" { continue }
+                  if e.Action == "run" {
+                      for i, r := range e.Test {
+                          if r == '/' { parents[test{e.Package, e.Test[:i]}] = true }
+                      }
+                  }
+                  if e.Action == "pass" && selected(e.Test, paths) {
+                      passed[test{e.Package, e.Test}] = true
+                  }
+              }
+              for t := range passed {
+                  if !parents[t] { return }
+              }
+              fmt.Fprintln(os.Stderr, "No selected Go test passed")
+              os.Exit(1)
+          }
+          GO
+          go test -count=1 -json -run "$PATTERN" "$PACKAGE" | go run "$work/proof.go"
+
+      - uses: rknightion/.github/.github/actions/setup-uv@89e9fb65bcda119fa5bcf905de38dd7623e7fed6 # v1.50.6
+        if: env.RUNTIME == 'pytest'
+      - name: Run selected Python tests
+        if: env.RUNTIME == 'pytest'
+        env:
+          NO_COV: ${{ inputs.pytest-no-cov }}
+          GROUP: ${{ inputs.python-group || 'dev' }}
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/proof.xml"
+          args=()
+          if [[ "$NO_COV" == true ]]; then args+=(--no-cov); fi
+          uv run --locked --group "$GROUP" python -m pytest "${args[@]}" \
+            --junitxml="$report" -k "$PATTERN" -- "$PACKAGE"
+          python3 - "$report" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          if not any(case.find("skipped") is None for case in ET.parse(sys.argv[1]).iter("testcase")):
+              sys.exit("No selected Python test passed")
+          PY
