@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.50.6](https://github.com/rknightion/.github/compare/v1.50.5...v1.50.6) (2026-12-18)
+
+
+### Build & CI
+
+* **deps:** update dependency astral-sh/uv to v0.14.0 ([#666](https://github.com/rknightion/.github/issues/666)) ([a2bb8c7](https://github.com/rknightion/.github/commit/a2bb8c79e885f8537b4d8d7a7f167c195c6c089d))
+* **deps:** update dependency opentofu/opentofu to v1.13.12 ([#663](https://github.com/rknightion/.github/issues/663)) ([0dd42c1](https://github.com/rknightion/.github/commit/0dd42c18123f5c39866858c3b41d0bf5d20e1f98))
+* **deps:** update oras-project/setup-oras action to v2.0.5 ([#658](https://github.com/rknightion/.github/issues/658)) ([253db5e](https://github.com/rknightion/.github/commit/253db5ebd3560007902bdd6816af7672ae5f4764))
+
+
+### Miscellaneous
+
+* **deps:** update dependency ruff to v0.17.8 ([#665](https://github.com/rknightion/.github/issues/665)) ([c10a56d](https://github.com/rknightion/.github/commit/c10a56d05eaaa27d57d8e18d22eaccac406ecffd))
+* **deps:** update dependency ty to v1.5.0 ([#659](https://github.com/rknightion/.github/issues/659)) ([e3396a8](https://github.com/rknightion/.github/commit/e3396a8138305c6c72ebe425ecab1944e4e6526d))
+* **deps:** update ghcr.io/astral-sh/uv docker tag to v0.14.0 ([#667](https://github.com/rknightion/.github/issues/667)) ([45d1579](https://github.com/rknightion/.github/commit/45d157930bf1c2da17c252a154d593404669fe69))
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 1858503 ([#668](https://github.com/rknightion/.github/issues/668)) ([0e27905](https://github.com/rknightion/.github/commit/0e27905768b621154ad15cdb6b1127456771d91b))
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 7015c58 ([#664](https://github.com/rknightion/.github/issues/664)) ([dbf053f](https://github.com/rknightion/.github/commit/dbf053fa5c0945ece1b3a1392f2292e7e597eada))
+
 ## [1.50.5](https://github.com/rknightion/.github/compare/v1.50.4...v1.50.5) (2026-12-16)
 
 
