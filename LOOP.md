@@ -11,6 +11,10 @@ landing: pr
 Issues are public: no hostname, address or email in any issue, pull request or doc. Run `just` with
 stdin from `/dev/null`.
 
+Run a focused proof against each pushed SHA with
+`gh workflow run red-proof.yml -f ref=<sha> -f package=<test-path> -f run_pattern='<pytest -k expression>'`.
+Compare the failing assertion with the passing run for the same selector. A setup failure proves nothing.
+
 ## Credentials
 - Reusable actions `bao-secret` and `broker-token` authenticate against the OpenBao broker, a live
   service and not a test fixture. Its host is deliberately unnamed in this public repo.

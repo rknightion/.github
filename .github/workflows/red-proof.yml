@@ -1,0 +1,135 @@
+name: Focused test proof
+run-name: Proof of ${{ inputs.ref }} in ${{ inputs.package }} for ${{ inputs.run_pattern }}
+
+# Both halves of a proof are dispatched from the same default branch.
+# Keep the runs independent even when their selectors match.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Pushed branch, tag or commit to test
+        type: string
+        required: true
+      package:
+        description: Test path in this repository
+        type: string
+        required: true
+      run_pattern:
+        description: pytest -k expression
+        type: string
+        required: true
+  workflow_call:
+    inputs:
+      ref:
+        description: Pushed branch, tag or commit to test
+        type: string
+        required: true
+      package:
+        description: Relative Go package (./path or .) or pytest path
+        type: string
+        required: true
+      run_pattern:
+        description: Go -run regexp or pytest -k expression
+        type: string
+        required: true
+      runtime:
+        description: go or pytest
+        type: string
+        required: true
+      python-group:
+        description: Dependency group in the caller's locked uv project
+        type: string
+        default: dev
+      pytest-no-cov:
+        description: Disable pytest-cov suite coverage thresholds for a focused test
+        type: boolean
+        default: false
+      runs-on:
+        description: Linux runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  proof:
+    permissions:
+      contents: read
+    runs-on: ${{ inputs.runs-on || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    env:
+      RUNTIME: ${{ inputs.runtime || 'pytest' }}
+      PACKAGE: ${{ inputs.package }}
+      PATTERN: ${{ inputs.run_pattern }}
+    steps:
+      - name: Check the selector
+        env:
+          TARGET: ${{ inputs.ref }}
+        shell: bash
+        run: |
+          if [[ ! "$TARGET" =~ ^[[:alnum:]_][[:alnum:]_./-]*$ || "$TARGET" == *..* ||
+                ! "$PATTERN" =~ [^[:space:]] || "$PATTERN" == *$'\n'* || "$PATTERN" == *$'\r'* ||
+                ! "$PACKAGE" =~ ^[[:alnum:]_.][[:alnum:]_./-]*$ || "/$PACKAGE/" == */../* ]]; then
+            echo "::error::Expected a ref, a relative package or path and a test pattern"
+            exit 1
+          fi
+          case "$RUNTIME:$PACKAGE" in
+            go:.|go:./*|pytest:*) ;;
+            *) echo "::error::Use go with a local package or pytest with a test path"; exit 1 ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - name: Record the tested commit
+        run: git rev-parse HEAD
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: env.RUNTIME == 'go'
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Run selected Go tests
+        if: env.RUNTIME == 'go'
+        shell: bash
+        run: |
+          go test -count=1 -json -run "$PATTERN" "$PACKAGE" | python3 -c '
+          import json, sys
+          passed, parents, empty = set(), set(), set()
+          for line in sys.stdin:
+              event = json.loads(line)
+              if event.get("Output"):
+                  sys.stdout.write(event["Output"])
+              pkg, test = event.get("Package"), event.get("Test")
+              if test:
+                  if "/" in test:
+                      parents.add((pkg, test.rsplit("/", 1)[0]))
+                  if event["Action"] == "pass":
+                      passed.add((pkg, test))
+              elif event.get("Output", "").strip() == "testing: warning: no tests to run":
+                  empty.add(pkg)
+          # A parent can pass with a missing or skipped subtest.
+          if not any(pkg not in empty for pkg, _ in passed - parents):
+              sys.exit("No selected Go test passed")
+          '
+
+      - uses: rknightion/.github/.github/actions/setup-uv@89e9fb65bcda119fa5bcf905de38dd7623e7fed6 # v1.50.6
+        if: env.RUNTIME == 'pytest'
+      - name: Run selected Python tests
+        if: env.RUNTIME == 'pytest'
+        env:
+          NO_COV: ${{ inputs.pytest-no-cov }}
+          GROUP: ${{ inputs.python-group || 'dev' }}
+        shell: bash
+        run: |
+          report="$RUNNER_TEMP/proof.xml"
+          args=()
+          if [[ "$NO_COV" == true ]]; then args+=(--no-cov); fi
+          uv run --locked --group "$GROUP" python -m pytest "${args[@]}" \
+            --junitxml="$report" -k "$PATTERN" -- "$PACKAGE"
+          python3 - "$report" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          if not any(case.find("skipped") is None for case in ET.parse(sys.argv[1]).iter("testcase")):
+              sys.exit("No selected Python test passed")
+          PY
