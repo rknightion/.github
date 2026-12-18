@@ -54,7 +54,7 @@ class RedProof(unittest.TestCase):
                 "func TestPass(t *testing.T) {}\n"
                 'func TestFail(t *testing.T) { t.Fatal("wrong result") }\n'
                 "func TestSkip(t *testing.T) { t.Skip() }\n"
-                'func TestParent(t *testing.T) { t.Run("Child", TestSkip) }\n'
+                'func TestParent(t *testing.T) { t.Run("Child", TestSkip); t.Run("Passing", TestPass) }\n'
             )
 
             def run(pattern):
@@ -62,6 +62,12 @@ class RedProof(unittest.TestCase):
 
             result = run("^TestPass$")
             self.assertEqual(result.returncode, 0, result.stderr)
+            child = run("TestParent/Passing")
+            self.assertEqual(child.returncode, 0, child.stderr)
+            for pattern in ["TestParent/Passing/Missing", "TestAbsent|TestParent/Passing/Missing"]:
+                with self.subTest(pattern=pattern):
+                    missing = run(pattern)
+                    self.assertNotEqual(missing.returncode, 0, missing.stdout)
             failure = run("Test(Pass|Fail)")
             self.assertNotEqual(failure.returncode, 0)
             self.assertIn("wrong result", failure.stdout)
