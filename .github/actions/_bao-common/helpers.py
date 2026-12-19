@@ -165,7 +165,7 @@ def _cmd_write_token_file(args: list[str]) -> None:
 def _cmd_validate_token_path(args: list[str]) -> None:
     if len(args) != 1:
         raise ValueError("expected <token-file>")
-    _validate_token_file_path(args[0])
+    print(_validate_token_file_path(args[0]))
 
 
 def _cmd_revoke_session_config(args: list[str]) -> None:

@@ -150,6 +150,13 @@ class RevokerTests(unittest.TestCase):
         self.assertNotIn(SESSION_MARKER, result.stdout + result.stderr)
         self.assertIn("HTTP 403", result.stdout)
 
+    def test_relative_token_file_resolves_inside_runner_temp(self):
+        result, calls, remaining, token_exists = self.execute(TOKEN_FILE="bao-cf-token")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(calls), 1)
+        self.assertFalse(remaining)
+        self.assertFalse(token_exists)
+
     def test_refuses_symlink_or_outside_runner_temp_without_deleting_target(self):
         with tempfile.TemporaryDirectory() as extra:
             victim = Path(extra) / "keep-me"

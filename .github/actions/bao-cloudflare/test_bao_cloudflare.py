@@ -149,6 +149,8 @@ class CloudflareMinterTests(unittest.TestCase):
             }
             env.update(options)
             actual_token_file = Path(env["TOKEN_FILE"])
+            if not actual_token_file.is_absolute():
+                actual_token_file = root / "runner-temp" / actual_token_file
             result = subprocess.run(
                 ["bash", "-c", "umask 022\n" + minter_script()],
                 cwd=root,
@@ -228,6 +230,16 @@ class CloudflareMinterTests(unittest.TestCase):
         self.assertEqual([c["stage"] for c in calls], ["oidc", "auth", "creds"])
         self.assertEqual(content, "")
         self.assertNotIn(ERROR_MARKER, result.stdout + result.stderr)
+        self.assertEqual(token_mode, 0o600)
+        self.assertEqual(token_data["client_token"], SESSION_MARKER)
+
+    def test_relative_token_file_writes_inside_runner_temp(self):
+        result, calls, remaining, _content, _outputs, token_data, token_mode = self.execute(
+            TOKEN_FILE="bao-rel-token"
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([c["stage"] for c in calls], ["oidc", "auth", "creds"])
+        self.assertFalse(remaining)
         self.assertEqual(token_mode, 0o600)
         self.assertEqual(token_data["client_token"], SESSION_MARKER)
 
