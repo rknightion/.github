@@ -1,0 +1,147 @@
+name: Mint ephemeral Cloudflare credentials from OpenBao
+description: >-
+  Authenticate to OpenBao via GitHub OIDC, mint a short-lived Cloudflare API
+  token (and optional R2 S3 credentials) into masked environment variables, and
+  stash the OpenBao client token in a private runner temp file for bao-revoke.
+
+# Single-responsibility companion to bao-secret and bao-revoke.
+# Use bao-secret for KV v2 static inputs (such as state passphrases) and
+# bao-cloudflare for ephemeral Cloudflare/R2 leases, followed by an if: always()
+# bao-revoke step to delete the minted Cloudflare token when the job exits.
+#
+# The caller MUST set `permissions: id-token: write`.
+
+inputs:
+  role:
+    description: >-
+      auth/gha JWT role to log in as. Must have token_num_uses=0 so OpenBao
+      does not auto-revoke the token and its Cloudflare lease mid-job.
+    required: true
+  cf-role:
+    description: >-
+      Cloudflare secrets engine role name under <mount>/creds/<cf-role>.
+    required: true
+  mount:
+    description: Cloudflare secrets engine mount point.
+    required: false
+    default: cloudflare-tofu
+  bao-addr:
+    description: >-
+      OpenBao HTTPS address (tailnet-only, e.g. https://openbao.example.com).
+    required: true
+  tailscale-client-id:
+    description: >-
+      Tailscale federated identity client ID (an identifier, not a secret).
+      Not required when join-tailnet is false.
+    required: false
+    default: ""
+  tailscale-audience:
+    description: >-
+      Tailscale federated identity audience (an identifier, not a secret).
+      Not required when join-tailnet is false.
+    required: false
+    default: ""
+  resolve-via:
+    description: >-
+      Hostname to resolve in order to reach OpenBao when NOT joining the tailnet.
+      Ignored when join-tailnet is true.
+    required: false
+    default: ""
+  join-tailnet:
+    description: >-
+      Whether to join the tailnet. Set to 'false' on self-hosted runners that
+      are already on the tailnet.
+    required: false
+    default: "true"
+  token-file:
+    description: >-
+      Path inside runner.temp where the OpenBao client token is stored (mode
+      0600, out of GITHUB_ENV) so bao-revoke can revoke it at job exit.
+    required: false
+    default: ${{ runner.temp }}/bao-cf-token
+
+outputs:
+  token-name:
+    description: >-
+      Non-secret Cloudflare token name (obao-...) minted for this job, useful
+      for audit correlation.
+    value: ${{ steps.mint.outputs.token-name }}
+
+runs:
+  using: composite
+  steps:
+    - name: Join the tailnet
+      if: inputs.join-tailnet == 'true'
+      uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+      with:
+        oauth-client-id: ${{ inputs.tailscale-client-id }}
+        audience: ${{ inputs.tailscale-audience }}
+        tags: tag:gha
+        args: --accept-dns=false
+
+    - name: Work out how to reach OpenBao
+      shell: bash
+      env:
+        BAO_ADDR: ${{ inputs.bao-addr }}
+        JOIN_TAILNET: ${{ inputs.join-tailnet }}
+        RESOLVE_VIA: ${{ inputs.resolve-via }}
+      run: |
+        set +x
+        set -euo pipefail
+        common="$(dirname "${GITHUB_ACTION_PATH:?}")/_bao-common"
+        # shellcheck source=../_bao-common/bao-lib.sh
+        source "${common}/bao-lib.sh"
+        bao_resolve_route
+
+    - name: Mint Cloudflare credentials
+      id: mint
+      shell: bash
+      env:
+        BAO_ADDR: ${{ inputs.bao-addr }}
+        BAO_ROLE: ${{ inputs.role }}
+        CF_MOUNT: ${{ inputs.mount }}
+        CF_ROLE: ${{ inputs.cf-role }}
+        TOKEN_FILE: ${{ inputs.token-file }}
+      run: |
+        set +x
+        set -euo pipefail
+        set -f
+        common="$(dirname "${GITHUB_ACTION_PATH:?}")/_bao-common"
+        helpers="${common}/helpers.py"
+        # shellcheck source=../_bao-common/bao-lib.sh
+        source "${common}/bao-lib.sh"
+
+        LC_ALL=C
+        if ! [[ "$BAO_ADDR" =~ ^https://[A-Za-z0-9.-]+$ &&
+                "$BAO_ROLE" =~ ^[A-Za-z0-9_.-]+$ &&
+                "$CF_MOUNT" =~ ^[A-Za-z0-9_-]+$ &&
+                "$CF_ROLE" =~ ^[A-Za-z0-9_-]+$ ]]; then
+          echo '::error::invalid OpenBao or Cloudflare role inputs'
+          exit 1
+        fi
+        if ! python3 "$helpers" validate-token-path "$TOKEN_FILE" >/dev/null 2>&1; then
+          echo '::error::token-file must be a regular non-symlink path inside RUNNER_TEMP'
+          exit 1
+        fi
+
+        umask 077
+        tmp=$(mktemp -d)
+        trap 'rm -rf -- "$tmp"' EXIT
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        export BAO_SUMMARY="$tmp/summary"
+        export BAO_CF_FILE="$tmp/cf.json"
+        export BAO_ENV_EXPORTS="$tmp/environment"
+        export BAO_CF_OUTPUT="$tmp/outputs"
+
+        bao_oidc_login "$tmp" "$helpers" "$TOKEN_FILE"
+
+        # shellcheck disable=SC2086
+        bao_req "$BAO_CF_FILE" "the Cloudflare credential mint" ${BAO_RESOLVE:-} \
+          --config "$tmp/session.curl" \
+          "${BAO_ADDR}/v1/${CF_MOUNT}/creds/${CF_ROLE}"
+        rm -f -- "$tmp/session.curl"
+
+        python3 "$helpers" export-cloudflare > "$tmp/masks"
+        bao_emit_vetted_exports "$tmp/masks" "$BAO_ENV_EXPORTS" "$BAO_CF_OUTPUT" "$BAO_SUMMARY"

@@ -147,6 +147,7 @@ class ReaderTests(unittest.TestCase):
                 "TMPDIR": str(root / "work"),
                 "FIXTURE_ROOT": str(root),
                 "FIXTURE_VALUES": json.dumps(values or {"sample_key": "value_fixture"}),
+                "GITHUB_ACTION_PATH": str(ACTION.parent),
                 "GITHUB_ENV": str(root / "environment"),
                 "GITHUB_OUTPUT": str(root / "outputs"),
                 "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "request_fixture",

@@ -111,40 +111,13 @@ runs:
         BAO_ADDR: ${{ inputs.bao-addr }}
         JOIN_TAILNET: ${{ inputs.join-tailnet }}
         RESOLVE_VIA: ${{ inputs.resolve-via }}
-      # BAO_RESOLVE is the documented export; host and ip are regex-checked below before the write
-      run: | # zizmor: ignore[github-env]
+      run: |
         set +x
         set -euo pipefail
-        host=${BAO_ADDR#https://}
-        if [ "$JOIN_TAILNET" = "true" ]; then
-          # We joined with --accept-dns=false, so MagicDNS will not resolve the
-          # name. tailscaled's peer list does not depend on DNS.
-          if ! ip=$(tailscale ip -4 openbao 2>/dev/null) || [ -z "$ip" ]; then
-            echo '::error::could not resolve the OpenBao route'
-            exit 1
-          fi
-        elif [ -n "$RESOLVE_VIA" ]; then
-          # Lookup failures and partial results are both rejected without
-          # printing the resolver's diagnostics or the lookup target.
-          if ! ip=$(getent hosts "$RESOLVE_VIA" 2>/dev/null | awk 'NR == 1 {print $1}') || [ -z "$ip" ]; then
-            echo '::error::could not resolve the OpenBao route'
-            exit 1
-          fi
-        else
-          echo "BAO_RESOLVE=" >> "$GITHUB_ENV"
-          echo 'using ambient DNS for OpenBao'
-          exit 0
-        fi
-        # Both parts feed GITHUB_ENV, which parses one assignment per line: refuse
-        # anything but a bare hostname and an IP literal, so no newline or extra
-        # NAME=value pair can ride in on bao-addr, resolve-via or a lookup result.
-        LC_ALL=C  # ASCII-only character classes in the checks below
-        [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::bao-addr is not a plain https://host address"; exit 1; }
-        [[ "$ip" =~ ^[0-9A-Fa-f:.]+$ ]] || { echo "::error::resolved address is not an IP literal"; exit 1; }
-        # curl wants an IPv6 address in brackets; an IPv4 address is written as is.
-        case $ip in *:*) ip="[${ip}]" ;; esac
-        echo "BAO_RESOLVE=--resolve ${host}:443:${ip}" >> "$GITHUB_ENV"
-        echo 'pinned the OpenBao route'
+        common="$(dirname "${GITHUB_ACTION_PATH:?}")/_bao-common"
+        # shellcheck source=../_bao-common/bao-lib.sh
+        source "${common}/bao-lib.sh"
+        bao_resolve_route
 
     - name: Read the secret
       id: read
@@ -155,13 +128,17 @@ runs:
         KV_MOUNT: ${{ inputs.mount }}
         KV_PATH: ${{ inputs.path }}
         ASSERT_DENIAL: ${{ inputs.assert-denial }}
-      # writes only KEY<<delimiter blocks the generator built from keys validated as [A-Z_][A-Z0-9_]*, excluding GITHUB_/RUNNER_/ACTIONS_/NODE_OPTIONS, with a random delimiter
-      run: | # zizmor: ignore[github-env]
+      run: |
         set +x
         set -euo pipefail
         # BAO_RESOLVE is expanded unquoted below so it splits into two words. A
         # bracketed IPv6 pin is also a glob pattern: no pathname expansion here.
         set -f
+        common="$(dirname "${GITHUB_ACTION_PATH:?}")/_bao-common"
+        helpers="${common}/helpers.py"
+        # shellcheck source=../_bao-common/bao-lib.sh
+        source "${common}/bao-lib.sh"
+
         fixture_path=
         case ${ASSERT_DENIAL:-false} in
           true)
@@ -194,67 +171,11 @@ runs:
         export BAO_ENV_EXPORTS="$tmp/environment"
         export BAO_KEYS_OUTPUT="$tmp/outputs"
 
-        # `curl --fail-with-body` needs curl >= 7.76 and NOT every runner has
-        # it: rkps-awsinfra's self-hosted jobs run in a container whose curl
-        # rejects the flag outright (`option --fail-with-body: is unknown`),
-        # which then surfaces as an unrelated-looking JSON decode error on empty
-        # input. Capturing the status code with -w is portable to every curl.
-        req() { # req <outfile> <what> <curl args...>; leaves status in http_code
-          local out=$1 what=$2; shift 2
-          # Ignore .curlrc: it could enable tracing or redirects for a request
-          # that carries credentials.
-          if ! http_code=$(curl -q -s -o "$out" -w '%{http_code}' "$@" 2>/dev/null); then
-            echo "::error::${what} did not complete"
-            return 1
-          fi
-          if [ "$http_code" -ge 400 ]; then
-            echo "::error::${what} returned HTTP ${http_code}"
-            return 1
-          fi
-        }
-
-        req "$tmp/jwt.json" "the GitHub OIDC token request" \
-          -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
-          "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=${BAO_ADDR}"
-        if ! python3 - "$tmp/jwt.json" "$tmp/login.json" >/dev/null 2>&1 <<'PYLOGIN'; then
-        import json, os, sys
-        with open(sys.argv[1], encoding='utf-8') as response:
-            jwt = json.load(response)['value']
-        if (not isinstance(jwt, str) or not jwt
-                or any(ord(c) <= 32 or ord(c) > 126 for c in jwt)):
-            raise ValueError()
-        with open(sys.argv[2], 'x', encoding='utf-8') as request:
-            json.dump({'role': os.environ['BAO_ROLE'], 'jwt': jwt}, request)
-        PYLOGIN
-          echo '::error::could not prepare the OpenBao login request'
-          exit 1
-        fi
-        req "$tmp/auth.json" "auth/gha/login" \
-          ${BAO_RESOLVE} -X POST "${BAO_ADDR}/v1/auth/gha/login" \
-          -H 'Content-Type: application/json' --data-binary @"$tmp/login.json"
-
-        # Both paths need this file. There is no mode that prints the session.
-        # Only curl uses the config, with its ambient configuration disabled.
+        bao_oidc_login "$tmp" "$helpers"
         session_config="$tmp/session.curl"
-        if ! python3 - "$tmp/auth.json" "$session_config" >/dev/null 2>&1 <<'PYSESSION'; then
-        import json, sys
-        source, destination = sys.argv[1:]
-        with open(source, encoding='utf-8') as response:
-            token = json.load(response)['auth']['client_token']
-        if (not isinstance(token, str) or not token
-                or any(ord(c) <= 32 or ord(c) > 126 for c in token)):
-            raise ValueError()
-        # The private directory and umask protect the file at creation.
-        # For printable ASCII, JSON quoting escapes only quotes and backslashes.
-        with open(destination, 'x', encoding='ascii') as config:
-            config.write('header = ' + json.dumps('X-Vault-Token: ' + token) + '\n')
-        PYSESSION
-          echo '::error::could not prepare the OpenBao session'
-          exit 1
-        fi
-        rm -f -- "$tmp/jwt.json" "$tmp/login.json" "$tmp/auth.json"
 
         if [[ -n "$fixture_path" ]]; then
+          # shellcheck disable=SC2086
           if ! denial_code=$(curl -q -s -o "$tmp/denial.json" -w '%{http_code}' \
             --max-time 10 --max-filesize 4096 ${BAO_RESOLVE} \
             --config "$session_config" "${BAO_ADDR}/v1/${KV_MOUNT}/data/${fixture_path}" 2>/dev/null); then
@@ -265,19 +186,7 @@ runs:
             echo '::error::OpenBao denial request did not return HTTP 403'
             exit 1
           fi
-          python3 - "$tmp/denial.json" <<'PYDENIAL'
-        import json, sys
-        try:
-            with open(sys.argv[1], 'rb') as response:
-                body = response.read(4097)
-            if len(body) > 4096 or json.loads(body, object_pairs_hook=list) not in (
-                [('errors', ['permission denied'])],
-                [('errors', ['1 error occurred:\n\t* permission denied\n\n'])],
-            ):
-                raise ValueError()
-        except (OSError, ValueError, RecursionError):
-            raise SystemExit('::error::OpenBao denial response was not a policy denial')
-        PYDENIAL
+          python3 "$helpers" check-denial "$tmp/denial.json"
         fi
 
         # KV v2 reads go through <mount>/data/<path>; the CLI hides that but the
@@ -285,7 +194,8 @@ runs:
         # The ordinary read is also the positive control. OpenBao can return
         # the same 403 for an invalid token, so prove this very token still
         # works AFTER the denial, without logging in again or adding a read.
-        req "$BAO_KV_FILE" "the KV read" ${BAO_RESOLVE} \
+        # shellcheck disable=SC2086
+        bao_req "$BAO_KV_FILE" "the KV read" ${BAO_RESOLVE} \
           --config "$session_config" \
           "${BAO_ADDR}/v1/${KV_MOUNT}/data/${KV_PATH}"
         rm -f -- "$session_config"
@@ -294,91 +204,8 @@ runs:
           exit 1
         fi
 
-        # Export each value as a masked env var. Values never become step
-        # outputs: step outputs persist in the workflow's object graph and are
-        # easy to interpolate somewhere that gets logged, whereas env vars stay
-        # scoped to the job.
-        #
-        # ☠️ WHY THIS IS SHAPED SO DEFENSIVELY -- a real leak, 2026-08-08.
-        #
-        # `::add-mask::` is a workflow COMMAND the runner parses out of the log
-        # stream. There is no file-based equivalent (unlike GITHUB_ENV and
-        # GITHUB_OUTPUT), so the value genuinely has to cross stdout. And the
-        # command is LINE-BASED: handed a multi-line value it registers only the
-        # FIRST line as a secret and echoes every remaining line to the log as
-        # ordinary output.
-        #
-        # An earlier version printed the whole value and masked line-by-line
-        # afterwards, so an RSA private key's body reached the log in cleartext
-        # before anything masked it. Every secret handled until then happened to
-        # be single-line base64, so it stayed invisible until the first PEM.
-        #
-        # Getting the print order right is necessary but NOT sufficient -- it
-        # leaves the next edit one stray print() away from the same bug. So the
-        # log stream is closed off structurally instead:
-        #
-        #   1. The generator's stdout is captured to a FILE. Nothing it writes
-        #      can reach the log, whatever anyone changes it to print later.
-        #   2. Every captured line is then checked to be a single, well-formed
-        #      ::add-mask:: command. A line that is not is a value that escaped,
-        #      so the step FAILS -- reporting the count only, never the content.
-        #   3. Only the vetted lines are emitted.
-        #
-        # The worst a future bug can now do is fail the step. It cannot print.
-        python3 - > "$tmp/masks" <<'PY'
-        import json, os, re, secrets
-        try:
-            with open(os.environ['BAO_KV_FILE']) as response:
-                d = json.load(response)['data']['data']
-            if not isinstance(d, dict):
-                raise ValueError()
-        except (OSError, ValueError, KeyError, TypeError):
-            raise SystemExit('secret reader received an invalid KV response')
-        exports = []
-        seen = set()
-        for k, v in d.items():
-            name = k.upper().replace('-', '_')
-            if (not re.fullmatch(r'[A-Z_][A-Z0-9_]*', name)
-                    or name.startswith(('GITHUB_', 'RUNNER_', 'ACTIONS_'))
-                    or name == 'NODE_OPTIONS' or name in seen):
-                raise SystemExit('secret reader received invalid environment keys')
-            seen.add(name)
-            exports.append((name, str(v)))
-        names = []
-        with open(os.environ['BAO_ENV_EXPORTS'], 'w') as env:
-            for name, v in exports:
-                # One command per LINE, always -- never the whole value when it
-                # spans more than one, since that is the leak.
-                for line in v.splitlines():
-                    if line.strip():
-                        escaped = line.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-                        print(f"::add-mask::{escaped}")
-                names.append(name)
-                # Heredoc form so multi-line values (PEM keys, certs) survive.
-                delimiter = "BAO_" + secrets.token_hex(16)
-                while delimiter in v.splitlines():
-                    delimiter = "BAO_" + secrets.token_hex(16)
-                env.write(f"{name}<<{delimiter}\n{v}\n{delimiter}\n")
-        with open(os.environ['BAO_KEYS_OUTPUT'], 'w') as out:
-            out.write("keys=" + " ".join(names) + "\n")
-        # The summary goes to a file too; the shell prints it after vetting.
-        with open(os.environ['BAO_SUMMARY'], 'w') as s:
-            s.write("read %d key(s): %s\n" % (len(names), " ".join(names)))
-        PY
-
-        # Anything that is not exactly one ::add-mask::<non-empty> line is a
-        # value that escaped the generator. Fail loudly, print only the count.
-        stray=$(grep -cv '^::add-mask::.' "$tmp/masks" || true)
-        if [ "${stray:-0}" -ne 0 ]; then
-          echo "::error::secret reader produced ${stray} unexpected output line(s); refusing to emit them"
-          exit 1
-        fi
-        cat "$tmp/masks"          # every line here is a command the runner consumes
-        # Export only after every mask was vetted and registered. Failures
-        # cannot leave unmasked values in the runner environment.
-        cat "$BAO_ENV_EXPORTS" >> "$GITHUB_ENV"
-        cat "$BAO_KEYS_OUTPUT" >> "$GITHUB_OUTPUT"
-        cat "$BAO_SUMMARY"        # key NAMES only, no values
+        python3 "$helpers" export-kv > "$tmp/masks"
+        bao_emit_vetted_exports "$tmp/masks" "$BAO_ENV_EXPORTS" "$BAO_KEYS_OUTPUT" "$BAO_SUMMARY"
         if [[ -n "$fixture_path" ]]; then
           echo 'authenticated OpenBao policy denial confirmed'
         fi
