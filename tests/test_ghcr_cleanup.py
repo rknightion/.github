@@ -1036,6 +1036,135 @@ class GhcrCleanupRetentionTests(unittest.TestCase):
         self.assertIn("6.0.0-rc.6", after_large.tag_map("charts/app"))
         self.assertIn("6.0.0-rc.6", after_large.tag_map("app"))
 
+    def test_unmatched_image_keeps_independent_rc_and_edge_retention_next_to_matched_chart(
+        self,
+    ) -> None:
+        state = RegistryState(
+            owner="example-owner",
+            owner_type="User",
+            packages={
+                "app": [
+                    version(
+                        1, sha256_digest("1"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                    version(
+                        2, sha256_digest("2"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=1)
+                    ),
+                    version(
+                        3,
+                        sha256_digest("3"),
+                        ["main-cccc33333333"],
+                        now=self.NOW,
+                        age=timedelta(days=7, minutes=5),
+                    ),
+                ],
+                "worker": [
+                    version(
+                        11, sha256_digest("4"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                    version(
+                        12,
+                        sha256_digest("5"),
+                        ["main-cccc33333333"],
+                        now=self.NOW,
+                        age=timedelta(days=7, minutes=5),
+                    ),
+                ],
+                "charts/app": [
+                    version(
+                        21, sha256_digest("6"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                    version(
+                        22, sha256_digest("7"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=1)
+                    ),
+                    version(
+                        23,
+                        sha256_digest("8"),
+                        ["0.0.0-main.t1700000003.gcccc33333333"],
+                        now=self.NOW,
+                        age=timedelta(days=6, hours=23, minutes=55),
+                    ),
+                ],
+            },
+        )
+
+        after, _ = run_workflow(
+            state,
+            packages="app,worker,charts/app",
+            now=self.NOW,
+            overrides={"keep-n-rc": 1},
+        )
+        violations = find_retention_violations(
+            state, after, chart_pkg="charts/app", image_pkg="app"
+        )
+        self.assertEqual(violations, [], f"retention violations: {violations}")
+
+        # charts/app and matched app prune 1.0.0-rc.1 together while keeping 1.0.0-rc.2.
+        self.assertNotIn("1.0.0-rc.1", after.tag_map("charts/app"))
+        self.assertNotIn("1.0.0-rc.1", after.tag_map("app"))
+        self.assertIn("1.0.0-rc.2", after.tag_map("charts/app"))
+        self.assertIn("1.0.0-rc.2", after.tag_map("app"))
+        # Unmatched worker keeps its newest (and only) RC independently.
+        self.assertIn("1.0.0-rc.1", after.tag_map("worker"))
+        # Dev chart edge protection scopes to matched app only, not unmatched worker.
+        self.assertIn("main-cccc33333333", after.tag_map("app"))
+        self.assertNotIn("main-cccc33333333", after.tag_map("worker"))
+
+    def test_multi_chart_packages_isolate_per_chart_retention_on_conflicting_tags(self) -> None:
+        state = RegistryState(
+            owner="example-org",
+            owner_type="Organization",
+            packages={
+                "a": [
+                    version(
+                        1, sha256_digest("1"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                    version(
+                        2, sha256_digest("2"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=1)
+                    ),
+                ],
+                "charts/a": [
+                    version(
+                        11, sha256_digest("3"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                    version(
+                        12, sha256_digest("4"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=1)
+                    ),
+                ],
+                "b": [
+                    version(
+                        21, sha256_digest("5"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                ],
+                "charts/b": [
+                    version(
+                        31, sha256_digest("6"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                ],
+            },
+        )
+
+        after, _ = run_workflow(
+            state,
+            packages="a,charts/a,b,charts/b",
+            now=self.NOW,
+            overrides={"keep-n-rc": 1},
+        )
+        self.assertEqual(
+            find_retention_violations(state, after, chart_pkg="charts/a", image_pkg="a"),
+            [],
+        )
+        self.assertEqual(
+            find_retention_violations(state, after, chart_pkg="charts/b", image_pkg="b"),
+            [],
+        )
+        self.assertNotIn("1.0.0-rc.1", after.tag_map("charts/a"))
+        self.assertNotIn("1.0.0-rc.1", after.tag_map("a"))
+        self.assertIn("1.0.0-rc.2", after.tag_map("charts/a"))
+        self.assertIn("1.0.0-rc.2", after.tag_map("a"))
+        self.assertIn("1.0.0-rc.1", after.tag_map("charts/b"))
+        self.assertIn("1.0.0-rc.1", after.tag_map("b"))
+
 
 if __name__ == "__main__":
     unittest.main()

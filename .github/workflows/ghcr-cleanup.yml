@@ -295,26 +295,31 @@ jobs:
           edge_tags_pattern = os.environ["EDGE_TAGS"]
           protected_pattern = os.environ["PROTECTED_TAGS"]
 
+          def empty_batch_outputs(prefix):
+              return {
+                  f"{prefix}_chart_packages": "",
+                  f"{prefix}_image_packages": "",
+                  f"{prefix}_run_edge": "false",
+                  f"{prefix}_edge_use_regex": "true",
+                  f"{prefix}_edge_delete_tags": edge_tags_pattern,
+                  f"{prefix}_edge_exclude_tags": protected_pattern,
+                  f"{prefix}_run_chart_rc": "false",
+                  f"{prefix}_chart_rc_use_regex": "true",
+                  f"{prefix}_chart_rc_delete_tags": RC_REGEX,
+                  f"{prefix}_chart_rc_exclude_tags": protected_pattern,
+                  f"{prefix}_run_image_rc": "false",
+                  f"{prefix}_image_rc_use_regex": "true",
+                  f"{prefix}_image_rc_delete_tags": RC_REGEX,
+                  f"{prefix}_image_rc_exclude_tags": protected_pattern,
+              }
+
           if not chart_pkgs:
-              write_outputs(
-                  {
-                      "has_charts": "false",
-                      "chart_packages": "",
-                      "image_packages": ",".join(image_pkgs),
-                      "run_edge_prune": "true",
-                      "edge_use_regex": "true",
-                      "edge_delete_tags": edge_tags_pattern,
-                      "edge_exclude_tags": protected_pattern,
-                      "run_chart_rc_prune": "false",
-                      "chart_rc_use_regex": "true",
-                      "chart_rc_delete_tags": RC_REGEX,
-                      "chart_rc_exclude_tags": protected_pattern,
-                      "run_image_rc_prune": "false",
-                      "image_rc_use_regex": "true",
-                      "image_rc_delete_tags": RC_REGEX,
-                      "image_rc_exclude_tags": protected_pattern,
-                  }
-              )
+              outputs = {
+                  "unmatched_image_packages": ",".join(image_pkgs),
+              }
+              outputs.update(empty_batch_outputs("b1"))
+              outputs.update(empty_batch_outputs("b2"))
+              write_outputs(outputs)
               sys.exit(0)
 
           keep_n_rc = int(os.environ["KEEP_N_RC"])
@@ -349,175 +354,302 @@ jobs:
           def is_protected(ver):
               return any(protected_re.search(t) for t in tags_of(ver))
 
-          # 1. Decide retained vs pruned RC tags from chart packages.
-          retained_chart_rc_tags = set()
-          all_chart_rc_tags = set()
-          chart_protected_tags = set()
+          def chart_target_names(chart_pkg):
+              if chart_pkg.startswith("charts/"):
+                  suffix = chart_pkg[len("charts/"):]
+                  return {suffix, suffix.rsplit("/", 1)[-1]}
+              prefix, suffix = chart_pkg.split("/charts/", 1)
+              return {f"{prefix}/{suffix}", suffix, suffix.rsplit("/", 1)[-1]}
 
-          for pkg in chart_pkgs:
-              rc_candidates = []
-              for ver in versions_by_pkg[pkg]:
-                  tags = tags_of(ver)
-                  protected_hits = [t for t in tags if protected_re.search(t)]
-                  chart_protected_tags.update(protected_hits)
-                  rc_hits = [t for t in tags if rc_re.search(t)]
-                  if not rc_hits:
+          def match_images_for_chart(chart_pkg):
+              targets = chart_target_names(chart_pkg)
+              matched = [
+                  img
+                  for img in image_pkgs
+                  if img in targets or img.rsplit("/", 1)[-1] in targets
+              ]
+              if not matched and len(chart_pkgs) == 1 and len(image_pkgs) == 1:
+                  matched = list(image_pkgs)
+              return matched
+
+          # Associate each chart with matching image packages; unmatched images stay independent.
+          charts_by_image = {img: [] for img in image_pkgs}
+          chart_to_images = {}
+          for chart_pkg in chart_pkgs:
+              matched = match_images_for_chart(chart_pkg)
+              chart_to_images[chart_pkg] = matched
+              for img in matched:
+                  charts_by_image[img].append(chart_pkg)
+
+          unmatched_image_pkgs = [img for img in image_pkgs if not charts_by_image[img]]
+
+          # Connect chart packages that share a matched image into the same unit.
+          units = []
+          seen_charts = set()
+          for chart_pkg in chart_pkgs:
+              if chart_pkg in seen_charts:
+                  continue
+              unit_charts = []
+              unit_images = []
+              queue_charts = [chart_pkg]
+              while queue_charts:
+                  c = queue_charts.pop(0)
+                  if c in seen_charts:
                       continue
-                  all_chart_rc_tags.update(rc_hits)
-                  if protected_hits:
-                      retained_chart_rc_tags.update(rc_hits)
-                  else:
-                      rc_candidates.append(ver)
-              rc_candidates.sort(
-                  key=lambda v: (parse_ts(v["updated_at"]), int(v.get("id", 0))),
-                  reverse=True,
-              )
-              for ver in rc_candidates[:keep_n_rc]:
-                  for t in tags_of(ver):
-                      if rc_re.search(t):
-                          retained_chart_rc_tags.add(t)
+                  seen_charts.add(c)
+                  unit_charts.append(c)
+                  for img in chart_to_images[c]:
+                      if img not in unit_images:
+                          unit_images.append(img)
+                          for sibling in charts_by_image[img]:
+                              if sibling not in seen_charts:
+                                  queue_charts.append(sibling)
+              units.append((unit_charts, unit_images))
 
-          pruned_chart_rc_tags = all_chart_rc_tags - retained_chart_rc_tags
+          def plan_unit(unit_charts, unit_images):
+              retained_chart_rc_tags = set()
+              all_chart_rc_tags = set()
+              chart_protected_tags = set()
 
-          # 2. Collect edge SHAs pinned by any dev chart that survives dev-chart pruning.
-          pinned_shas = set()
-          for pkg in chart_pkgs:
-              for ver in versions_by_pkg[pkg]:
-                  tags = tags_of(ver)
-                  updated = parse_ts(ver["updated_at"])
-                  survives = (
-                      is_protected(ver)
-                      or any(t in retained_chart_rc_tags for t in tags)
-                      or updated >= dev_chart_cutoff
-                  )
-                  if not survives:
-                      continue
-                  for t in tags:
-                      if dev_chart_re.search(t):
-                          m = dev_sha_re.match(t)
-                          if m:
-                              pinned_shas.add(m.group(1).lower())
-
-          # 3. Protect edge image tags pinned by surviving dev charts.
-          pinned_edge_tags = set()
-          edge_delete_tags = set()
-          image_protected_tags = set()
-
-          for pkg in image_pkgs:
-              for ver in versions_by_pkg[pkg]:
-                  tags = tags_of(ver)
-                  prot = is_protected(ver)
-                  if prot:
-                      image_protected_tags.update(t for t in tags if protected_re.search(t))
-                  updated = parse_ts(ver["updated_at"])
-                  for t in tags:
-                      if not edge_re.search(t):
+              for pkg in unit_charts:
+                  rc_candidates = []
+                  for ver in versions_by_pkg[pkg]:
+                      tags = tags_of(ver)
+                      protected_hits = [t for t in tags if protected_re.search(t)]
+                      chart_protected_tags.update(protected_hits)
+                      rc_hits = [t for t in tags if rc_re.search(t)]
+                      if not rc_hits:
                           continue
-                      is_pinned = any(
-                          t == f"main-{sha}" or t.startswith(f"main-{sha}-")
-                          for sha in pinned_shas
+                      all_chart_rc_tags.update(rc_hits)
+                      if protected_hits:
+                          retained_chart_rc_tags.update(rc_hits)
+                      else:
+                          rc_candidates.append(ver)
+                  rc_candidates.sort(
+                      key=lambda v: (parse_ts(v["updated_at"]), int(v.get("id", 0))),
+                      reverse=True,
+                  )
+                  for ver in rc_candidates[:keep_n_rc]:
+                      for t in tags_of(ver):
+                          if rc_re.search(t):
+                              retained_chart_rc_tags.add(t)
+
+              pruned_chart_rc_tags = all_chart_rc_tags - retained_chart_rc_tags
+
+              pinned_shas = set()
+              for pkg in unit_charts:
+                  for ver in versions_by_pkg[pkg]:
+                      tags = tags_of(ver)
+                      updated = parse_ts(ver["updated_at"])
+                      survives = (
+                          is_protected(ver)
+                          or any(t in retained_chart_rc_tags for t in tags)
+                          or updated >= dev_chart_cutoff
                       )
-                      if is_pinned:
-                          pinned_edge_tags.add(t)
-                      elif not prot and updated < edge_cutoff:
-                          edge_delete_tags.add(t)
+                      if not survives:
+                          continue
+                      for t in tags:
+                          if dev_chart_re.search(t):
+                              m = dev_sha_re.match(t)
+                              if m:
+                                  pinned_shas.add(m.group(1).lower())
 
-          edge_exclude_regex = combine_regex(protected_pattern, pinned_edge_tags)
-          if len(edge_exclude_regex) <= MAX_REGEX_LEN:
-              edge_use_regex = "true"
-              edge_delete_out = edge_tags_pattern
-              edge_exclude_out = edge_exclude_regex
-              run_edge_prune = "true"
-          else:
-              edge_use_regex = "false"
-              edge_delete_out = ",".join(sorted(edge_delete_tags))
-              edge_exclude_out = ",".join(
-                  sorted(chart_protected_tags | image_protected_tags | pinned_edge_tags)
+              pinned_edge_tags = set()
+              edge_delete_tags = set()
+              image_protected_tags = set()
+
+              for pkg in unit_images:
+                  for ver in versions_by_pkg[pkg]:
+                      tags = tags_of(ver)
+                      prot = is_protected(ver)
+                      if prot:
+                          image_protected_tags.update(t for t in tags if protected_re.search(t))
+                      updated = parse_ts(ver["updated_at"])
+                      for t in tags:
+                          if not edge_re.search(t):
+                              continue
+                          is_pinned = any(
+                              t == f"main-{sha}" or t.startswith(f"main-{sha}-")
+                              for sha in pinned_shas
+                          )
+                          if is_pinned:
+                              pinned_edge_tags.add(t)
+                          elif not prot and updated < edge_cutoff:
+                              edge_delete_tags.add(t)
+
+              image_kept_rc_tags = set(retained_chart_rc_tags)
+              all_nonprot_image_rc_tags = set()
+
+              for pkg in unit_images:
+                  rc_candidates = []
+                  for ver in versions_by_pkg[pkg]:
+                      if is_protected(ver):
+                          continue
+                      rc_hits = [t for t in tags_of(ver) if rc_re.search(t)]
+                      if not rc_hits:
+                          continue
+                      all_nonprot_image_rc_tags.update(rc_hits)
+                      if any(t not in pruned_chart_rc_tags for t in rc_hits):
+                          rc_candidates.append(ver)
+                  rc_candidates.sort(
+                      key=lambda v: (parse_ts(v["updated_at"]), int(v.get("id", 0))),
+                      reverse=True,
+                  )
+                  for ver in rc_candidates[:keep_n_rc]:
+                      for t in tags_of(ver):
+                          if rc_re.search(t) and t not in pruned_chart_rc_tags:
+                              image_kept_rc_tags.add(t)
+
+              image_pruned_rc_tags = all_nonprot_image_rc_tags - image_kept_rc_tags
+              return {
+                  "charts": list(unit_charts),
+                  "images": list(unit_images),
+                  "chart_protected_tags": chart_protected_tags,
+                  "image_protected_tags": image_protected_tags,
+                  "retained_chart_rc_tags": retained_chart_rc_tags,
+                  "pruned_chart_rc_tags": pruned_chart_rc_tags,
+                  "pinned_edge_tags": pinned_edge_tags,
+                  "edge_delete_tags": edge_delete_tags,
+                  "image_kept_rc_tags": image_kept_rc_tags,
+                  "image_pruned_rc_tags": image_pruned_rc_tags,
+              }
+
+          def units_conflict(a, b):
+              return bool(
+                  (a["retained_chart_rc_tags"] & b["pruned_chart_rc_tags"])
+                  or (b["retained_chart_rc_tags"] & a["pruned_chart_rc_tags"])
+                  or (a["image_kept_rc_tags"] & b["image_pruned_rc_tags"])
+                  or (b["image_kept_rc_tags"] & a["image_pruned_rc_tags"])
+                  or (a["pinned_edge_tags"] & b["edge_delete_tags"])
+                  or (b["pinned_edge_tags"] & a["edge_delete_tags"])
               )
-              run_edge_prune = "true" if edge_delete_out else "false"
 
-          # 4. Align image RC retention with retained chart RC tags.
-          image_kept_rc_tags = set(retained_chart_rc_tags)
-          all_nonprot_image_rc_tags = set()
+          def merge_plans(target, src):
+              target["charts"].extend(src["charts"])
+              target["images"].extend(src["images"])
+              target["chart_protected_tags"].update(src["chart_protected_tags"])
+              target["image_protected_tags"].update(src["image_protected_tags"])
+              target["retained_chart_rc_tags"].update(src["retained_chart_rc_tags"])
+              target["pruned_chart_rc_tags"].update(src["pruned_chart_rc_tags"])
+              target["pruned_chart_rc_tags"].difference_update(target["retained_chart_rc_tags"])
+              target["pinned_edge_tags"].update(src["pinned_edge_tags"])
+              target["edge_delete_tags"].update(src["edge_delete_tags"])
+              target["edge_delete_tags"].difference_update(target["pinned_edge_tags"])
+              target["image_kept_rc_tags"].update(src["image_kept_rc_tags"])
+              target["image_pruned_rc_tags"].update(src["image_pruned_rc_tags"])
+              target["image_pruned_rc_tags"].difference_update(target["image_kept_rc_tags"])
 
-          for pkg in image_pkgs:
-              rc_candidates = []
-              for ver in versions_by_pkg[pkg]:
-                  if is_protected(ver):
-                      continue
-                  rc_hits = [t for t in tags_of(ver) if rc_re.search(t)]
-                  if not rc_hits:
-                      continue
-                  all_nonprot_image_rc_tags.update(rc_hits)
-                  if any(t not in pruned_chart_rc_tags for t in rc_hits):
-                      rc_candidates.append(ver)
-              rc_candidates.sort(
-                  key=lambda v: (parse_ts(v["updated_at"]), int(v.get("id", 0))),
-                  reverse=True,
+          planned_units = [plan_unit(c, imgs) for c, imgs in units]
+          batches = []
+          for u in planned_units:
+              if not batches:
+                  batches.append(u)
+              elif not units_conflict(batches[0], u):
+                  merge_plans(batches[0], u)
+              elif len(batches) == 1:
+                  batches.append(u)
+              else:
+                  merge_plans(batches[1], u)
+
+          def encode_batch(prefix, batch):
+              if batch is None:
+                  return empty_batch_outputs(prefix)
+              has_images = bool(batch["images"])
+              has_charts = bool(batch["charts"])
+
+              edge_exclude_regex = combine_regex(protected_pattern, batch["pinned_edge_tags"])
+              if not has_images:
+                  edge_use_regex = "true"
+                  edge_delete_out = edge_tags_pattern
+                  edge_exclude_out = protected_pattern
+                  run_edge = "false"
+              elif len(edge_exclude_regex) <= MAX_REGEX_LEN:
+                  edge_use_regex = "true"
+                  edge_delete_out = edge_tags_pattern
+                  edge_exclude_out = edge_exclude_regex
+                  run_edge = "true"
+              else:
+                  edge_use_regex = "false"
+                  edge_delete_out = ",".join(sorted(batch["edge_delete_tags"]))
+                  edge_exclude_out = ",".join(
+                      sorted(
+                          batch["chart_protected_tags"]
+                          | batch["image_protected_tags"]
+                          | batch["pinned_edge_tags"]
+                      )
+                  )
+                  run_edge = "true" if edge_delete_out else "false"
+
+              chart_rc_exclude_regex = combine_regex(
+                  protected_pattern, batch["retained_chart_rc_tags"]
               )
-              for ver in rc_candidates[:keep_n_rc]:
-                  for t in tags_of(ver):
-                      if rc_re.search(t) and t not in pruned_chart_rc_tags:
-                          image_kept_rc_tags.add(t)
+              if not has_charts:
+                  chart_rc_use_regex = "true"
+                  chart_rc_delete_out = RC_REGEX
+                  chart_rc_exclude_out = protected_pattern
+                  run_chart_rc = "false"
+              elif len(chart_rc_exclude_regex) <= MAX_REGEX_LEN:
+                  chart_rc_use_regex = "true"
+                  chart_rc_delete_out = RC_REGEX
+                  chart_rc_exclude_out = chart_rc_exclude_regex
+                  run_chart_rc = "true"
+              else:
+                  chart_rc_use_regex = "false"
+                  chart_rc_delete_out = ",".join(sorted(batch["pruned_chart_rc_tags"]))
+                  chart_rc_exclude_out = ",".join(
+                      sorted(batch["chart_protected_tags"] | batch["retained_chart_rc_tags"])
+                  )
+                  run_chart_rc = "true" if chart_rc_delete_out else "false"
 
-          image_pruned_rc_tags = all_nonprot_image_rc_tags - image_kept_rc_tags
+              image_rc_exclude_regex = combine_regex(
+                  protected_pattern, batch["image_kept_rc_tags"]
+              )
+              if not has_images:
+                  image_rc_use_regex = "true"
+                  image_rc_delete_out = RC_REGEX
+                  image_rc_exclude_out = protected_pattern
+                  run_image_rc = "false"
+              elif len(image_rc_exclude_regex) <= MAX_REGEX_LEN:
+                  image_rc_use_regex = "true"
+                  image_rc_delete_out = RC_REGEX
+                  image_rc_exclude_out = image_rc_exclude_regex
+                  run_image_rc = "true"
+              else:
+                  image_rc_use_regex = "false"
+                  image_rc_delete_out = ",".join(sorted(batch["image_pruned_rc_tags"]))
+                  image_rc_exclude_out = ",".join(
+                      sorted(batch["image_protected_tags"] | batch["image_kept_rc_tags"])
+                  )
+                  run_image_rc = "true" if image_rc_delete_out else "false"
 
-          chart_rc_exclude_regex = combine_regex(protected_pattern, retained_chart_rc_tags)
-          if len(chart_rc_exclude_regex) <= MAX_REGEX_LEN:
-              chart_rc_use_regex = "true"
-              chart_rc_delete_out = RC_REGEX
-              chart_rc_exclude_out = chart_rc_exclude_regex
-              run_chart_rc_prune = "true"
-          else:
-              chart_rc_use_regex = "false"
-              chart_rc_delete_out = ",".join(sorted(pruned_chart_rc_tags))
-              chart_rc_exclude_out = ",".join(sorted(chart_protected_tags | retained_chart_rc_tags))
-              run_chart_rc_prune = "true" if chart_rc_delete_out else "false"
+              return {
+                  f"{prefix}_chart_packages": ",".join(batch["charts"]),
+                  f"{prefix}_image_packages": ",".join(batch["images"]),
+                  f"{prefix}_run_edge": run_edge,
+                  f"{prefix}_edge_use_regex": edge_use_regex,
+                  f"{prefix}_edge_delete_tags": edge_delete_out,
+                  f"{prefix}_edge_exclude_tags": edge_exclude_out,
+                  f"{prefix}_run_chart_rc": run_chart_rc,
+                  f"{prefix}_chart_rc_use_regex": chart_rc_use_regex,
+                  f"{prefix}_chart_rc_delete_tags": chart_rc_delete_out,
+                  f"{prefix}_chart_rc_exclude_tags": chart_rc_exclude_out,
+                  f"{prefix}_run_image_rc": run_image_rc,
+                  f"{prefix}_image_rc_use_regex": image_rc_use_regex,
+                  f"{prefix}_image_rc_delete_tags": image_rc_delete_out,
+                  f"{prefix}_image_rc_exclude_tags": image_rc_exclude_out,
+              }
 
-          image_rc_exclude_regex = combine_regex(protected_pattern, image_kept_rc_tags)
-          if not image_pkgs:
-              image_rc_use_regex = "true"
-              image_rc_delete_out = RC_REGEX
-              image_rc_exclude_out = protected_pattern
-              run_image_rc_prune = "false"
-          elif len(image_rc_exclude_regex) <= MAX_REGEX_LEN:
-              image_rc_use_regex = "true"
-              image_rc_delete_out = RC_REGEX
-              image_rc_exclude_out = image_rc_exclude_regex
-              run_image_rc_prune = "true"
-          else:
-              image_rc_use_regex = "false"
-              image_rc_delete_out = ",".join(sorted(image_pruned_rc_tags))
-              image_rc_exclude_out = ",".join(sorted(image_protected_tags | image_kept_rc_tags))
-              run_image_rc_prune = "true" if image_rc_delete_out else "false"
+          outputs = {
+              "unmatched_image_packages": ",".join(unmatched_image_pkgs),
+          }
+          outputs.update(encode_batch("b1", batches[0]))
+          outputs.update(encode_batch("b2", batches[1] if len(batches) > 1 else None))
 
           print(
-              f"Planned retention: charts={len(chart_pkgs)} images={len(image_pkgs)} "
-              f"pinned_edge_tags={len(pinned_edge_tags)} "
-              f"retained_chart_rc={len(retained_chart_rc_tags)} "
-              f"pruned_chart_rc={len(pruned_chart_rc_tags)} "
-              f"image_kept_rc={len(image_kept_rc_tags)}"
+              f"Planned retention: chart_units={len(units)} batches={len(batches)} "
+              f"unmatched_images={len(unmatched_image_pkgs)}"
           )
-
-          write_outputs(
-              {
-                  "has_charts": "true",
-                  "chart_packages": ",".join(chart_pkgs),
-                  "image_packages": ",".join(image_pkgs),
-                  "run_edge_prune": run_edge_prune,
-                  "edge_use_regex": edge_use_regex,
-                  "edge_delete_tags": edge_delete_out,
-                  "edge_exclude_tags": edge_exclude_out,
-                  "run_chart_rc_prune": run_chart_rc_prune,
-                  "chart_rc_use_regex": chart_rc_use_regex,
-                  "chart_rc_delete_tags": chart_rc_delete_out,
-                  "chart_rc_exclude_tags": chart_rc_exclude_out,
-                  "run_image_rc_prune": run_image_rc_prune,
-                  "image_rc_use_regex": image_rc_use_regex,
-                  "image_rc_delete_tags": image_rc_delete_out,
-                  "image_rc_exclude_tags": image_rc_exclude_out,
-              }
-          )
+          write_outputs(outputs)
           PY
 
       # Abandoned buildkit layer caches only. container-publish keeps one moving
@@ -539,7 +671,8 @@ jobs:
 
       # Dev chart versions from pushes to main. Pruned BEFORE edge images so
       # expired dev charts leave first, matching the 7-day edge image window;
-      # any edge tag pinned by a surviving dev chart is excluded below.
+      # any edge tag pinned by a surviving dev chart is excluded below for its
+      # associated image package(s).
       - name: Prune old dev chart versions
         uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
@@ -553,63 +686,114 @@ jobs:
           validate: true
           dry-run: ${{ inputs.dry-run }}
 
-      # Edge images from ordinary pushes to main. `main` itself is never deleted
-      # (it is the moving edge pointer); only the pinned main-<sha> history is,
-      # excluding any edge tag still pinned by a retained dev chart.
-      - name: Prune old edge images
-        if: steps.plan.outputs.run_edge_prune == 'true'
+      # Image packages without a matching chart package keep independent
+      # per-package edge retention and keep-n-rc pruning.
+      - name: Prune old edge images (unmatched)
+        if: steps.plan.outputs.unmatched_image_packages != ''
         uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           token: ${{ github.token }}
-          packages: ${{ inputs.packages }}
-          use-regex: ${{ steps.plan.outputs.edge_use_regex == 'true' }}
-          delete-tags: ${{ steps.plan.outputs.edge_delete_tags }}
-          exclude-tags: ${{ steps.plan.outputs.edge_exclude_tags }}
+          packages: ${{ steps.plan.outputs.unmatched_image_packages }}
+          use-regex: true
+          delete-tags: ${{ inputs.edge-tags }}
+          exclude-tags: ${{ inputs.protected-tags }}
           older-than: ${{ inputs.edge-older-than }}
           delete-orphaned-images: true
           validate: true
           dry-run: ${{ inputs.dry-run }}
 
-      # Coordinated RC pruning when chart packages are present: charts and images
-      # retain the same RC tag set instead of computing independent keep-n counts.
-      - name: Prune old release candidates (charts)
-        if: steps.plan.outputs.run_chart_rc_prune == 'true'
+      - name: Prune old release candidates (unmatched)
+        if: steps.plan.outputs.unmatched_image_packages != ''
         uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           token: ${{ github.token }}
-          packages: ${{ steps.plan.outputs.chart_packages }}
-          use-regex: ${{ steps.plan.outputs.chart_rc_use_regex == 'true' }}
-          delete-tags: ${{ steps.plan.outputs.chart_rc_delete_tags }}
-          exclude-tags: ${{ steps.plan.outputs.chart_rc_exclude_tags }}
-          delete-orphaned-images: true
-          validate: true
-          dry-run: ${{ inputs.dry-run }}
-
-      - name: Prune old release candidates (images)
-        if: steps.plan.outputs.run_image_rc_prune == 'true'
-        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
-        with:
-          token: ${{ github.token }}
-          packages: ${{ steps.plan.outputs.image_packages }}
-          use-regex: ${{ steps.plan.outputs.image_rc_use_regex == 'true' }}
-          delete-tags: ${{ steps.plan.outputs.image_rc_delete_tags }}
-          exclude-tags: ${{ steps.plan.outputs.image_rc_exclude_tags }}
-          delete-orphaned-images: true
-          validate: true
-          dry-run: ${{ inputs.dry-run }}
-
-      # Image-only packages (no chart package in inputs.packages): keep the newest
-      # N release candidates directly.
-      - name: Prune old release candidates
-        if: steps.plan.outputs.has_charts != 'true'
-        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
-        with:
-          token: ${{ github.token }}
-          packages: ${{ inputs.packages }}
+          packages: ${{ steps.plan.outputs.unmatched_image_packages }}
           use-regex: true
           delete-tags: '^.*-rc\.[0-9]+$'
           exclude-tags: ${{ inputs.protected-tags }}
           keep-n-tagged: ${{ inputs.keep-n-rc }}
+          delete-orphaned-images: true
+          validate: true
+          dry-run: ${{ inputs.dry-run }}
+
+      # Coordinated edge and RC pruning scoped to matched chart/image pairs.
+      - name: Prune old edge images (matched)
+        if: steps.plan.outputs.b1_run_edge == 'true'
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          token: ${{ github.token }}
+          packages: ${{ steps.plan.outputs.b1_image_packages }}
+          use-regex: ${{ steps.plan.outputs.b1_edge_use_regex == 'true' }}
+          delete-tags: ${{ steps.plan.outputs.b1_edge_delete_tags }}
+          exclude-tags: ${{ steps.plan.outputs.b1_edge_exclude_tags }}
+          older-than: ${{ inputs.edge-older-than }}
+          delete-orphaned-images: true
+          validate: true
+          dry-run: ${{ inputs.dry-run }}
+
+      - name: Prune old release candidates (charts)
+        if: steps.plan.outputs.b1_run_chart_rc == 'true'
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          token: ${{ github.token }}
+          packages: ${{ steps.plan.outputs.b1_chart_packages }}
+          use-regex: ${{ steps.plan.outputs.b1_chart_rc_use_regex == 'true' }}
+          delete-tags: ${{ steps.plan.outputs.b1_chart_rc_delete_tags }}
+          exclude-tags: ${{ steps.plan.outputs.b1_chart_rc_exclude_tags }}
+          delete-orphaned-images: true
+          validate: true
+          dry-run: ${{ inputs.dry-run }}
+
+      - name: Prune old release candidates (matched images)
+        if: steps.plan.outputs.b1_run_image_rc == 'true'
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          token: ${{ github.token }}
+          packages: ${{ steps.plan.outputs.b1_image_packages }}
+          use-regex: ${{ steps.plan.outputs.b1_image_rc_use_regex == 'true' }}
+          delete-tags: ${{ steps.plan.outputs.b1_image_rc_delete_tags }}
+          exclude-tags: ${{ steps.plan.outputs.b1_image_rc_exclude_tags }}
+          delete-orphaned-images: true
+          validate: true
+          dry-run: ${{ inputs.dry-run }}
+
+      # Second isolated batch when multiple charts disagree on which RC or edge tags to retain.
+      - name: Prune old edge images (matched batch 2)
+        if: steps.plan.outputs.b2_run_edge == 'true'
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          token: ${{ github.token }}
+          packages: ${{ steps.plan.outputs.b2_image_packages }}
+          use-regex: ${{ steps.plan.outputs.b2_edge_use_regex == 'true' }}
+          delete-tags: ${{ steps.plan.outputs.b2_edge_delete_tags }}
+          exclude-tags: ${{ steps.plan.outputs.b2_edge_exclude_tags }}
+          older-than: ${{ inputs.edge-older-than }}
+          delete-orphaned-images: true
+          validate: true
+          dry-run: ${{ inputs.dry-run }}
+
+      - name: Prune old release candidates (charts batch 2)
+        if: steps.plan.outputs.b2_run_chart_rc == 'true'
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          token: ${{ github.token }}
+          packages: ${{ steps.plan.outputs.b2_chart_packages }}
+          use-regex: ${{ steps.plan.outputs.b2_chart_rc_use_regex == 'true' }}
+          delete-tags: ${{ steps.plan.outputs.b2_chart_rc_delete_tags }}
+          exclude-tags: ${{ steps.plan.outputs.b2_chart_rc_exclude_tags }}
+          delete-orphaned-images: true
+          validate: true
+          dry-run: ${{ inputs.dry-run }}
+
+      - name: Prune old release candidates (matched images batch 2)
+        if: steps.plan.outputs.b2_run_image_rc == 'true'
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          token: ${{ github.token }}
+          packages: ${{ steps.plan.outputs.b2_image_packages }}
+          use-regex: ${{ steps.plan.outputs.b2_image_rc_use_regex == 'true' }}
+          delete-tags: ${{ steps.plan.outputs.b2_image_rc_delete_tags }}
+          exclude-tags: ${{ steps.plan.outputs.b2_image_rc_exclude_tags }}
           delete-orphaned-images: true
           validate: true
           dry-run: ${{ inputs.dry-run }}
