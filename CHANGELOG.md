@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.51.1](https://github.com/rknightion/.github/compare/v1.51.0...v1.51.1) (2026-12-18)
+
+
+### Build & CI
+
+* **deps:** update otel/weaver docker tag to v0.30.0 ([#676](https://github.com/rknightion/.github/issues/676)) ([fe818a6](https://github.com/rknightion/.github/commit/fe818a61ed95df09d100590c8627156d95cb9b8d))
+
 ## [1.51.0](https://github.com/rknightion/.github/compare/v1.50.6...v1.51.0) (2026-12-18)
 
 
