@@ -1,0 +1,65 @@
+name: Revoke an OpenBao session token
+description: >-
+  Revoke the OpenBao client token saved by bao-cloudflare so its leased
+  Cloudflare API token (and derived R2 credentials) is deleted immediately at
+  job exit, and remove the temporary token file.
+
+inputs:
+  token-file:
+    description: >-
+      Path inside runner.temp written by bao-cloudflare. If absent, the action
+      exits 0 so it does not mask an earlier failure.
+    required: false
+    default: ${{ runner.temp }}/bao-cf-token
+
+runs:
+  using: composite
+  steps:
+    - name: Revoke OpenBao token
+      shell: bash
+      env:
+        TOKEN_FILE: ${{ inputs.token-file }}
+      run: |
+        set +x
+        set -euo pipefail
+        set -f
+        common="$(dirname "${GITHUB_ACTION_PATH:?}")/_bao-common"
+        helpers="${common}/helpers.py"
+
+        if ! TOKEN_FILE=$(python3 "$helpers" validate-token-path "$TOKEN_FILE" 2>/dev/null); then
+          echo '::error::token-file must be a regular non-symlink path inside RUNNER_TEMP'
+          exit 1
+        fi
+        if [ ! -e "$TOKEN_FILE" ]; then
+          echo 'no OpenBao token file to revoke'
+          exit 0
+        fi
+
+        umask 077
+        tmp=$(mktemp -d)
+        trap 'rm -rf -- "$tmp"; rm -f -- "$TOKEN_FILE"' EXIT
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+
+        if ! python3 "$helpers" revoke-session-config "$TOKEN_FILE" "$tmp/session.curl" "$tmp/meta" >/dev/null 2>&1; then
+          echo '::error::could not read the OpenBao token file'
+          exit 1
+        fi
+        {
+          IFS= read -r BAO_ADDR
+          IFS= read -r BAO_RESOLVE || true
+        } < "$tmp/meta"
+
+        # shellcheck disable=SC2086 # BAO_RESOLVE intentionally splits into --resolve <pin> with set -f active
+        if ! http_code=$(curl -q -s --max-time 20 -o /dev/null -w '%{http_code}' \
+          ${BAO_RESOLVE} -X POST --config "$tmp/session.curl" \
+          "${BAO_ADDR}/v1/auth/token/revoke-self" 2>/dev/null); then
+          echo '::error::auth/token/revoke-self did not complete'
+          exit 1
+        fi
+        if [ "$http_code" != "204" ] && [ "$http_code" != "200" ]; then
+          echo "::error::auth/token/revoke-self returned HTTP ${http_code}"
+          exit 1
+        fi
+        echo "revoked OpenBao token (HTTP ${http_code})"

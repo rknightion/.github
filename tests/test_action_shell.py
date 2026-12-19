@@ -65,11 +65,17 @@ def run_script(script, env, stub_getent=None):
 
 
 class PinningTest(unittest.TestCase):
-    ACTIONS = ("broker-token", "bao-secret")
+    ACTIONS = ("broker-token", "bao-secret", "bao-cloudflare")
+    QUIET_ACTIONS = ("bao-secret", "bao-cloudflare")
 
     def pin(self, action, stub, via=VIA):
         script = step_script(action, PIN_STEP)
-        env = {"BAO_ADDR": f"https://{HOST}", "JOIN_TAILNET": "false", "RESOLVE_VIA": via}
+        env = {
+            "BAO_ADDR": f"https://{HOST}",
+            "JOIN_TAILNET": "false",
+            "RESOLVE_VIA": via,
+            "GITHUB_ACTION_PATH": str(ACTIONS / action),
+        }
         return run_script(script, env, stub)
 
     def assert_private_route_not_logged(self, result, pinned_address=""):
@@ -85,7 +91,7 @@ class PinningTest(unittest.TestCase):
                 # getent exits 2 when the host is absent.
                 result, exported = self.pin(action, "exit 2")
                 self.assertNotEqual(result.returncode, 0)
-                if action == "bao-secret":
+                if action in self.QUIET_ACTIONS:
                     self.assert_private_route_not_logged(result)
                     self.assertIn("::error::could not resolve the OpenBao route", result.stdout)
                 else:
@@ -93,16 +99,20 @@ class PinningTest(unittest.TestCase):
                 self.assertEqual(exported, "")
 
     def test_secret_resolver_suppresses_private_lookup_diagnostics(self):
-        result, exported = self.pin("bao-secret", 'printf "%s\\n" "$2" >&2; exit 2')
-        self.assertNotEqual(result.returncode, 0)
-        self.assert_private_route_not_logged(result)
-        self.assertEqual(exported, "")
+        for action in self.QUIET_ACTIONS:
+            with self.subTest(action=action):
+                result, exported = self.pin(action, 'printf "%s\\n" "$2" >&2; exit 2')
+                self.assertNotEqual(result.returncode, 0)
+                self.assert_private_route_not_logged(result)
+                self.assertEqual(exported, "")
 
     def test_secret_resolver_does_not_log_ambient_dns_target(self):
-        result, exported = self.pin("bao-secret", "exit 99", via="")
-        self.assertEqual(result.returncode, 0)
-        self.assert_private_route_not_logged(result)
-        self.assertEqual(exported, "BAO_RESOLVE=\n")
+        for action in self.QUIET_ACTIONS:
+            with self.subTest(action=action):
+                result, exported = self.pin(action, "exit 99", via="")
+                self.assertEqual(result.returncode, 0)
+                self.assert_private_route_not_logged(result)
+                self.assertEqual(exported, "BAO_RESOLVE=\n")
 
     def test_ipv4_result_is_written_unchanged(self):
         for action in self.ACTIONS:
@@ -112,7 +122,7 @@ class PinningTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(exported, f"BAO_RESOLVE=--resolve {HOST}:443:192.0.2.10\n")
-                if action == "bao-secret":
+                if action in self.QUIET_ACTIONS:
                     self.assert_private_route_not_logged(
                         result, exported.split(":443:", 1)[1].strip()
                     )
@@ -125,7 +135,7 @@ class PinningTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(exported, f"BAO_RESOLVE=--resolve {HOST}:443:[2001:db8::10]\n")
-                if action == "bao-secret":
+                if action in self.QUIET_ACTIONS:
                     address = exported.split(":443:", 1)[1].strip().strip("[]")
                     self.assert_private_route_not_logged(result, address)
 
