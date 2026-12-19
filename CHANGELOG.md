@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.52.0](https://github.com/rknightion/.github/compare/v1.51.1...v1.52.0) (2026-12-19)
+
+
+### Features
+
+* **actions:** add bao-cloudflare and bao-revoke composite actions ([#678](https://github.com/rknightion/.github/issues/678)) ([0864555](https://github.com/rknightion/.github/commit/08645550c4a57563b508bd910e60de02884ab165))
+
 ## [1.51.1](https://github.com/rknightion/.github/compare/v1.51.0...v1.51.1) (2026-12-18)
 
 
