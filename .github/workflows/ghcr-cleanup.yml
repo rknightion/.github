@@ -98,6 +98,12 @@ on:
 permissions:
   contents: read
 
+# Serialize cleanup runs per repository at workflow level so the planning,
+# dev-chart/unmatched job, and coordinated batch matrix share one lock.
+concurrency:
+  group: ghcr-cleanup-${{ github.repository }}
+  cancel-in-progress: false
+
 jobs:
   prune:
     name: prune ${{ inputs.packages }}
@@ -108,14 +114,13 @@ jobs:
     # 30-minute timeout less than halfway through. Steady-state weekly runs take
     # a couple of minutes; the ceiling exists for the initial backlog.
     timeout-minutes: 300
-    # Two concurrent prunes on one package race each other's version listings and
-    # one deletes a digest the other has already resolved. Serialize, never cancel.
-    concurrency:
-      group: ghcr-cleanup-${{ github.repository }}
-      cancel-in-progress: false
     permissions:
       contents: read
       packages: write # delete package versions
+    outputs:
+      unmatched_image_packages: ${{ steps.plan.outputs.unmatched_image_packages }}
+      has_batches: ${{ steps.plan.outputs.has_batches }}
+      batches: ${{ steps.plan.outputs.batches }}
     steps:
       # Coordinate chart and image retention before deleting anything:
       # - Dev charts (0.0.0-main.*) are pruned before edge images (main-*), and
@@ -295,31 +300,14 @@ jobs:
           edge_tags_pattern = os.environ["EDGE_TAGS"]
           protected_pattern = os.environ["PROTECTED_TAGS"]
 
-          def empty_batch_outputs(prefix):
-              return {
-                  f"{prefix}_chart_packages": "",
-                  f"{prefix}_image_packages": "",
-                  f"{prefix}_run_edge": "false",
-                  f"{prefix}_edge_use_regex": "true",
-                  f"{prefix}_edge_delete_tags": edge_tags_pattern,
-                  f"{prefix}_edge_exclude_tags": protected_pattern,
-                  f"{prefix}_run_chart_rc": "false",
-                  f"{prefix}_chart_rc_use_regex": "true",
-                  f"{prefix}_chart_rc_delete_tags": RC_REGEX,
-                  f"{prefix}_chart_rc_exclude_tags": protected_pattern,
-                  f"{prefix}_run_image_rc": "false",
-                  f"{prefix}_image_rc_use_regex": "true",
-                  f"{prefix}_image_rc_delete_tags": RC_REGEX,
-                  f"{prefix}_image_rc_exclude_tags": protected_pattern,
-              }
-
           if not chart_pkgs:
-              outputs = {
-                  "unmatched_image_packages": ",".join(image_pkgs),
-              }
-              outputs.update(empty_batch_outputs("b1"))
-              outputs.update(empty_batch_outputs("b2"))
-              write_outputs(outputs)
+              write_outputs(
+                  {
+                      "unmatched_image_packages": ",".join(image_pkgs),
+                      "has_batches": "false",
+                      "batches": "[]",
+                  }
+              )
               sys.exit(0)
 
           keep_n_rc = int(os.environ["KEEP_N_RC"])
@@ -354,23 +342,29 @@ jobs:
           def is_protected(ver):
               return any(protected_re.search(t) for t in tags_of(ver))
 
-          def chart_target_names(chart_pkg):
+          def chart_exact_targets(chart_pkg):
               if chart_pkg.startswith("charts/"):
                   suffix = chart_pkg[len("charts/"):]
-                  return {suffix, suffix.rsplit("/", 1)[-1]}
+                  return (suffix, suffix.rsplit("/", 1)[-1])
               prefix, suffix = chart_pkg.split("/charts/", 1)
-              return {f"{prefix}/{suffix}", suffix, suffix.rsplit("/", 1)[-1]}
+              return (f"{prefix}/{suffix}", suffix.rsplit("/", 1)[-1])
 
           def match_images_for_chart(chart_pkg):
-              targets = chart_target_names(chart_pkg)
-              matched = [
-                  img
-                  for img in image_pkgs
-                  if img in targets or img.rsplit("/", 1)[-1] in targets
+              exact_target, basename = chart_exact_targets(chart_pkg)
+              # 1. Prefer exact full package-name match (e.g. charts/alpha/app -> alpha/app).
+              exact_matches = [img for img in image_pkgs if img == exact_target]
+              if exact_matches:
+                  return exact_matches
+              # 2. Only fall back to basename when it identifies a single unambiguous image.
+              basename_matches = [
+                  img for img in image_pkgs if img.rsplit("/", 1)[-1] == basename
               ]
-              if not matched and len(chart_pkgs) == 1 and len(image_pkgs) == 1:
-                  matched = list(image_pkgs)
-              return matched
+              if len(basename_matches) == 1:
+                  return basename_matches
+              # 3. Single-chart + single-image fallback when names differ.
+              if not basename_matches and len(chart_pkgs) == 1 and len(image_pkgs) == 1:
+                  return list(image_pkgs)
+              return []
 
           # Associate each chart with matching image packages; unmatched images stay independent.
           charts_by_image = {img: [] for img in image_pkgs}
@@ -531,45 +525,41 @@ jobs:
               target["image_protected_tags"].update(src["image_protected_tags"])
               target["retained_chart_rc_tags"].update(src["retained_chart_rc_tags"])
               target["pruned_chart_rc_tags"].update(src["pruned_chart_rc_tags"])
-              target["pruned_chart_rc_tags"].difference_update(target["retained_chart_rc_tags"])
               target["pinned_edge_tags"].update(src["pinned_edge_tags"])
               target["edge_delete_tags"].update(src["edge_delete_tags"])
-              target["edge_delete_tags"].difference_update(target["pinned_edge_tags"])
               target["image_kept_rc_tags"].update(src["image_kept_rc_tags"])
               target["image_pruned_rc_tags"].update(src["image_pruned_rc_tags"])
-              target["image_pruned_rc_tags"].difference_update(target["image_kept_rc_tags"])
 
+          # Partition into as many conflict-free batches as needed via first-fit coloring.
           planned_units = [plan_unit(c, imgs) for c, imgs in units]
           batches = []
           for u in planned_units:
-              if not batches:
+              placed = False
+              for existing in batches:
+                  if not units_conflict(existing, u):
+                      merge_plans(existing, u)
+                      placed = True
+                      break
+              if not placed:
                   batches.append(u)
-              elif not units_conflict(batches[0], u):
-                  merge_plans(batches[0], u)
-              elif len(batches) == 1:
-                  batches.append(u)
-              else:
-                  merge_plans(batches[1], u)
 
-          def encode_batch(prefix, batch):
-              if batch is None:
-                  return empty_batch_outputs(prefix)
+          def encode_batch(idx, batch):
               has_images = bool(batch["images"])
               has_charts = bool(batch["charts"])
 
               edge_exclude_regex = combine_regex(protected_pattern, batch["pinned_edge_tags"])
               if not has_images:
-                  edge_use_regex = "true"
+                  edge_use_regex = True
                   edge_delete_out = edge_tags_pattern
                   edge_exclude_out = protected_pattern
-                  run_edge = "false"
+                  run_edge = False
               elif len(edge_exclude_regex) <= MAX_REGEX_LEN:
-                  edge_use_regex = "true"
+                  edge_use_regex = True
                   edge_delete_out = edge_tags_pattern
                   edge_exclude_out = edge_exclude_regex
-                  run_edge = "true"
+                  run_edge = True
               else:
-                  edge_use_regex = "false"
+                  edge_use_regex = False
                   edge_delete_out = ",".join(sorted(batch["edge_delete_tags"]))
                   edge_exclude_out = ",".join(
                       sorted(
@@ -578,78 +568,82 @@ jobs:
                           | batch["pinned_edge_tags"]
                       )
                   )
-                  run_edge = "true" if edge_delete_out else "false"
+                  run_edge = bool(edge_delete_out)
 
               chart_rc_exclude_regex = combine_regex(
                   protected_pattern, batch["retained_chart_rc_tags"]
               )
               if not has_charts:
-                  chart_rc_use_regex = "true"
+                  chart_rc_use_regex = True
                   chart_rc_delete_out = RC_REGEX
                   chart_rc_exclude_out = protected_pattern
-                  run_chart_rc = "false"
+                  run_chart_rc = False
               elif len(chart_rc_exclude_regex) <= MAX_REGEX_LEN:
-                  chart_rc_use_regex = "true"
+                  chart_rc_use_regex = True
                   chart_rc_delete_out = RC_REGEX
                   chart_rc_exclude_out = chart_rc_exclude_regex
-                  run_chart_rc = "true"
+                  run_chart_rc = True
               else:
-                  chart_rc_use_regex = "false"
+                  chart_rc_use_regex = False
                   chart_rc_delete_out = ",".join(sorted(batch["pruned_chart_rc_tags"]))
                   chart_rc_exclude_out = ",".join(
                       sorted(batch["chart_protected_tags"] | batch["retained_chart_rc_tags"])
                   )
-                  run_chart_rc = "true" if chart_rc_delete_out else "false"
+                  run_chart_rc = bool(chart_rc_delete_out)
 
               image_rc_exclude_regex = combine_regex(
                   protected_pattern, batch["image_kept_rc_tags"]
               )
               if not has_images:
-                  image_rc_use_regex = "true"
+                  image_rc_use_regex = True
                   image_rc_delete_out = RC_REGEX
                   image_rc_exclude_out = protected_pattern
-                  run_image_rc = "false"
+                  run_image_rc = False
               elif len(image_rc_exclude_regex) <= MAX_REGEX_LEN:
-                  image_rc_use_regex = "true"
+                  image_rc_use_regex = True
                   image_rc_delete_out = RC_REGEX
                   image_rc_exclude_out = image_rc_exclude_regex
-                  run_image_rc = "true"
+                  run_image_rc = True
               else:
-                  image_rc_use_regex = "false"
+                  image_rc_use_regex = False
                   image_rc_delete_out = ",".join(sorted(batch["image_pruned_rc_tags"]))
                   image_rc_exclude_out = ",".join(
                       sorted(batch["image_protected_tags"] | batch["image_kept_rc_tags"])
                   )
-                  run_image_rc = "true" if image_rc_delete_out else "false"
+                  run_image_rc = bool(image_rc_delete_out)
 
+              all_pkgs = list(batch["images"]) + list(batch["charts"])
               return {
-                  f"{prefix}_chart_packages": ",".join(batch["charts"]),
-                  f"{prefix}_image_packages": ",".join(batch["images"]),
-                  f"{prefix}_run_edge": run_edge,
-                  f"{prefix}_edge_use_regex": edge_use_regex,
-                  f"{prefix}_edge_delete_tags": edge_delete_out,
-                  f"{prefix}_edge_exclude_tags": edge_exclude_out,
-                  f"{prefix}_run_chart_rc": run_chart_rc,
-                  f"{prefix}_chart_rc_use_regex": chart_rc_use_regex,
-                  f"{prefix}_chart_rc_delete_tags": chart_rc_delete_out,
-                  f"{prefix}_chart_rc_exclude_tags": chart_rc_exclude_out,
-                  f"{prefix}_run_image_rc": run_image_rc,
-                  f"{prefix}_image_rc_use_regex": image_rc_use_regex,
-                  f"{prefix}_image_rc_delete_tags": image_rc_delete_out,
-                  f"{prefix}_image_rc_exclude_tags": image_rc_exclude_out,
+                  "id": idx,
+                  "all_packages": ",".join(all_pkgs),
+                  "chart_packages": ",".join(batch["charts"]),
+                  "image_packages": ",".join(batch["images"]),
+                  "run_edge": run_edge,
+                  "edge_use_regex": edge_use_regex,
+                  "edge_delete_tags": edge_delete_out,
+                  "edge_exclude_tags": edge_exclude_out,
+                  "run_chart_rc": run_chart_rc,
+                  "chart_rc_use_regex": chart_rc_use_regex,
+                  "chart_rc_delete_tags": chart_rc_delete_out,
+                  "chart_rc_exclude_tags": chart_rc_exclude_out,
+                  "run_image_rc": run_image_rc,
+                  "image_rc_use_regex": image_rc_use_regex,
+                  "image_rc_delete_tags": image_rc_delete_out,
+                  "image_rc_exclude_tags": image_rc_exclude_out,
               }
 
-          outputs = {
-              "unmatched_image_packages": ",".join(unmatched_image_pkgs),
-          }
-          outputs.update(encode_batch("b1", batches[0]))
-          outputs.update(encode_batch("b2", batches[1] if len(batches) > 1 else None))
-
+          encoded_batches = [encode_batch(idx, b) for idx, b in enumerate(batches, start=1)]
           print(
-              f"Planned retention: chart_units={len(units)} batches={len(batches)} "
+              f"Planned retention: chart_units={len(units)} batches={len(encoded_batches)} "
               f"unmatched_images={len(unmatched_image_pkgs)}"
           )
-          write_outputs(outputs)
+          write_outputs(
+              {
+                  "unmatched_image_packages": ",".join(unmatched_image_pkgs),
+                  "has_batches": "true" if encoded_batches else "false",
+                  "batches": json.dumps(encoded_batches, separators=(",", ":")),
+              }
+          )
           PY
 
       # Abandoned buildkit layer caches only. container-publish keeps one moving
@@ -671,8 +665,8 @@ jobs:
 
       # Dev chart versions from pushes to main. Pruned BEFORE edge images so
       # expired dev charts leave first, matching the 7-day edge image window;
-      # any edge tag pinned by a surviving dev chart is excluded below for its
-      # associated image package(s).
+      # any edge tag pinned by a surviving dev chart is excluded in prune_batches
+      # for its associated image package(s).
       - name: Prune old dev chart versions
         uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
@@ -716,84 +710,73 @@ jobs:
           validate: true
           dry-run: ${{ inputs.dry-run }}
 
-      # Coordinated edge and RC pruning scoped to matched chart/image pairs.
-      - name: Prune old edge images (matched)
-        if: steps.plan.outputs.b1_run_edge == 'true'
+      # Sweep orphans for unmatched packages (or all packages when no chart batches exist).
+      - name: Prune orphans (unmatched)
+        if: steps.plan.outputs.unmatched_image_packages != '' || steps.plan.outputs.has_batches != 'true'
         uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           token: ${{ github.token }}
-          packages: ${{ steps.plan.outputs.b1_image_packages }}
-          use-regex: ${{ steps.plan.outputs.b1_edge_use_regex == 'true' }}
-          delete-tags: ${{ steps.plan.outputs.b1_edge_delete_tags }}
-          exclude-tags: ${{ steps.plan.outputs.b1_edge_exclude_tags }}
+          packages: ${{ steps.plan.outputs.has_batches != 'true' && inputs.packages || steps.plan.outputs.unmatched_image_packages }}
+          use-regex: true
+          exclude-tags: ${{ inputs.protected-tags }}
+          delete-orphaned-images: true
+          keep-n-untagged: 0
+          validate: true
+          dry-run: ${{ inputs.dry-run }}
+
+  # Coordinated edge and RC pruning in isolated conflict-free batches, running
+  # after dev-chart pruning so expired dev charts are already removed.
+  prune_batches:
+    name: prune coordinated batch ${{ matrix.batch.id }}
+    needs: prune
+    if: needs.prune.outputs.has_batches == 'true'
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 300
+    permissions:
+      contents: read
+      packages: write # delete package versions
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        batch: ${{ fromJSON(needs.prune.outputs.batches) }}
+    steps:
+      - name: Prune old edge images (matched)
+        if: matrix.batch.run_edge
+        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
+        with:
+          token: ${{ github.token }}
+          packages: ${{ matrix.batch.image_packages }}
+          use-regex: ${{ matrix.batch.edge_use_regex }}
+          delete-tags: ${{ matrix.batch.edge_delete_tags }}
+          exclude-tags: ${{ matrix.batch.edge_exclude_tags }}
           older-than: ${{ inputs.edge-older-than }}
           delete-orphaned-images: true
           validate: true
           dry-run: ${{ inputs.dry-run }}
 
       - name: Prune old release candidates (charts)
-        if: steps.plan.outputs.b1_run_chart_rc == 'true'
+        if: matrix.batch.run_chart_rc
         uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           token: ${{ github.token }}
-          packages: ${{ steps.plan.outputs.b1_chart_packages }}
-          use-regex: ${{ steps.plan.outputs.b1_chart_rc_use_regex == 'true' }}
-          delete-tags: ${{ steps.plan.outputs.b1_chart_rc_delete_tags }}
-          exclude-tags: ${{ steps.plan.outputs.b1_chart_rc_exclude_tags }}
+          packages: ${{ matrix.batch.chart_packages }}
+          use-regex: ${{ matrix.batch.chart_rc_use_regex }}
+          delete-tags: ${{ matrix.batch.chart_rc_delete_tags }}
+          exclude-tags: ${{ matrix.batch.chart_rc_exclude_tags }}
           delete-orphaned-images: true
           validate: true
           dry-run: ${{ inputs.dry-run }}
 
       - name: Prune old release candidates (matched images)
-        if: steps.plan.outputs.b1_run_image_rc == 'true'
+        if: matrix.batch.run_image_rc
         uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           token: ${{ github.token }}
-          packages: ${{ steps.plan.outputs.b1_image_packages }}
-          use-regex: ${{ steps.plan.outputs.b1_image_rc_use_regex == 'true' }}
-          delete-tags: ${{ steps.plan.outputs.b1_image_rc_delete_tags }}
-          exclude-tags: ${{ steps.plan.outputs.b1_image_rc_exclude_tags }}
-          delete-orphaned-images: true
-          validate: true
-          dry-run: ${{ inputs.dry-run }}
-
-      # Second isolated batch when multiple charts disagree on which RC or edge tags to retain.
-      - name: Prune old edge images (matched batch 2)
-        if: steps.plan.outputs.b2_run_edge == 'true'
-        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
-        with:
-          token: ${{ github.token }}
-          packages: ${{ steps.plan.outputs.b2_image_packages }}
-          use-regex: ${{ steps.plan.outputs.b2_edge_use_regex == 'true' }}
-          delete-tags: ${{ steps.plan.outputs.b2_edge_delete_tags }}
-          exclude-tags: ${{ steps.plan.outputs.b2_edge_exclude_tags }}
-          older-than: ${{ inputs.edge-older-than }}
-          delete-orphaned-images: true
-          validate: true
-          dry-run: ${{ inputs.dry-run }}
-
-      - name: Prune old release candidates (charts batch 2)
-        if: steps.plan.outputs.b2_run_chart_rc == 'true'
-        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
-        with:
-          token: ${{ github.token }}
-          packages: ${{ steps.plan.outputs.b2_chart_packages }}
-          use-regex: ${{ steps.plan.outputs.b2_chart_rc_use_regex == 'true' }}
-          delete-tags: ${{ steps.plan.outputs.b2_chart_rc_delete_tags }}
-          exclude-tags: ${{ steps.plan.outputs.b2_chart_rc_exclude_tags }}
-          delete-orphaned-images: true
-          validate: true
-          dry-run: ${{ inputs.dry-run }}
-
-      - name: Prune old release candidates (matched images batch 2)
-        if: steps.plan.outputs.b2_run_image_rc == 'true'
-        uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
-        with:
-          token: ${{ github.token }}
-          packages: ${{ steps.plan.outputs.b2_image_packages }}
-          use-regex: ${{ steps.plan.outputs.b2_image_rc_use_regex == 'true' }}
-          delete-tags: ${{ steps.plan.outputs.b2_image_rc_delete_tags }}
-          exclude-tags: ${{ steps.plan.outputs.b2_image_rc_exclude_tags }}
+          packages: ${{ matrix.batch.image_packages }}
+          use-regex: ${{ matrix.batch.image_rc_use_regex }}
+          delete-tags: ${{ matrix.batch.image_rc_delete_tags }}
+          exclude-tags: ${{ matrix.batch.image_rc_exclude_tags }}
           delete-orphaned-images: true
           validate: true
           dry-run: ${{ inputs.dry-run }}
@@ -805,7 +788,7 @@ jobs:
         uses: dataaxiom/ghcr-cleanup-action@ac45a8c04b1eb4b27974ca79a0a74f344c93664b # v1.3.0
         with:
           token: ${{ github.token }}
-          packages: ${{ inputs.packages }}
+          packages: ${{ matrix.batch.all_packages }}
           use-regex: true
           exclude-tags: ${{ inputs.protected-tags }}
           delete-orphaned-images: true

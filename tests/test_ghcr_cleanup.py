@@ -72,13 +72,17 @@ def parse_yaml_scalar(raw: str) -> Any:
 
 
 def parse_workflow(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    """Parse workflow_call input defaults and jobs.prune.steps from ghcr-cleanup.yml."""
+    """Parse workflow_call input defaults and all jobs from ghcr-cleanup.yml."""
     lines = path.read_text(encoding="utf-8").splitlines()
     inputs: dict[str, Any] = {}
-    steps: list[dict[str, Any]] = []
+    jobs: list[dict[str, Any]] = []
 
     in_inputs = False
     current_input: str | None = None
+    in_jobs = False
+    current_job: dict[str, Any] | None = None
+    in_job_outputs = False
+    in_job_matrix = False
     in_steps = False
     i = 0
     while i < len(lines):
@@ -106,71 +110,130 @@ def parse_workflow(path: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 i += 1
                 continue
 
-        if line == "    steps:":
-            in_steps = True
+        if line == "jobs:":
+            in_jobs = True
             i += 1
             continue
 
-        if in_steps:
-            if not line.startswith("      "):
-                break
-            if line.startswith("      - name:"):
-                step: dict[str, Any] = {
-                    "name": parse_yaml_scalar(line.split(":", 1)[1]),
-                    "id": None,
-                    "if": None,
-                    "uses": None,
-                    "with": {},
-                    "env": {},
-                    "run": None,
-                }
+        if in_jobs and re.match(r"^  [A-Za-z0-9_-]+:$", line):
+            current_job = {
+                "id": stripped[:-1],
+                "if": None,
+                "outputs": {},
+                "matrix": {},
+                "steps": [],
+            }
+            jobs.append(current_job)
+            in_job_outputs = False
+            in_job_matrix = False
+            in_steps = False
+            i += 1
+            continue
+
+        if current_job is not None:
+            if line == "    outputs:":
+                in_job_outputs = True
+                in_job_matrix = False
+                in_steps = False
                 i += 1
-                while i < len(lines):
-                    sline = lines[i]
-                    if sline.startswith("      - name:") or (
-                        sline and not sline.startswith("      ")
-                    ):
-                        break
-                    s_stripped = sline.strip()
-                    if not s_stripped or s_stripped.startswith("#"):
-                        i += 1
-                        continue
-                    if re.match(r"^        (id|if|uses): ", sline):
-                        key, val = s_stripped.split(":", 1)
-                        step[key] = parse_yaml_scalar(val)
-                        i += 1
-                        continue
-                    if sline in ("        with:", "        env:"):
-                        section = s_stripped[:-1]
-                        i += 1
-                        while i < len(lines):
-                            sub = lines[i]
-                            if not sub.strip() or sub.strip().startswith("#"):
-                                i += 1
-                                continue
-                            if not sub.startswith("          "):
-                                break
-                            k, v = sub.strip().split(":", 1)
-                            step[section][k] = parse_yaml_scalar(v)
-                            i += 1
-                        continue
-                    if sline == "        run: |":
-                        i += 1
-                        block: list[str] = []
-                        while i < len(lines):
-                            rline = lines[i]
-                            if rline and not rline.startswith("          "):
-                                break
-                            block.append(rline[10:] if len(rline) >= 10 else "")
-                            i += 1
-                        step["run"] = "\n".join(block) + "\n"
-                        continue
-                    i += 1
-                steps.append(step)
                 continue
+            if line == "      matrix:":
+                in_job_matrix = True
+                in_job_outputs = False
+                in_steps = False
+                i += 1
+                continue
+            if line == "    steps:":
+                in_steps = True
+                in_job_outputs = False
+                in_job_matrix = False
+                i += 1
+                continue
+
+            if in_job_outputs:
+                if not line.startswith("      "):
+                    in_job_outputs = False
+                else:
+                    k, v = stripped.split(":", 1)
+                    current_job["outputs"][k.strip()] = parse_yaml_scalar(v)
+                    i += 1
+                    continue
+
+            if in_job_matrix:
+                if not line.startswith("        "):
+                    in_job_matrix = False
+                else:
+                    k, v = stripped.split(":", 1)
+                    current_job["matrix"][k.strip()] = parse_yaml_scalar(v)
+                    i += 1
+                    continue
+
+            if not in_steps and re.match(r"^    if: ", line):
+                current_job["if"] = parse_yaml_scalar(stripped.split(":", 1)[1])
+                i += 1
+                continue
+
+            if in_steps:
+                if not line.startswith("      "):
+                    in_steps = False
+                    continue
+                if line.startswith("      - name:"):
+                    step: dict[str, Any] = {
+                        "name": parse_yaml_scalar(line.split(":", 1)[1]),
+                        "id": None,
+                        "if": None,
+                        "uses": None,
+                        "with": {},
+                        "env": {},
+                        "run": None,
+                    }
+                    i += 1
+                    while i < len(lines):
+                        sline = lines[i]
+                        if sline.startswith("      - name:") or (
+                            sline and not sline.startswith("      ")
+                        ):
+                            break
+                        s_stripped = sline.strip()
+                        if not s_stripped or s_stripped.startswith("#"):
+                            i += 1
+                            continue
+                        if re.match(r"^        (id|if|uses): ", sline):
+                            key, val = s_stripped.split(":", 1)
+                            step[key] = parse_yaml_scalar(val)
+                            i += 1
+                            continue
+                        if sline in ("        with:", "        env:"):
+                            section = s_stripped[:-1]
+                            i += 1
+                            while i < len(lines):
+                                sub = lines[i]
+                                if not sub.strip() or sub.strip().startswith("#"):
+                                    i += 1
+                                    continue
+                                if not sub.startswith("          "):
+                                    break
+                                k, v = sub.strip().split(":", 1)
+                                step[section][k] = parse_yaml_scalar(v)
+                                i += 1
+                            continue
+                        if sline == "        run: |":
+                            i += 1
+                            block: list[str] = []
+                            while i < len(lines):
+                                rline = lines[i]
+                                if rline and not rline.startswith("          "):
+                                    break
+                                block.append(rline[10:] if len(rline) >= 10 else "")
+                                i += 1
+                            step["run"] = "\n".join(block) + "\n"
+                            continue
+                        i += 1
+                    current_job["steps"].append(step)
+                    continue
         i += 1
 
-    return inputs, steps
+    return inputs, jobs
 
 
 def parse_interval(raw: str) -> timedelta:
@@ -456,6 +519,56 @@ def simulate_ghcr_cleanup_step(
             state.packages[pkg] = [v for v in versions if v["name"] not in delete_set]
 
 
+def run_job_steps(
+    steps: list[dict[str, Any]],
+    context: dict[str, Any],
+    working: RegistryState,
+    now: datetime,
+    step_outputs: dict[str, dict[str, str]],
+) -> None:
+    for step in steps:
+        if step["if"] is not None and not evaluate(step["if"], context):
+            continue
+
+        if step["run"] is not None:
+            with tempfile.NamedTemporaryFile("w+", encoding="utf-8", delete=False) as out_file:
+                out_path = Path(out_file.name)
+            try:
+                env = dict(os.environ)
+                for k, v in step["env"].items():
+                    env[k] = str(resolve_value(v, context))
+                env["GITHUB_OUTPUT"] = str(out_path)
+                proc = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", step["run"]],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                    check=False,
+                )
+                if proc.returncode != 0:
+                    raise AssertionError(
+                        f"step {step['name']!r} failed ({proc.returncode}):\n"
+                        f"{proc.stdout}\n{proc.stderr}"
+                    )
+                outputs: dict[str, str] = {}
+                for line in out_path.read_text(encoding="utf-8").splitlines():
+                    if "=" in line:
+                        ok, ov = line.split("=", 1)
+                        outputs[ok] = ov
+                        if step["id"]:
+                            context[f"steps.{step['id']}.outputs.{ok}"] = ov
+                if step["id"]:
+                    step_outputs[step["id"]] = outputs
+            finally:
+                out_path.unlink(missing_ok=True)
+            continue
+
+        if step["uses"] and "dataaxiom/ghcr-cleanup-action" in step["uses"]:
+            resolved_with = {k: resolve_value(v, context) for k, v in step["with"].items()}
+            simulate_ghcr_cleanup_step(working, resolved_with, now)
+
+
 def run_workflow(
     state: RegistryState,
     *,
@@ -465,66 +578,48 @@ def run_workflow(
     overrides: dict[str, Any] | None = None,
     per_page_cap: int = 100,
 ) -> tuple[RegistryState, dict[str, dict[str, str]]]:
-    """Execute ghcr-cleanup.yml steps against an offline RegistryState."""
-    defaults, steps = parse_workflow(WORKFLOW)
+    """Execute ghcr-cleanup.yml jobs and matrix legs against an offline RegistryState."""
+    defaults, jobs = parse_workflow(WORKFLOW)
     inputs = dict(defaults)
     inputs["packages"] = packages
     inputs["dry-run"] = dry_run
     if overrides:
         inputs.update(overrides)
 
-    context: dict[str, Any] = {f"inputs.{k}": v for k, v in inputs.items() if v is not None}
-    context["github.repository_owner"] = state.owner
-    context["github.token"] = "offline-test-token"
+    base_context: dict[str, Any] = {f"inputs.{k}": v for k, v in inputs.items() if v is not None}
+    base_context["github.repository_owner"] = state.owner
+    base_context["github.token"] = "offline-test-token"
 
     step_outputs: dict[str, dict[str, str]] = {}
     working = state.clone()
 
     with PackagesHTTPServer(working, per_page_cap=per_page_cap) as server:
-        context["github.api_url"] = server.base_url
-        for step in steps:
-            if step["if"] is not None and not evaluate(step["if"], context):
+        base_context["github.api_url"] = server.base_url
+        for job in jobs:
+            if job["if"] is not None and not evaluate(job["if"], base_context):
                 continue
 
-            if step["run"] is not None:
-                with tempfile.NamedTemporaryFile("w+", encoding="utf-8", delete=False) as out_file:
-                    out_path = Path(out_file.name)
-                try:
-                    env = dict(os.environ)
-                    for k, v in step["env"].items():
-                        env[k] = str(resolve_value(v, context))
-                    env["GITHUB_OUTPUT"] = str(out_path)
-                    # Substitute python3 with the active test interpreter for portability.
-                    script = step["run"]
-                    proc = subprocess.run(
-                        ["bash", "-euo", "pipefail", "-c", script],
-                        env=env,
-                        capture_output=True,
-                        text=True,
-                        timeout=30,
-                        check=False,
+            if job["matrix"]:
+                matrix_items: list[dict[str, Any]] = [{}]
+                for key, raw_expr in job["matrix"].items():
+                    values = resolve_value(raw_expr, base_context)
+                    matrix_items = [{**item, key: val} for item in matrix_items for val in values]
+                for item in matrix_items:
+                    leg_context = dict(base_context)
+                    for key, val in item.items():
+                        if isinstance(val, dict):
+                            for field_name, field_val in val.items():
+                                leg_context[f"matrix.{key}.{field_name}"] = field_val
+                        else:
+                            leg_context[f"matrix.{key}"] = val
+                    run_job_steps(job["steps"], leg_context, working, now, step_outputs)
+            else:
+                job_context = dict(base_context)
+                run_job_steps(job["steps"], job_context, working, now, step_outputs)
+                for out_name, out_expr in job["outputs"].items():
+                    base_context[f"needs.{job['id']}.outputs.{out_name}"] = resolve_value(
+                        out_expr, job_context
                     )
-                    if proc.returncode != 0:
-                        raise AssertionError(
-                            f"step {step['name']!r} failed ({proc.returncode}):\n"
-                            f"{proc.stdout}\n{proc.stderr}"
-                        )
-                    outputs: dict[str, str] = {}
-                    for line in out_path.read_text(encoding="utf-8").splitlines():
-                        if "=" in line:
-                            ok, ov = line.split("=", 1)
-                            outputs[ok] = ov
-                            if step["id"]:
-                                context[f"steps.{step['id']}.outputs.{ok}"] = ov
-                    if step["id"]:
-                        step_outputs[step["id"]] = outputs
-                finally:
-                    out_path.unlink(missing_ok=True)
-                continue
-
-            if step["uses"] and "dataaxiom/ghcr-cleanup-action" in step["uses"]:
-                resolved_with = {k: resolve_value(v, context) for k, v in step["with"].items()}
-                simulate_ghcr_cleanup_step(working, resolved_with, now)
 
     return working, step_outputs
 
@@ -1164,6 +1259,151 @@ class GhcrCleanupRetentionTests(unittest.TestCase):
         self.assertIn("1.0.0-rc.2", after.tag_map("a"))
         self.assertIn("1.0.0-rc.1", after.tag_map("charts/b"))
         self.assertIn("1.0.0-rc.1", after.tag_map("b"))
+
+    def test_namespace_qualified_chart_matching_avoids_ambiguous_basename(self) -> None:
+        base_packages = {
+            "alpha/app": [
+                version(1, sha256_digest("1"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)),
+                version(2, sha256_digest("2"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=1)),
+            ],
+            "beta/app": [
+                version(
+                    11, sha256_digest("3"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                ),
+            ],
+            "charts/alpha/app": [
+                version(
+                    21, sha256_digest("4"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                ),
+                version(
+                    22, sha256_digest("5"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=1)
+                ),
+            ],
+        }
+        state = RegistryState(
+            owner="example-org", owner_type="Organization", packages=base_packages
+        )
+
+        after, _ = run_workflow(
+            state,
+            packages="alpha/app,beta/app,charts/alpha/app",
+            now=self.NOW,
+            overrides={"keep-n-rc": 1},
+        )
+        self.assertEqual(
+            find_retention_violations(
+                state, after, chart_pkg="charts/alpha/app", image_pkg="alpha/app"
+            ),
+            [],
+        )
+        self.assertNotIn("1.0.0-rc.1", after.tag_map("charts/alpha/app"))
+        self.assertNotIn("1.0.0-rc.1", after.tag_map("alpha/app"))
+        self.assertIn("1.0.0-rc.2", after.tag_map("charts/alpha/app"))
+        self.assertIn("1.0.0-rc.2", after.tag_map("alpha/app"))
+        # beta/app shares the basename 'app' but must stay independent of charts/alpha/app.
+        self.assertIn("1.0.0-rc.1", after.tag_map("beta/app"))
+
+        # Ambiguous basename without an exact match (charts/app next to alpha/app, beta/app)
+        # leaves both images independent.
+        ambiguous = RegistryState(
+            owner="example-org",
+            owner_type="Organization",
+            packages={
+                "alpha/app": base_packages["alpha/app"],
+                "beta/app": base_packages["beta/app"],
+                "charts/app": base_packages["charts/alpha/app"],
+            },
+        )
+        after_ambiguous, _ = run_workflow(
+            ambiguous,
+            packages="alpha/app,beta/app,charts/app",
+            now=self.NOW,
+            overrides={"keep-n-rc": 1},
+        )
+        self.assertNotIn("1.0.0-rc.1", after_ambiguous.tag_map("charts/app"))
+        self.assertNotIn("1.0.0-rc.1", after_ambiguous.tag_map("alpha/app"))
+        self.assertIn("1.0.0-rc.2", after_ambiguous.tag_map("alpha/app"))
+        self.assertIn("1.0.0-rc.1", after_ambiguous.tag_map("beta/app"))
+
+    def test_three_mutually_conflicting_chart_units_run_in_isolated_matrix_batches(self) -> None:
+        state = RegistryState(
+            owner="example-org",
+            owner_type="Organization",
+            packages={
+                "a": [
+                    version(
+                        1, sha256_digest("1"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                    version(
+                        2, sha256_digest("2"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=2)
+                    ),
+                ],
+                "charts/a": [
+                    version(
+                        11, sha256_digest("3"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                    version(
+                        12, sha256_digest("4"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=2)
+                    ),
+                ],
+                "b": [
+                    version(
+                        21, sha256_digest("5"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                ],
+                "charts/b": [
+                    version(
+                        31, sha256_digest("6"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                ],
+                "c": [
+                    version(
+                        41, sha256_digest("7"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                    version(
+                        42, sha256_digest("8"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=2)
+                    ),
+                    version(
+                        43, sha256_digest("9"), ["1.0.0-rc.3"], now=self.NOW, age=timedelta(days=1)
+                    ),
+                ],
+                "charts/c": [
+                    version(
+                        51, sha256_digest("a"), ["1.0.0-rc.1"], now=self.NOW, age=timedelta(days=5)
+                    ),
+                    version(
+                        52, sha256_digest("b"), ["1.0.0-rc.2"], now=self.NOW, age=timedelta(days=2)
+                    ),
+                    version(
+                        53, sha256_digest("c"), ["1.0.0-rc.3"], now=self.NOW, age=timedelta(days=1)
+                    ),
+                ],
+            },
+        )
+
+        after, step_outputs = run_workflow(
+            state,
+            packages="a,charts/a,b,charts/b,c,charts/c",
+            now=self.NOW,
+            overrides={"keep-n-rc": 1},
+        )
+        batches = json.loads(step_outputs["plan"]["batches"])
+        self.assertEqual(len(batches), 3)
+
+        for pkg in ("a", "charts/a", "b", "charts/b", "c", "charts/c"):
+            if pkg.startswith("charts/"):
+                img = pkg[len("charts/") :]
+                self.assertEqual(
+                    find_retention_violations(state, after, chart_pkg=pkg, image_pkg=img),
+                    [],
+                )
+
+        self.assertEqual(set(after.tag_map("a")), {"1.0.0-rc.2"})
+        self.assertEqual(set(after.tag_map("charts/a")), {"1.0.0-rc.2"})
+        self.assertEqual(set(after.tag_map("b")), {"1.0.0-rc.1"})
+        self.assertEqual(set(after.tag_map("charts/b")), {"1.0.0-rc.1"})
+        self.assertEqual(set(after.tag_map("c")), {"1.0.0-rc.3"})
+        self.assertEqual(set(after.tag_map("charts/c")), {"1.0.0-rc.3"})
 
 
 if __name__ == "__main__":
