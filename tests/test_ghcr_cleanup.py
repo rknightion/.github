@@ -625,7 +625,7 @@ def run_workflow(
 
 
 def expected_image_tag_for_chart(chart_tag: str) -> str | None:
-    if m := re.fullmatch(r"0\.0\.0-main\.(?:t\d+\.g)?([0-9a-f]+)", chart_tag):
+    if m := re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+-main\.(?:t\d+\.g|g)?([0-9a-f]+)", chart_tag):
         return f"main-{m.group(1)}"
     if re.fullmatch(r".*-rc\.[0-9]+", chart_tag):
         return chart_tag
@@ -640,7 +640,7 @@ def find_retention_violations(
     *,
     chart_pkg: str,
     image_pkg: str,
-    protected_pattern: str = r"^(latest|main|v?[0-9.]+)$",
+    protected_pattern: str = r"^(latest|main|artifacthub\.io|v?[0-9.]+)$",
 ) -> list[str]:
     """Return human-readable violations for dangling pins or broken stable protections."""
     violations: list[str] = []
@@ -1404,6 +1404,100 @@ class GhcrCleanupRetentionTests(unittest.TestCase):
         self.assertEqual(set(after.tag_map("charts/b")), {"1.0.0-rc.1"})
         self.assertEqual(set(after.tag_map("c")), {"1.0.0-rc.3"})
         self.assertEqual(set(after.tag_map("charts/c")), {"1.0.0-rc.3"})
+
+    def test_legacy_semver_dev_charts_pruned_and_artifacthub_metadata_preserved(self) -> None:
+        state = RegistryState(
+            owner="example-user",
+            owner_type="User",
+            packages={
+                "app": [
+                    version(
+                        1,
+                        sha256_digest("1"),
+                        ["main-09cb233"],
+                        now=self.NOW,
+                        age=timedelta(days=30),
+                    ),
+                    version(
+                        2,
+                        sha256_digest("2"),
+                        ["main-e551861"],
+                        now=self.NOW,
+                        age=timedelta(days=30),
+                    ),
+                    # Boundary-skewed image pinned by a surviving legacy dev chart.
+                    version(
+                        3,
+                        sha256_digest("3"),
+                        ["main-aabbccdd"],
+                        now=self.NOW,
+                        age=timedelta(days=7, minutes=5),
+                    ),
+                    version(
+                        4,
+                        sha256_digest("4"),
+                        ["1.0.0", "latest"],
+                        now=self.NOW,
+                        age=timedelta(days=90),
+                    ),
+                ],
+                "charts/app": [
+                    version(
+                        101,
+                        sha256_digest("a"),
+                        ["0.2.0-main.09cb233"],
+                        now=self.NOW,
+                        age=timedelta(days=30),
+                    ),
+                    version(
+                        102,
+                        sha256_digest("b"),
+                        ["0.7.3-main.ge551861"],
+                        now=self.NOW,
+                        age=timedelta(days=30),
+                    ),
+                    version(
+                        103,
+                        sha256_digest("c"),
+                        ["0.7.3-main.gaabbccdd"],
+                        now=self.NOW,
+                        age=timedelta(days=6, hours=23, minutes=55),
+                    ),
+                    version(
+                        104,
+                        sha256_digest("d"),
+                        ["1.0.0"],
+                        now=self.NOW,
+                        age=timedelta(days=90),
+                    ),
+                    version(
+                        105,
+                        sha256_digest("e"),
+                        ["artifacthub.io"],
+                        now=self.NOW,
+                        age=timedelta(days=90),
+                    ),
+                ],
+            },
+        )
+
+        after, _ = run_workflow(state, packages="app,charts/app", now=self.NOW)
+        violations = find_retention_violations(
+            state, after, chart_pkg="charts/app", image_pkg="app"
+        )
+        self.assertEqual(violations, [], f"retention violations: {violations}")
+
+        chart_tags = set(after.tag_map("charts/app"))
+        image_tags = set(after.tag_map("app"))
+        self.assertNotIn("0.2.0-main.09cb233", chart_tags)
+        self.assertNotIn("main-09cb233", image_tags)
+        self.assertNotIn("0.7.3-main.ge551861", chart_tags)
+        self.assertNotIn("main-e551861", image_tags)
+        self.assertIn("0.7.3-main.gaabbccdd", chart_tags)
+        self.assertIn("main-aabbccdd", image_tags)
+        self.assertIn("1.0.0", chart_tags)
+        self.assertIn("artifacthub.io", chart_tags)
+        self.assertIn("1.0.0", image_tags)
 
 
 if __name__ == "__main__":
