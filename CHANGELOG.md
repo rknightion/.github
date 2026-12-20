@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.52.3](https://github.com/rknightion/.github/compare/v1.52.2...v1.52.3) (2026-12-20)
+
+
+### Bug Fixes
+
+* **ghcr-cleanup:** cover legacy X.Y.Z-main dev charts and protect artifacthub.io ([#688](https://github.com/rknightion/.github/issues/688)) ([8821d9a](https://github.com/rknightion/.github/commit/8821d9a0c539dbd1bac440bda45c389aee3258d9))
+
 ## [1.52.2](https://github.com/rknightion/.github/compare/v1.52.1...v1.52.2) (2026-12-20)
 
 
