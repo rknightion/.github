@@ -13,7 +13,7 @@ inputs:
     description: "Exact just version to install. Pin exactly; never a range."
     required: false
     # renovate: datasource=github-releases depName=casey/just
-    default: "1.59.0"
+    default: "1.60.0"
   github-token:
     description: >-
       Retained for compatibility; public release downloads do not use a token.
