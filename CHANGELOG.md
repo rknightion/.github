@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.52.1](https://github.com/rknightion/.github/compare/v1.52.0...v1.52.1) (2026-12-20)
+
+
+### Build & CI
+
+* **deps:** update dependency casey/just to v1.60.0 ([#683](https://github.com/rknightion/.github/issues/683)) ([6b43d82](https://github.com/rknightion/.github/commit/6b43d8260b74ebd2422b1f9020cf7c4ac34ea89f))
+
 ## [1.52.0](https://github.com/rknightion/.github/compare/v1.51.1...v1.52.0) (2026-12-19)
 
 
