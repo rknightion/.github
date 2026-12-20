@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.52.2](https://github.com/rknightion/.github/compare/v1.52.1...v1.52.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **ghcr-cleanup:** align dev chart retention to 7 days and coordinate RC chart/image pruning ([#682](https://github.com/rknightion/.github/issues/682)) ([16e1b66](https://github.com/rknightion/.github/commit/16e1b66b5fcf544990fea4df24a25a2cfaad7216))
+
 ## [1.52.1](https://github.com/rknightion/.github/compare/v1.52.0...v1.52.1) (2026-12-20)
 
 
