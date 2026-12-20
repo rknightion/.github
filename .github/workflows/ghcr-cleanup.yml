@@ -46,16 +46,18 @@ on:
       dev-chart-tags:
         description: >-
           Regex of throwaway dev versions published on every push to main.
-          Defaults to the Helm OCI convention `0.0.0-main.t<epoch>.g<sha>`,
-          which matches NO other rule here: it is not `main-<sha>`, not
+          Defaults to the SemVer main-snapshot conventions
+          (`0.0.0-main.t<epoch>.g<sha>` and legacy `X.Y.Z-main.[g]<sha>`),
+          which match NO other rule here: they are not `main-<sha>`, not
           `buildcache-*`, not `-rc.N`, and the protected-tags regex does not
-          cover it because it is not digits-and-dots throughout. Left unpruned
-          these dominate a chart package -- charts/tailscale2otel was 568 of
-          2,129 versions, and each drags a cosign signature and an attestation
-          with it. Set to a regex matching nothing to disable.
+          cover them because they are not digits-and-dots throughout. Left
+          unpruned these dominate a chart package -- charts/tailscale2otel had
+          hundreds of current and legacy main snapshots, and each drags a
+          cosign signature and an attestation with it. Set to a regex matching
+          nothing to disable.
         required: false
         type: string
-        default: '^0\.0\.0-main\..*$'
+        default: '^[0-9]+\.[0-9]+\.[0-9]+-main\..*$'
       dev-chart-older-than:
         description: >-
           Delete dev chart versions older than this. Aligned with
@@ -78,7 +80,8 @@ on:
         # (\.[0-9]+)* as ReDoS-prone. [0-9.]+ covers 2, 2.0, 2.0.0 and v2.0.0
         # without nesting, and cannot match main-<sha>, buildcache-* or an
         # -rc.N tag, because none of those are digits-and-dots throughout.
-        default: '^(latest|main|v?[0-9.]+)$'
+        # `artifacthub.io` carries OCI repository metadata (`artifacthub-repo.yml`).
+        default: '^(latest|main|artifacthub\.io|v?[0-9.]+)$'
       runs-on:
         description: >-
           Runner label for the prune job. Defaults to a GitHub-hosted runner,
@@ -123,7 +126,7 @@ jobs:
       batches: ${{ steps.plan.outputs.batches }}
     steps:
       # Coordinate chart and image retention before deleting anything:
-      # - Dev charts (0.0.0-main.*) are pruned before edge images (main-*), and
+      # - Dev charts (X.Y.Z-main.*) are pruned before edge images (main-*), and
       #   any edge tag still pinned by a surviving dev chart is protected.
       # - When chart packages are present, RC pruning keeps the same RC tag set
       #   across charts and images instead of running keep-n-tagged independently
@@ -334,7 +337,10 @@ jobs:
           edge_re = re.compile(edge_tags_pattern)
           dev_chart_re = re.compile(os.environ["DEV_CHART_TAGS"])
           rc_re = re.compile(RC_REGEX)
-          dev_sha_re = re.compile(r"^0\.0\.0-main\.(?:t\d+\.g)?([0-9a-f]+)$", re.IGNORECASE)
+          dev_sha_re = re.compile(
+              r"^[0-9]+\.[0-9]+\.[0-9]+-main\.(?:t\d+\.g|g)?([0-9a-f]+)$",
+              re.IGNORECASE,
+          )
 
           def tags_of(ver):
               return ver.get("metadata", {}).get("container", {}).get("tags", [])
