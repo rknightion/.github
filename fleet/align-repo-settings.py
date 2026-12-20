@@ -2156,15 +2156,30 @@ class Aligner:
                 and r.get("enforcement") == "active"
             ):
                 return
+        existing = next((r for r in detailed if r.get("name") == tcfg["name"]), None)
+        include = list(tcfg["include"])
+        exclude: list[str] = []
+        rules = [{"type": t} for t in tcfg["rules"]]
+        if existing and existing.get("target") == "tag":
+            cur_ref = (existing.get("conditions") or {}).get("ref_name") or {}
+            include = list(cur_ref.get("include") or [])
+            for pat in tcfg["include"]:
+                if pat not in include:
+                    include.append(pat)
+            exclude = list(cur_ref.get("exclude") or [])
+            rules = json.loads(json.dumps(existing.get("rules") or []))
+            have_types = {x["type"] for x in rules if isinstance(x, dict) and "type" in x}
+            for t in tcfg["rules"]:
+                if t not in have_types:
+                    rules.append({"type": t})
         body = {
             "name": tcfg["name"],
             "target": "tag",
             "enforcement": "active",
             "bypass_actors": [],
-            "conditions": {"ref_name": {"include": tcfg["include"], "exclude": []}},
-            "rules": [{"type": t} for t in tcfg["rules"]],
+            "conditions": {"ref_name": {"include": include, "exclude": exclude}},
+            "rules": rules,
         }
-        existing = next((r for r in detailed if r.get("name") == tcfg["name"]), None)
         if existing:
             self.gh.write("PUT", f"/repos/{full}/rulesets/{existing['id']}", body)
         else:
@@ -2172,7 +2187,7 @@ class Aligner:
         self.change(
             full,
             "rulesets",
-            f"release tag ruleset '{tcfg['name']}' (no delete, no move of v* tags)",
+            f"release tag ruleset '{tcfg['name']}' (no delete, no move of {', '.join(tcfg['include'])})",
         )
 
     def align_auto_merge(self, repo: dict, gate: str):

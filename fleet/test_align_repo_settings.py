@@ -2383,7 +2383,10 @@ class ReleaseTags(unittest.TestCase):
             [(m, p) for m, p, _ in writes], [("POST", "/repos/rknightion/plain/rulesets")]
         )
         self.assertEqual(writes[0][2]["rules"], self.TAG_BODY_RULES)
-        self.assertEqual(writes[0][2]["conditions"]["ref_name"]["include"], ["refs/tags/v*"])
+        self.assertEqual(
+            writes[0][2]["conditions"]["ref_name"]["include"],
+            ["refs/tags/v*", "refs/tags/*-v*"],
+        )
         self.assertEqual(writes[0][2]["bypass_actors"], [])
         self.assertEqual(len(changes), 1)
 
@@ -2413,12 +2416,46 @@ class ReleaseTags(unittest.TestCase):
             "name": "release-tags",
             "target": "tag",
             "enforcement": "active",
-            "conditions": {"ref_name": {"include": ["refs/tags/v*"], "exclude": []}},
+            "conditions": {
+                "ref_name": {"include": ["refs/tags/v*", "refs/tags/*-v*"], "exclude": []}
+            },
             "bypass_actors": [],
             "rules": list(self.TAG_BODY_RULES),
         }
         align.Aligner(gh, STD, sweep=False).align_release_tags(repo("rknightion/dotfile"), [have])
         self.assertEqual(gh.writes, [])
+
+    def test_existing_ruleset_missing_component_pattern_is_updated_as_floor(self):
+        gh = ReleaseGH(["release-please-config.json"])
+        have = {
+            "id": 24,
+            "name": "release-tags",
+            "target": "tag",
+            "enforcement": "active",
+            "conditions": {
+                "ref_name": {
+                    "include": ["refs/tags/v*", "refs/tags/custom-*"],
+                    "exclude": ["refs/tags/tmp-*"],
+                }
+            },
+            "bypass_actors": [],
+            "rules": [*self.TAG_BODY_RULES, {"type": "non_fast_forward"}],
+        }
+        align.Aligner(gh, STD, sweep=False).align_release_tags(
+            repo("BroTEK-Solutions/ha-addons"), [have]
+        )
+        self.assertEqual(
+            [(m, p) for m, p, _ in gh.writes],
+            [("PUT", "/repos/BroTEK-Solutions/ha-addons/rulesets/24")],
+        )
+        body = gh.writes[0][2]
+        self.assertEqual(
+            body["conditions"]["ref_name"]["include"],
+            ["refs/tags/v*", "refs/tags/custom-*", "refs/tags/*-v*"],
+        )
+        self.assertEqual(body["conditions"]["ref_name"]["exclude"], ["refs/tags/tmp-*"])
+        self.assertEqual(body["rules"], [*self.TAG_BODY_RULES, {"type": "non_fast_forward"}])
+        self.assertEqual(body["bypass_actors"], [])
 
     def test_shipped_standard_lists_mq_exporter_dist(self):
         self.assertEqual(STD["rulesets"]["release_tags"]["repos"], ["rknightion/mq-exporter-dist"])

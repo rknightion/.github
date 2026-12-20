@@ -243,8 +243,9 @@
     ],
     "repo_local": {
       "BroTEK-Solutions/ha-addons": [
-        "unit:alloy", "unit:arcane", "unit:grafana-irm", "unit:grafana-pdc", "unit:ntp",
-        "unit:openbao-secrets", "unit:poly-phone", "unit:repo", "unit:sm-shared", "unit:traefik"
+        "unit:alloy", "unit:arcane", "unit:grafana-irm", "unit:grafana-pdc", "unit:hwmon-drivers",
+        "unit:ntp", "unit:openbao-secrets", "unit:poly-phone", "unit:repo", "unit:sm-shared",
+        "unit:smartctl-exporter", "unit:traefik"
       ],
       "m7kni/agents": [
         "agent-docs", "agent-files", "agent-history", "agent-skills", "agent-workflows", "loop-pi", "policy"
@@ -693,7 +694,8 @@
     "release_tags": {
       "name": "release-tags",
       "include": [
-        "refs/tags/v*"
+        "refs/tags/v*",
+        "refs/tags/*-v*"
       ],
       "rules": [
         "deletion",
