@@ -96,6 +96,13 @@ vend-resync sha *args:
     uv run --locked python scripts/vend/resync.py --sha "$@"
     uv run --locked python scripts/vend/check_skills.py
 
+# refresh vended/DESIGN.md from the published Orbit design summary (network)
+[group('gen')]
+design-md-resync:
+    curl -fsS --proto '=https' -o vended/DESIGN.md.new https://design.m7kni.io/DESIGN.md
+    grep -qx 'name: m7kni' vended/DESIGN.md.new
+    mv vended/DESIGN.md.new vended/DESIGN.md
+
 # sweep the lines this branch adds for identifiers, addresses and credentials
 [group('check')]
 [no-exit-message]

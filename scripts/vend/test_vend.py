@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vend
@@ -390,6 +391,67 @@ class TestLocalEdits(VendCase):
             "src/pull_request_template.md",
         ):
             self.assertFalse(vend.recordable(bad), bad)
+
+
+class TestDesignMd(VendCase):
+    """vended/DESIGN.md lands byte for byte at the root, only where the entry opts in."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.source = self.src / "vended/DESIGN.md"
+        self.source.write_text("# Orbit\n")
+        self.dest = self.tgt / "DESIGN.md"
+
+    def opt_in(self, value: object = True) -> None:
+        self.set_manifest([{"repo": "owner/demo", "design_md": value}])
+
+    def test_off_by_default_and_leaves_a_repository_document_alone(self) -> None:
+        self.dest.write_text("mine\n")
+        self.assertEqual(self.run_vend()[0], 0)
+        self.assertEqual(self.dest.read_text(), "mine\n")
+
+    def test_opt_in_lands_updates_and_is_idempotent(self) -> None:
+        self.opt_in()
+        self.assertEqual(self.run_vend()[0], 0)
+        self.assertEqual(self.dest.read_text(), "# Orbit\n")
+        self.assertEqual(self.run_vend()[1]["changed"], [])
+        self.source.write_text("# Orbit 2\n")
+        self.assertIn("DESIGN.md", self.run_vend()[1]["changed"])
+        self.assertEqual(self.dest.read_text(), "# Orbit 2\n")
+
+    def test_an_identical_existing_copy_is_adopted(self) -> None:
+        self.opt_in()
+        self.dest.write_text("# Orbit\n")
+        self.assertEqual(self.run_vend()[0], 0)
+        self.assertIn("DESIGN.md", json.loads((self.tgt / ".vended.json").read_text())["files"])
+
+    def test_the_known_hand_copied_version_is_replaced(self) -> None:
+        self.opt_in()
+        self.dest.write_text("# Orbit 0\n")
+        legacy = hashlib.sha256(b"# Orbit 0\n").hexdigest()
+        with mock.patch.dict(vend.ADOPTABLE, {"DESIGN.md": legacy}):
+            self.assertEqual(self.run_vend()[0], 0)
+        self.assertEqual(self.dest.read_text(), "# Orbit\n")
+
+    def test_a_different_existing_document_is_refused(self) -> None:
+        self.opt_in()
+        self.dest.write_text("mine\n")
+        self.assertEqual(self.run_vend()[0], 1)
+        self.assertEqual(self.dest.read_text(), "mine\n")
+
+    def test_opting_out_removes_an_untouched_copy(self) -> None:
+        self.opt_in()
+        self.run_vend()
+        self.opt_in(False)
+        self.assertEqual(self.run_vend()[0], 0)
+        self.assertFalse(self.dest.exists())
+
+    def test_missing_source_and_bad_flag_are_usage_errors(self) -> None:
+        self.opt_in("yes")
+        self.assertEqual(self.run_vend()[0], 2)
+        self.opt_in()
+        self.source.unlink()
+        self.assertEqual(self.run_vend()[0], 2)
 
 
 class TestDocsStyle(VendCase):

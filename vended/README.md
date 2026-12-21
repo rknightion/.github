@@ -20,6 +20,7 @@ and `.github/workflows/vend-sync.yml` runs it on every push to `main` that chang
 | `grafana/Dockerfile` | `.grafana/Dockerfile` | Copied byte for byte, only where the manifest entry sets `"grafana_sandbox": true`. It is the Grafana Assistant sandbox image; the root `README.md` says how it is built. The rest of `.grafana/` belongs to the repository. |
 | `python/ruff.toml` | `.github/python/ruff.toml` | Copied byte for byte when the manifest entry sets `"python_standard": true`. Consumers extend it from their own Ruff configuration. See the [shared Python standard](../docs/python-standard.md). |
 | `python/AGENTS-fragment.md` | Inside the managed `AGENTS.md` block | Appended only for `"python_standard": true` when `agents_block` is on. Otherwise the shared block is unchanged. |
+| `DESIGN.md` | `DESIGN.md` | Copied byte for byte when the manifest entry sets `"design_md": true`. It is the generated summary of the Orbit design system, for repositories that use Orbit. See Orbit design summary. |
 | (none) | `.vended.json` | The record of what was vended: source, ref, commit and a SHA-256 for each managed file. |
 
 The engine never writes `.github/privacy/patterns.txt`, `.github/privacy/allow.txt` or
@@ -27,6 +28,17 @@ The engine never writes `.github/privacy/patterns.txt`, `.github/privacy/allow.t
 
 Nothing under `.github/workflows/` is vended. The sync token has no `workflows` permission, and a
 repository's callers of the reusable workflows here are written by hand when it migrates.
+
+## Orbit design summary
+
+Design tools and agents look for a `DESIGN.md` at the repository root. `vended/DESIGN.md` is a copy of
+<https://design.m7kni.io/DESIGN.md>, which the design system generates and publishes. Never edit it here or
+in a consumer. After a design system change is deployed, run `just design-md-resync` and open a pull
+request; merging it sends the new copy to every opted-in repository.
+
+A root `DESIGN.md` that was not vended and differs from the copy is refused (except the one hand-copied
+version in `ADOPTABLE` in `scripts/vend/vend.py`, which is replaced), so a repository with its own
+design document should not opt in. Opting out removes the file when it still matches the record.
 
 ## Pull request template
 
@@ -109,8 +121,8 @@ that cannot be read is a usage error (exit 2).
    ```
 
    Leave out `skills` to get the default set, or list skill names to choose them. A flag left out
-   counts as true (this includes `docs_style`), except `grafana_sandbox` and `python_standard`, which count as false. Opt in to
-   either with `true`. Do not opt in for Python before the [consumer gate](../docs/python-standard.md)
+   counts as true (this includes `docs_style`), except `grafana_sandbox`, `python_standard` and `design_md`, which count as false. Opt in to
+   any of them with `true`. Do not opt in for Python before the [consumer gate](../docs/python-standard.md)
    is green.
 2. Add the repository to the `repositories` list of the OpenBao permission set for its owner,
    `vend-sync-rknightion`, `vend-sync-m7kni` or `vend-sync-brotek-solutions` (the owner, lowercased). Without it the token cannot reach the repository.
@@ -147,14 +159,14 @@ sync, an `AGENTS.md` whose block (markers included) was removed gets the block i
 a deleted `AGENTS.md` is recreated. To stop receiving a file, opt out in the repository's entry in
 `manifest.json` here: set the relevant flag to `false`, or list only the wanted skills in `skills`.
 The next sync leaves `CONTRIBUTING.md`, `AGENTS.md`, `.github/docs-style.md` and the pull request template in place for the
-repository to own. It removes a dropped skill, the privacy files, the Grafana Dockerfile or the
+repository to own. It removes a dropped skill, the privacy files, the Grafana Dockerfile, `DESIGN.md` or the
 Ruff base when they still match the record. Remove the project's `extend` setting before opting out
 of the Ruff base. If `agents_block` remains on, opting out of `python_standard` also removes the
 Python guidance from the managed block.
 
 The record is trusted only for paths the engine can own: files under `.agents/skills/<name>/`,
 `.github/privacy/sweep`, `.github/privacy/identifier-patterns.txt`, `.grafana/Dockerfile`,
-`.github/python/ruff.toml`, `.github/docs-style.md`, `CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`,
+`.github/python/ruff.toml`, `.github/docs-style.md`, `DESIGN.md`, `CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`,
 the root or `docs/`. A record naming any other path is a usage error (exit 2). `--force` then treats the
 record as absent; it never deletes a path outside that set.
 
