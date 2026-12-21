@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.52.4](https://github.com/rknightion/.github/compare/v1.52.3...v1.52.4) (2026-12-20)
+
+
+### Miscellaneous
+
+* **fleet:** align ha-addons release-tags, unit labels and Python vending ([#689](https://github.com/rknightion/.github/issues/689)) ([bf89bf1](https://github.com/rknightion/.github/commit/bf89bf1e551e1b1eb8dafad842e3e6c2b297384a))
+
 ## [1.52.3](https://github.com/rknightion/.github/compare/v1.52.2...v1.52.3) (2026-12-20)
 
 
