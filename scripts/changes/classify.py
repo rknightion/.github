@@ -23,6 +23,11 @@ event's exact base and head commits (no checkout of the pull request), and write
 plus hub_workflows, a JSON list of the reusable workflow file names whose pins moved
 (empty unless hub_pins_only), and reason, one line saying why.
 
+With the tested-check input (check run names, one a line) it also writes tested_tree:
+'true' only for a push to the default branch whose commit is the merge of one pull
+request that already tested the same tree (see tested_tree below). Off, or in any doubt,
+it is 'false', with why appended to reason. It never changes the other outputs.
+
 It fails closed: an event other than pull_request, an unreadable event payload, an API
 error, a listing that may be incomplete or any unexpected error gives app=true and the
 other four false, so everything runs. Only a failure to write the outputs file fails
@@ -50,6 +55,18 @@ PR_FILE_LIMIT = 3000
 TIMEOUT_SECONDS = 20
 # A JSON version file larger than this is not read.
 MAX_FILE_BYTES = 16 * 1024 * 1024
+# tested_tree reads at most this many check runs of one name, and this many pages of a
+# pull request's events; more is never trusted.
+CHECK_RUN_LIMIT = 100
+EVENT_PAGE_LIMIT = 10
+GITHUB_ACTIONS_APP = "github-actions"
+# A pull request whose base branch was ever changed may have been tested against another base.
+BASE_CHANGE_EVENTS = {
+    "base_ref_changed",
+    "automatic_base_change_succeeded",
+    "automatic_base_change_failed",
+}
+ZERO_SHA = "0" * 40
 
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$")
@@ -91,6 +108,10 @@ FAIL_CLOSED = {
 
 class Closed(Exception):
     """A reason to run everything."""
+
+
+class NotTested(Exception):
+    """A reason tested_tree is 'false'."""
 
 
 # -------------------------------------------------------------------------------------
@@ -653,7 +674,175 @@ def outputs_for(env: dict) -> dict:
     )
 
 
-def run(env: dict) -> dict:
+# -------------------------------------------------------------------------------------
+# tested_tree: a push whose tree its merged pull request already tested
+
+
+def api_json(api_url, token, path):
+    try:
+        data = api_get(api_url.rstrip("/") + path, token, "application/vnd.github+json")
+    except Closed as exc:
+        raise NotTested(f"{path.split('?')[0]}: {exc}") from None
+    try:
+        return json.loads(data.decode("utf-8"))
+    except ValueError:
+        raise NotTested(f"{path.split('?')[0]}: the answer is not JSON") from None
+
+
+def _sha(value) -> bool:
+    return isinstance(value, str) and bool(SHA_RE.match(value))
+
+
+def _dig(doc, *keys):
+    for key in keys:
+        if not isinstance(doc, dict):
+            return None
+        doc = doc.get(key)
+    return doc
+
+
+def push_facts(env: dict) -> tuple[str, str, str, str]:
+    """(repository, default branch, before, after) of a push to the default branch."""
+    event_name = env.get("GITHUB_EVENT_NAME", "")
+    if event_name != "push":
+        raise NotTested(f"event {event_name or '(none)'} is not a push")
+    try:
+        with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
+            event = json.load(fh)
+    except (KeyError, TypeError, ValueError, OSError) as _:
+        raise NotTested("the push event payload is unreadable") from None
+    if not isinstance(event, dict):
+        raise NotTested("the push event payload is unreadable")
+    repo = env.get("GITHUB_REPOSITORY", "")
+    if not (REPO_RE.match(repo) and _dig(event, "repository", "full_name") == repo):
+        raise NotTested("the repository name is malformed or is not the pushed repository")
+    default = _dig(event, "repository", "default_branch")
+    if not isinstance(default, str) or not default or event.get("ref") != f"refs/heads/{default}":
+        raise NotTested("the push is not to the default branch")
+    before, after = event.get("before"), event.get("after")
+    if not (_sha(before) and _sha(after)) or before == ZERO_SHA:
+        raise NotTested("the push has no previous head or its commits are malformed")
+    if env.get("GITHUB_SHA", after) != after:
+        raise NotTested("the pushed commit is not the commit this run is for")
+    for flag in ("created", "deleted", "forced"):
+        if event.get(flag) is not False:
+            raise NotTested(f"the push is {flag} or does not say")
+    return repo, default, before, after
+
+
+def merged_pull_request(get, repo, default, after) -> tuple[int, str]:
+    """(number, head commit) of the one pull request merged as the pushed commit."""
+    pulls = get(f"/repos/{repo}/commits/{after}/pulls?per_page=100")
+    if not isinstance(pulls, list) or len(pulls) != 1 or not isinstance(pulls[0], dict):
+        count = len(pulls) if isinstance(pulls, list) else "no"
+        raise NotTested(f"{count} pull requests are associated with the pushed commit, not one")
+    pr = pulls[0]
+    number, head = pr.get("number"), _dig(pr, "head", "sha")
+    if not isinstance(number, int) or isinstance(number, bool) or not _sha(head):
+        raise NotTested("the associated pull request is malformed")
+    if not (isinstance(pr.get("merged_at"), str) and pr["merged_at"]):
+        raise NotTested(f"pull request #{number} is not merged")
+    if pr.get("merge_commit_sha") != after:
+        raise NotTested(f"pull request #{number} was not merged as the pushed commit")
+    if _dig(pr, "base", "ref") != default or _dig(pr, "base", "repo", "full_name") != repo:
+        raise NotTested(f"pull request #{number} is not into the default branch")
+    if _dig(pr, "head", "repo", "full_name") != repo:
+        raise NotTested(f"pull request #{number} has its head in a fork")
+    return number, head
+
+
+def never_retargeted(get, repo, number):
+    """A pull request whose base was ever changed may have passed against another base."""
+    for page in range(1, EVENT_PAGE_LIMIT + 1):
+        events = get(f"/repos/{repo}/issues/{number}/events?per_page=100&page={page}")
+        if not isinstance(events, list) or not all(isinstance(e, dict) for e in events):
+            raise NotTested(f"the events of pull request #{number} are unreadable")
+        if any(e.get("event") in BASE_CHANGE_EVENTS for e in events):
+            raise NotTested(f"pull request #{number} changed its base branch")
+        if len(events) < 100:
+            return
+    raise NotTested(f"pull request #{number} has more events than are read")
+
+
+def check_passed(get, repo, head, name):
+    quoted = urllib.parse.quote(name, safe="")
+    path = f"/repos/{repo}/commits/{head}/check-runs?check_name={quoted}&filter=all&per_page=100"
+    body = get(path)
+    total, runs = _dig(body, "total_count"), _dig(body, "check_runs")
+    if not isinstance(total, int) or not isinstance(runs, list) or total > CHECK_RUN_LIMIT:
+        raise NotTested(f"the check runs named {name!r} cannot all be read")
+    ours = [
+        r
+        for r in runs
+        if isinstance(r, dict)
+        and r.get("name") == name
+        and r.get("head_sha") == head
+        and _dig(r, "app", "slug") == GITHUB_ACTIONS_APP
+        and isinstance(r.get("id"), int)
+    ]
+    if not ours:
+        raise NotTested(f"no GitHub Actions check run named {name!r} on the head")
+    # Check run ids only grow, so the newest is the latest run or re-run of the check.
+    newest = max(ours, key=lambda r: r["id"])
+    if newest.get("status") != "completed" or newest.get("conclusion") != "success":
+        state = newest.get("conclusion") or newest.get("status")
+        raise NotTested(f"the newest check run named {name!r} on the head is {state}")
+
+
+def tested_tree(env: dict, names: list[str], get) -> str:
+    """Why the pushed tree was already tested, or NotTested.
+
+    True only when: the event is a push to the default branch, which refuses force pushes;
+    exactly one pull request is associated with the pushed commit, merged into that branch
+    from a branch of this repository with the pushed commit as its merge commit, and never
+    retargeted; the previous branch head is the pull request head or an ancestor of it, so
+    every merge ref the pull request tested had the head's tree; the pushed commit's tree
+    is the head's tree; and the newest GitHub Actions check run of each name on the head
+    completed with success.
+    """
+    repo, default, before, after = push_facts(env)
+    rules = get(f"/repos/{repo}/rules/branches/{urllib.parse.quote(default, safe='')}")
+    if not isinstance(rules, list) or not any(
+        isinstance(r, dict) and r.get("type") == "non_fast_forward" for r in rules
+    ):
+        raise NotTested("the default branch does not refuse force pushes")
+    number, head = merged_pull_request(get, repo, default, after)
+    never_retargeted(get, repo, number)
+    compare = get(f"/repos/{repo}/compare/{before}...{head}?per_page=1")
+    if not (
+        isinstance(compare, dict)
+        and compare.get("status") in ("ahead", "identical")
+        and compare.get("behind_by") == 0
+        and _dig(compare, "merge_base_commit", "sha") == before
+    ):
+        raise NotTested(f"the previous head is not an ancestor of pull request #{number}'s head")
+    trees = [_dig(get(f"/repos/{repo}/git/commits/{sha}"), "tree", "sha") for sha in (after, head)]
+    if not all(_sha(t) for t in trees) or trees[0] != trees[1]:
+        raise NotTested(f"the pushed tree is not pull request #{number}'s head tree")
+    for name in names:
+        check_passed(get, repo, head, name)
+    return f"pull request #{number} passed {', '.join(names)} on this tree ({head[:12]})"
+
+
+def tested_tree_output(env: dict) -> tuple[str, str]:
+    """('true' or 'false', why) for the tested-check input; ('false', '') when it is off."""
+    names = parse_lines(env.get("INPUT_TESTED_CHECK", ""))
+    if not names:
+        return "false", ""
+    token = env.get("GH_TOKEN", "")
+    api_url = env.get("GITHUB_API_URL") or "https://api.github.com"
+    try:
+        if not token:
+            raise NotTested("no token to read the API with")
+        why = tested_tree(env, names, lambda path: api_json(api_url, token, path))
+    except NotTested as exc:
+        return "false", f"tested_tree false: {exc}"
+    except Exception as exc:  # noqa: BLE001 - Any surprise must leave the suites running.
+        return "false", f"tested_tree false: unexpected {type(exc).__name__}"
+    return "true", f"tested_tree true: {why}"
+
+
+def classify_outputs(env: dict) -> dict:
     try:
         return outputs_for(env)
     except Closed as exc:
@@ -663,10 +852,26 @@ def run(env: dict) -> dict:
         return dict(FAIL_CLOSED, reason=f"fail closed, everything runs: unexpected {name}")
 
 
+def run(env: dict) -> dict:
+    out = classify_outputs(env)
+    out["tested_tree"], why = tested_tree_output(env)
+    if why:
+        out["reason"] = f"{out['reason']}; {why}"
+    return out
+
+
 def main() -> int:
     out = run(dict(os.environ))
     reason = out["reason"].replace("\r", " ").replace("\n", " ")
-    keys = ("app", "hub_pins_only", "release_only", "vended_only", "docs_only", "hub_workflows")
+    keys = (
+        "app",
+        "hub_pins_only",
+        "release_only",
+        "vended_only",
+        "docs_only",
+        "hub_workflows",
+        "tested_tree",
+    )
     lines = [f"{key}={out[key]}" for key in keys]
     lines.append(f"reason={reason}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
@@ -678,7 +883,7 @@ def main() -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write("### changes\n\n")
-            fh.writelines(f"- {key}: {out[key]}\n" for key in keys[:5])
+            fh.writelines(f"- {key}: {out[key]}\n" for key in (*keys[:5], "tested_tree"))
             fh.write(f"- {reason}\n")
     return 0
 
