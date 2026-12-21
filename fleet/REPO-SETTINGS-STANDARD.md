@@ -2,7 +2,7 @@
 
 Every repo owned by `rknightion`, `m7kni` and `BroTEK-Solutions` is held to one declared standard.
 `repo-settings-standard.json` is the machine-readable source; this file explains each value.
-`align-repo-settings.py` applies it: a human runs it in waves, and n8n runs the same script every
+`align-repo-settings.py` applies it: a human runs it in waves, and the homelab-jobs runner runs the same script every
 6 hours, posting to `github-notify` only when it changed something.
 
 ```bash
@@ -13,7 +13,7 @@ uv run --locked python -m unittest discover -s fleet -p 'test_*.py'            #
 ```
 
 Changes under `fleet/` never cut a hub release (`exclude-paths` in `release-please-config.json`):
-no caller pins this code, and n8n runs the aligner from `main`. A release there would only send a
+no caller pins this code, and homelab-jobs runs the aligner from `main`. A release there would only send a
 no-op bump PR to every caller.
 
 The standard replaces the earlier majority-derived audit (`collect-repo-settings.py`), which could
