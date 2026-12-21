@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.53.0](https://github.com/rknightion/.github/compare/v1.52.4...v1.53.0) (2026-12-21)
+
+
+### Features
+
+* **changes:** report a push whose tree the merged pull request already tested ([#698](https://github.com/rknightion/.github/issues/698)) ([32bf4f2](https://github.com/rknightion/.github/commit/32bf4f299b26c1840e487e2f443c0736224b450a))
+* **vended:** send the Orbit DESIGN.md to opted-in repositories ([#693](https://github.com/rknightion/.github/issues/693)) ([56bbec1](https://github.com/rknightion/.github/commit/56bbec18f46902d9b834171168aa3118f14a575c))
+* **vended:** send the Orbit DESIGN.md to trustheader-website ([#695](https://github.com/rknightion/.github/issues/695)) ([65bb682](https://github.com/rknightion/.github/commit/65bb6824e8e1386a4321bc53988cb1f50e625696))
+
+
+### Bug Fixes
+
+* **vended:** commit DESIGN.md where the repository ignores it ([#694](https://github.com/rknightion/.github/issues/694)) ([ac75144](https://github.com/rknightion/.github/commit/ac751443978021c1e79adff399ef32f45cd2c92b))
+
+
+### Build & CI
+
+* **vended:** open a pull request when the Orbit DESIGN.md changes ([#696](https://github.com/rknightion/.github/issues/696)) ([9e772fd](https://github.com/rknightion/.github/commit/9e772fdfacb43ecbf09dc362dd319cacf82fc648))
+
 ## [1.52.4](https://github.com/rknightion/.github/compare/v1.52.3...v1.52.4) (2026-12-20)
 
 
