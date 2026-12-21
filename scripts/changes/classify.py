@@ -709,7 +709,7 @@ def push_facts(env: dict) -> tuple[str, str, str, str]:
     try:
         with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
             event = json.load(fh)
-    except KeyError, TypeError, ValueError, OSError:
+    except (KeyError, TypeError, ValueError, OSError) as _:
         raise NotTested("the push event payload is unreadable") from None
     if not isinstance(event, dict):
         raise NotTested("the push event payload is unreadable")

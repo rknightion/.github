@@ -12,6 +12,7 @@ standing in for the API, so API failures are real failures and not mocks.
 
 from __future__ import annotations
 
+import ast
 import copy
 import http.server
 import json
@@ -1577,6 +1578,14 @@ class DocumentedTestedCiSuccess(unittest.TestCase):
         ):
             with self.subTest(case=case):
                 self.assertEqual(self.verdict(*case), 1)
+
+
+class PythonFloor(unittest.TestCase):
+    """changes.yml runs the runner's own python3 and promises 3.8 or newer."""
+
+    def test_the_classifier_parses_as_python_3_8(self):
+        # Newer syntax here stops the classifier at start-up on an older runner, before it can fail closed.
+        ast.parse(SCRIPT.read_text(encoding="utf-8"), feature_version=(3, 8))
 
 
 if __name__ == "__main__":
