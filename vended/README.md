@@ -33,8 +33,9 @@ repository's callers of the reusable workflows here are written by hand when it 
 
 Design tools and agents look for a `DESIGN.md` at the repository root. `vended/DESIGN.md` is a copy of
 <https://design.m7kni.io/DESIGN.md>, which the design system generates and publishes. Never edit it here or
-in a consumer. After a design system change is deployed, run `just design-md-resync` and open a pull
-request; merging it sends the new copy to every opted-in repository.
+in a consumer. The daily `design-md-resync` workflow opens a pull request when the published file
+changes; merging it sends the new copy to every opted-in repository. To avoid the wait, start that workflow
+by hand, or run `just design-md-resync` and open the pull request yourself.
 
 A root `DESIGN.md` that was not vended and differs from the copy is refused (except the one hand-copied
 version in `ADOPTABLE` in `scripts/vend/vend.py`, which is replaced), so a repository with its own

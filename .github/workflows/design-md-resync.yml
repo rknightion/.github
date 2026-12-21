@@ -1,0 +1,103 @@
+# Keep vended/DESIGN.md in step with the published Orbit design summary.
+#
+# Once a day it fetches https://design.m7kni.io/DESIGN.md and, when that differs from the vended copy,
+# opens or updates one pull request. A person merges it: that push starts vend-sync, which opens a
+# pull request in every repository with design_md on.
+#
+# The pull request is opened with a broker token so that CI runs on it. The OpenBao role and
+# permission set are both named design-md-resync: this workflow on main only, and this repository only.
+name: design-md-resync
+
+on:
+  # GitHub's cron can run hours late, which does not matter for a daily check.
+  schedule:
+    - cron: "23 7 * * *"
+  # A run by hand also mints the token when nothing has changed, to prove the credentials work.
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: design-md-resync
+  cancel-in-progress: false
+
+jobs:
+  resync:
+    name: resync
+    # Only main may mint the token; the OpenBao role refuses any other ref too.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # REQUIRED for the broker: without it the OIDC request returns nothing.
+      id-token: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up just
+        uses: ./.github/actions/setup-just
+
+      - name: Fetch the published summary
+        id: fetch
+        run: |
+          just design-md-resync
+          if git diff --quiet -- vended/DESIGN.md; then
+            echo "The vended copy is current."
+            echo "changed=false" >> "${GITHUB_OUTPUT}"
+          else
+            git diff --stat -- vended/DESIGN.md
+            echo "changed=true" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Mint a pull request token
+        id: token
+        if: steps.fetch.outputs.changed == 'true' || github.event_name == 'workflow_dispatch'
+        uses: ./.github/actions/broker-token
+        with:
+          permission-set: design-md-resync
+          tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
+          tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
+
+      - name: Open or update the pull request
+        if: steps.fetch.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          set -euo pipefail
+          branch=design-md/resync
+          title='chore(vended): refresh the Orbit DESIGN.md'
+          g() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
+
+          pr="$(gh pr list --repo "${GITHUB_REPOSITORY}" --head "${branch}" --state open \
+            --json number,isCrossRepository --jq '[.[] | select(.isCrossRepository | not)][0].number // empty')"
+          remote_head="$(g ls-remote --heads origin "refs/heads/${branch}" | cut -f1)"
+          if [ -n "${pr}" ] && [ -n "${remote_head}" ]; then
+            g fetch --quiet --depth 1 origin "${remote_head}"
+            if git diff --quiet "${remote_head}" -- vended/DESIGN.md; then
+              echo "Pull request #${pr} already proposes this version."
+              exit 0
+            fi
+          fi
+
+          bot='rknightion-token-broker[bot]'
+          bot_id="$(gh api '/users/rknightion-token-broker%5Bbot%5D' --jq .id)"
+          git checkout --quiet -b "${branch}"
+          git -c user.name="${bot}" -c user.email="${bot_id}+${bot}@users.noreply.github.com" \
+            commit --quiet -m "${title}" -- vended/DESIGN.md
+          # Force only this workflow's own branch, and only over the head just seen.
+          g push --quiet --force-with-lease="refs/heads/${branch}:${remote_head}" \
+            origin "HEAD:refs/heads/${branch}"
+
+          if [ -z "${pr}" ]; then
+            printf '%s\n\n%s\n\n%s\n' \
+              'The published https://design.m7kni.io/DESIGN.md has changed. This refreshes the vended copy.' \
+              'Merging it starts vend-sync, which sends the new version to every repository with design_md on.' \
+              'Task: none, design summary refresh' > "${RUNNER_TEMP}/body.md"
+            gh pr create --repo "${GITHUB_REPOSITORY}" --base main --head "${branch}" \
+              --title "${title}" --body-file "${RUNNER_TEMP}/body.md"
+          fi
