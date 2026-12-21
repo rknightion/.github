@@ -38,13 +38,15 @@ enable_auto_merge() {
 
 # Stage the sync's changes in the current repository.
 stage_changes() {
-  local summary="${1:-}" ruff_base='.github/python/ruff.toml' ruff_changed
+  local summary="${1:-}" opt_in_path planned
   if [ -n "${summary}" ]; then
-    ruff_changed="$(jq -r --arg path "${ruff_base}" '(.changed | index($path)) != null' "${summary}")"
-    if [ "${ruff_changed}" = true ]; then
-      # A restored ignored base can be the only change and would be hidden from git status.
-      git add -f -- "${ruff_base}"
-    fi
+    for opt_in_path in .github/python/ruff.toml DESIGN.md; do
+      planned="$(jq -r --arg path "${opt_in_path}" '(.changed | index($path)) != null' "${summary}")"
+      if [ "${planned}" = true ]; then
+        # A repository may ignore the file, which hides it from git status and from git add -A.
+        git add -f -- "${opt_in_path}"
+      fi
+    done
   fi
   if [ -z "$(git status --porcelain)" ]; then return 0; fi
 
