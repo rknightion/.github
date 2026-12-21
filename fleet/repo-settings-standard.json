@@ -237,6 +237,7 @@
       "renovate",
       "renovate-repair",
       "renovate-repair-approved",
+      "repo:*",
       "review",
       "runner-image",
       "security",
