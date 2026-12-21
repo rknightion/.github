@@ -232,6 +232,40 @@ class SyncRepoTest(unittest.TestCase):
                 ).stdout.splitlines()
                 self.assertEqual(staged, expected)
 
+    def test_staging_adds_a_planned_design_summary_a_repository_ignores(self) -> None:
+        """An allow-list .gitignore hid the file, so only the record naming it was committed."""
+        repo = Path(self.tmp.name) / "target"
+        repo.mkdir()
+        git = ["git", "-C", str(repo)]
+        subprocess.run([*git, "init", "-q"], check=True, timeout=60)
+        (repo / ".gitignore").write_text("*\n!.gitignore\n!.vended.json\n")
+        for name in ("DESIGN.md", ".vended.json", "local.txt"):
+            (repo / name).write_text("text\n")
+        summary = Path(self.tmp.name) / "summary.json"
+        summary.write_text(json.dumps({"changed": ["DESIGN.md", ".vended.json"], "removed": []}))
+        subprocess.run(
+            [
+                "bash",
+                "-c",
+                'source "$1"; cd "$2"; stage_changes "$3"',
+                "bash",
+                str(SCRIPT),
+                str(repo),
+                str(summary),
+            ],
+            env=self.env,
+            check=True,
+            timeout=60,
+        )
+        staged = subprocess.run(
+            [*git, "diff", "--cached", "--name-only"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout.split()
+        self.assertEqual(sorted(staged), [".gitignore", ".vended.json", "DESIGN.md"])
+
     def run_main(self, repository: dict) -> tuple[subprocess.CompletedProcess, list[str]]:
         """Run the script's main for owner/demo; a fake git logs its argv and fails, so nothing is cloned."""
         self.json.write_text(json.dumps(repository))
