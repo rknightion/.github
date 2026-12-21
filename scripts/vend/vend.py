@@ -65,6 +65,12 @@ GRAFANA_LEGACY_DOCKERFILE_SHA256 = (
     "dd2b228027aa332f7728b6f89a478b98e3520c8dee110b10cf6f413dddc6704d"
 )
 
+# vended/DESIGN.md becomes DESIGN.md, the generated summary of the Orbit design system
+# (https://design.m7kni.io/DESIGN.md), in a repository whose manifest entry sets design_md. Opt-in:
+# elsewhere a root DESIGN.md is the repository's own document.
+DESIGN_MD_SRC = "vended/DESIGN.md"
+DESIGN_MD_PATH = "DESIGN.md"
+
 # Only Python consumers that have adopted the standard opt in to these payloads.
 RUFF_BASE_SRC = "vended/python/ruff.toml"
 RUFF_BASE_DEST = ".github/python/ruff.toml"
@@ -87,6 +93,7 @@ MANIFEST_FLAGS = (
     "pr_template",
     "python_standard",
     "docs_style",
+    "design_md",
 )
 MANIFEST_KEYS = {"repo", "skills", *MANIFEST_FLAGS}
 
@@ -521,14 +528,14 @@ class UnsafePath(Exception):
 def recordable(rel: str) -> bool:
     """True for a path the engine can own, so a record key outside it is never deleted.
 
-    Skill files, the two privacy files, the docs style guide, the Grafana Dockerfile, the Ruff base, CONTRIBUTING.md,
-    AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
+    Skill files, the two privacy files, the docs style guide, the Grafana Dockerfile, the Ruff base, DESIGN.md,
+    CONTRIBUTING.md, AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
     """
     if rel in (CONTRIBUTING_PATH, AGENTS_PATH) or rel in {
         f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES
     }:
         return True
-    if rel in (RUFF_BASE_DEST, DOCS_STYLE_PATH) or is_pr_template_path(rel):
+    if rel in (RUFF_BASE_DEST, DOCS_STYLE_PATH, DESIGN_MD_PATH) or is_pr_template_path(rel):
         return True
     if rel in {f"{GRAFANA_DEST}/{n}" for n in GRAFANA_FILES}:
         return True
@@ -1032,6 +1039,22 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
             RUFF_BASE_DEST,
             target,
             RUFF_BASE_DEST,
+            src.read_bytes(),
+            stat.S_IMODE(src.stat().st_mode),
+            recorded,
+            force,
+            plan,
+        )
+
+    if entry.get("design_md", False):
+        src = source / DESIGN_MD_SRC
+        if not src.is_file() or src.is_symlink():
+            raise UsageError(f"{repo}: design_md is set but {DESIGN_MD_SRC} does not exist")
+        guarded(
+            plan_whole_file,
+            DESIGN_MD_PATH,
+            target,
+            DESIGN_MD_PATH,
             src.read_bytes(),
             stat.S_IMODE(src.stat().st_mode),
             recorded,
