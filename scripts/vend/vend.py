@@ -70,6 +70,14 @@ GRAFANA_LEGACY_DOCKERFILE_SHA256 = (
 # elsewhere a root DESIGN.md is the repository's own document.
 DESIGN_MD_SRC = "vended/DESIGN.md"
 DESIGN_MD_PATH = "DESIGN.md"
+# SHA-256 of the summary some repositories copied by hand before it was vended.
+DESIGN_MD_LEGACY_SHA256 = "24e7e6e42513a5d7816e53d21654cb33d1b3a23d4f5bdc9026711e0291093396"
+
+# Known originals that a first sync may replace although no record names them.
+ADOPTABLE = {
+    f"{GRAFANA_DEST}/Dockerfile": GRAFANA_LEGACY_DOCKERFILE_SHA256,
+    DESIGN_MD_PATH: DESIGN_MD_LEGACY_SHA256,
+}
 
 # Only Python consumers that have adopted the standard opt in to these payloads.
 RUFF_BASE_SRC = "vended/python/ruff.toml"
@@ -650,15 +658,11 @@ def plan_whole_file(
     if have != want:
         rec = recorded.get(rel)
         if rec is None and not force:
-            # Only the Grafana opt-in plans this path. A present record key is never eligible.
-            if (
-                rel != f"{GRAFANA_DEST}/Dockerfile"
-                or rel in recorded
-                or have != GRAFANA_LEGACY_DOCKERFILE_SHA256
-            ):
+            # Only the matching opt-in plans these paths. A present record key is never eligible.
+            if rel in recorded or have != ADOPTABLE.get(rel):
                 plan.refuse(rel, "exists and was not vended; move it aside or pass --force")
                 return
-            plan.notes.append(f"{rel}: adopting an exact copy of the original hub template")
+            plan.notes.append(f"{rel}: adopting an exact copy of a known original")
         elif rec is not None and have != rec and not force:
             plan.refuse(rel, "edited since the last sync; upstream the fix or pass --force")
             return

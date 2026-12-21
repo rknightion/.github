@@ -151,8 +151,8 @@ tracking:
 
 # Orbit
 
-Read [Foundations](FOUNDATIONS.md) for the visual rules and [Adoption](docs/adoption.md)
-for setup. Use the generated values above through their semantic variables. Apply
+Read [Foundations](https://design.m7kni.io/FOUNDATIONS.md) for the visual rules and
+[Adoption](https://design.m7kni.io/docs/adoption.md) for setup. Use the generated values above through their semantic variables. Apply
 `data-theme="dark"` on the root to switch every surface, including overlays.
 
 ## Layout

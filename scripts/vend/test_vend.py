@@ -12,6 +12,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import vend
@@ -423,6 +424,14 @@ class TestDesignMd(VendCase):
         self.dest.write_text("# Orbit\n")
         self.assertEqual(self.run_vend()[0], 0)
         self.assertIn("DESIGN.md", json.loads((self.tgt / ".vended.json").read_text())["files"])
+
+    def test_the_known_hand_copied_version_is_replaced(self) -> None:
+        self.opt_in()
+        self.dest.write_text("# Orbit 0\n")
+        legacy = hashlib.sha256(b"# Orbit 0\n").hexdigest()
+        with mock.patch.dict(vend.ADOPTABLE, {"DESIGN.md": legacy}):
+            self.assertEqual(self.run_vend()[0], 0)
+        self.assertEqual(self.dest.read_text(), "# Orbit\n")
 
     def test_a_different_existing_document_is_refused(self) -> None:
         self.opt_in()

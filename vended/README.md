@@ -36,7 +36,8 @@ Design tools and agents look for a `DESIGN.md` at the repository root. `vended/D
 in a consumer. After a design system change is deployed, run `just design-md-resync` and open a pull
 request; merging it sends the new copy to every opted-in repository.
 
-A root `DESIGN.md` that was not vended and differs from the copy is refused, so a repository with its own
+A root `DESIGN.md` that was not vended and differs from the copy is refused (except the one hand-copied
+version in `ADOPTABLE` in `scripts/vend/vend.py`, which is replaced), so a repository with its own
 design document should not opt in. Opting out removes the file when it still matches the record.
 
 ## Pull request template
