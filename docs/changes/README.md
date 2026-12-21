@@ -8,7 +8,8 @@ can skip its application suites (tests, image builds) on four kinds of pull requ
 - a vend-sync pull request (`vended_only`),
 - a documentation-only Markdown pull request (`docs_only`).
 
-Lint, security checks and `ci-success` always run. The classifier is `scripts/changes/classify.py`, checked out
+Lint, security checks and `ci-success` always run. As an opt-in it also says when a push to the default branch carries
+a tree its merged pull request already tested (`tested_tree`, see Tested tree on a push). The classifier is `scripts/changes/classify.py`, checked out
 from this repository at the commit the caller pinned; its tests are `tests/test_changes_classifier.py`.
 
 ## Never a workflow-level paths filter
@@ -29,7 +30,8 @@ All are strings.
 | `vended_only` | `'true'` when every changed file (and the old name of a renamed one) matches a `vended-paths` glob. Always `'false'` without the input. |
 | `docs_only` | `'true'` when every changed file (and the old name of a renamed one) is an ordinary non-hidden `.md` file at the repository root or under `docs/`, excluding `pull_request_template.md` templates and test-parsed contract docs (`docs/ac-evidence/README.md`, `docs/changes/README.md`). |
 | `hub_workflows` | JSON list of the reusable workflow file names whose pins move, such as `["binaries.yml","zizmor.yml"]`, when `hub_pins_only`; otherwise `[]`. |
-| `reason` | One line saying why, also written to the job summary. |
+| `tested_tree` | `'true'` only on a push to the default branch whose tree its merged pull request already tested and passed every `tested-check` check on (see Tested tree on a push). `'false'` when `tested-check` is empty, on any other event and in any doubt. It never changes `app` or the other outputs: a push still gives `app` `'true'`. |
+| `reason` | One line saying why, also written to the job summary. With `tested-check` set, it ends with `; tested_tree true: ...` or `; tested_tree false: ...`. |
 
 ## Inputs
 
@@ -39,6 +41,7 @@ All are strings.
 | `renovate-authors` | `rknightion-renovate[bot]` | Pull request author logins, comma or newline separated, whose pull requests can be `hub_pins_only`. |
 | `version-files` | empty | One entry a line: the files release-please bumps besides the changelog and manifest, each with the field it bumps. See Version files. |
 | `vended-paths` | empty | Newline-separated globs of the files the vend-sync manifest owns in the repository. |
+| `tested-check` | empty | Check run names, one a line, that the merged pull request must have passed on its head for `tested_tree` to be `'true'`. Empty turns `tested_tree` off: it is `'false'` and no extra API call is made. |
 
 Globs: `**` spans directories, `*` and `?` stay inside one path segment, and a pattern matches the whole path from
 the repository root. A blank line, or one starting with `#`, is ignored.
@@ -88,7 +91,7 @@ the classifier cannot parse fails closed.
 ## Fail closed
 
 Everything runs (`app` is `'true'`, the other four `'false'`, `reason` starts with `fail closed` and the step logs a
-warning) when:
+warning) when the following hold. `tested_tree` is judged apart from these, on a push only:
 
 - the event is not `pull_request` (push, schedule, `workflow_dispatch`, `pull_request_target`, `merge_group`);
 - the event payload is unreadable or malformed (base or head not a commit, file count not a number, base repository
@@ -179,8 +182,133 @@ Rules:
   in `hub_workflows`.
 - The `changes` job takes no `if:`: on a push it runs and answers `app: 'true'`.
 - Keep the required check name: `ci-success` stays the single required check.
-- Callers grant `contents: read` and nothing else. The reusable reads the compare and contents APIs and checks out
-  this public repository.
+- Callers grant `contents: read` and nothing else (with `tested-check`, see Tested tree on a push). The reusable reads
+  the compare and contents APIs and checks out this public repository. Its job declares no permissions, so it holds
+  exactly what the caller's job grants: grant no write scope to it.
+
+## Tested tree on a push
+
+A push to the default branch normally runs everything: `app` is `'true'`. When the pushed commit is the merge of a
+pull request whose CI already passed on the same tree, running the application suites again tests nothing new.
+`tested_tree` says when that is so. It is off until the caller names, in `tested-check`, the checks that prove the
+pull request was tested.
+
+`tested_tree` is `'true'` only when all of these hold, each read at this run from the API:
+
+1. The event is `push` to the repository's default branch, not a branch creation, deletion or force push, and the
+   default branch has an active `non_fast_forward` rule, so it only moves forward.
+2. Exactly one pull request is associated with the pushed commit. It is merged into the default branch, from a branch
+   of this repository (not a fork), with `merge_commit_sha` equal to the pushed commit, and its base branch was never
+   changed (no `base_ref_changed` or automatic base change event).
+3. The previous branch head (the push event's `before`) is the pull request head or an ancestor of it.
+4. The pushed commit's tree is the pull request head's tree.
+5. For each `tested-check` name, the newest GitHub Actions check run of that name on the pull request head completed
+   with conclusion `success`.
+
+Anything else, any API failure or missing permission, gives `'false'`, and `reason` says which condition failed.
+
+Why this means the tree was tested: a `pull_request` run tests the merge of its head into the base branch as it was
+then. The base only moves forward (1) and its head before this push is in the pull request head (3), so every earlier
+base the pull request was tested against is in the head too, and each such merge had exactly the head's tree. The
+merged tree is that tree (4). So squash, merge-commit and rebase merges all qualify when the pull request was up to
+date with the base, and none does when the base moved on after the pull request was last tested, a revert included:
+`before` is then not in the head. Condition 5 reads the newest run, so a re-run that failed, or one still running,
+gives `'false'`. A force-pushed head is a new head commit, with its own runs.
+
+### Which checks to name
+
+Name `ci-success` and one application suite job that the fast paths skip, such as `test`. A pull request that took a
+fast path (`docs_only`, `hub_pins_only` and the rest) passed `ci-success` without running its suites. Its suite's
+check run concluded `skipped`, so `tested_tree` is `'false'` and the push runs the suites that the pull request did
+not. Name a job's check run as GitHub shows it: the job's `name:`, or its id, and ` / ` between a calling job and a
+reusable's job.
+
+### Permissions
+
+The job holds exactly what the caller's job grants. `tested_tree` needs `pull-requests: read` (the commit's pull
+requests and the pull request's events) and `checks: read` (the check runs), besides `contents: read` (the compare
+and git commit APIs). The branch rules need only metadata, which every token has. A private repository must grant
+them; a token without them gets HTTP 403, which is a `'false'`, not a failure. Grant nothing else.
+
+### Caller pattern
+
+```yaml
+jobs:
+  changes:
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    uses: rknightion/.github/.github/workflows/changes.yml@<sha> # vX.Y.Z
+    with:
+      tested-check: |
+        ci-success
+        test
+
+  # Skipped on the fast paths of a pull request, and on a push whose tree the pull request tested.
+  test:
+    needs: changes
+    if: needs.changes.outputs.app == 'true' && needs.changes.outputs.tested_tree != 'true'
+    runs-on: ubuntu-latest
+    steps: []
+
+  ci-success:
+    name: ci-success
+    if: always()
+    needs: [changes, test]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Fail if any job failed or was cancelled
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      # A skipped job reports success. It counts as a pass only when changes succeeded and said the
+      # suites need not run: app 'false', or, on a push, tested_tree 'true'.
+      - name: Fail if an application suite was skipped without a tested verdict
+        env:
+          EVENT: ${{ github.event_name }}
+          CHANGES: ${{ needs.changes.result }}
+          APP: ${{ needs.changes.outputs.app }}
+          TESTED: ${{ needs.changes.outputs.tested_tree }}
+          SUITES: ${{ needs.test.result }}
+        run: |
+          if [[ "$CHANGES" != success || ( "$APP" != true && "$APP" != false ) ]]; then
+            echo "::error::changes gave no verdict (result $CHANGES, app '$APP')"
+            exit 1
+          fi
+          if [[ "$TESTED" != true && "$TESTED" != false ]]; then
+            echo "::error::changes gave no tested_tree verdict ('$TESTED')"
+            exit 1
+          fi
+          must_run="$APP"
+          if [[ "$EVENT" == push && "$TESTED" == true ]]; then
+            must_run=false
+          fi
+          for result in $SUITES; do
+            if [[ "$must_run" == true && "$result" != success ]]; then
+              echo "::error::the application suites had to run, and one ended $result"
+              exit 1
+            fi
+          done
+```
+
+Rules, besides those above:
+
+- `ci-success` accepts a skipped suite on a push only when `changes` succeeded and gave `tested_tree` `'true'`. On any
+  other event `tested_tree` excuses nothing.
+- Gate on `tested_tree` only suites that the pull request's CI also runs. Never gate a job that publishes, deploys,
+  releases or otherwise only runs on the default branch, and never gate lint, zizmor or `ci-success`.
+- A check name another workflow or app also uses is still read only from GitHub Actions, but any workflow of the
+  repository can write one. Keep the named checks unique.
+
+What it does not catch:
+
+- **A second pull request with the same head commit on another base.** Check runs belong to a commit, not a pull
+  request, so the newest run of a named check may come from that other pull request, tested against its base. The
+  required-check gate on the pull request has the same blind spot. Do not open two pull requests from one head.
+- **What the pull request's workflows say.** A pull request runs its own workflow files, so it can change what its
+  checks test. Review is the guard, as it is for the pull request's own required checks.
 
 ## Inputs it classifies on purpose, and the tests that pin them
 

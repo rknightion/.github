@@ -18,9 +18,15 @@ name: changes (reusable)
 # Never pair this with a workflow-level paths or paths-ignore filter on a required check: a skipped
 # workflow reports nothing, so the required check never arrives.
 #
-# Caller permissions: contents: read (the compare API, and the contents API for a JSON version
-# file). No secrets are used. Check run name: the caller's job name,
-# " / ", then this job's name "classify".
+# On a push, with the tested-check input, tested_tree says whether the merged pull request already
+# tested the pushed tree; it is 'false' when the input is empty, and in any doubt.
+#
+# Caller permissions: the job declares none, so it holds exactly what the caller's job grants (a
+# called workflow cannot raise its caller's grant, and a job asking for more than the caller gave
+# fails to start). Grant contents: read (the compare API, and the contents API for a JSON version
+# file); with tested-check also pull-requests: read and checks: read. Grant nothing else, and no
+# write. No secrets are used. Check run name: the caller's job name, " / ", then this job's name
+# "classify".
 
 on:
   workflow_call:
@@ -53,6 +59,16 @@ on:
         required: false
         type: string
         default: ""
+      tested-check:
+        description: >-
+          Check run names (one a line), each of a GitHub Actions job that runs on pull requests,
+          such as ci-success and an application suite. Set, a push to the default branch gives
+          tested_tree 'true' when its merged pull request passed every one of them on the same tree.
+          Empty: tested_tree is always 'false' and no extra API call is made. The caller's job must
+          grant pull-requests: read and checks: read. Format: docs/changes/README.md.
+        required: false
+        type: string
+        default: ""
     outputs:
       app:
         description: "'true' unless one of the four fast paths applies: the application suites must run."
@@ -74,19 +90,21 @@ on:
           JSON list of the hub reusable workflow file names whose pins move, when hub_pins_only;
           otherwise []. A job that calls one of them must run.
         value: ${{ jobs.classify.outputs.hub_workflows }}
+      tested_tree:
+        description: >-
+          'true' only on a push to the default branch whose tree the merged pull request already
+          tested and passed the tested-check checks on; otherwise 'false'. app keeps its meaning.
+        value: ${{ jobs.classify.outputs.tested_tree }}
       reason:
         description: "One line saying why."
         value: ${{ jobs.classify.outputs.reason }}
 
-permissions: {}
-
 jobs:
-  classify:
+  # No permissions block, on purpose: the job holds exactly the caller job's grant (see above).
+  classify: # zizmor: ignore[excessive-permissions]
     name: classify
     runs-on: ${{ inputs.runs-on }}
     timeout-minutes: 5
-    permissions:
-      contents: read
     outputs:
       app: ${{ steps.classify.outputs.app }}
       hub_pins_only: ${{ steps.classify.outputs.hub_pins_only }}
@@ -94,6 +112,7 @@ jobs:
       vended_only: ${{ steps.classify.outputs.vended_only }}
       docs_only: ${{ steps.classify.outputs.docs_only }}
       hub_workflows: ${{ steps.classify.outputs.hub_workflows }}
+      tested_tree: ${{ steps.classify.outputs.tested_tree }}
       reason: ${{ steps.classify.outputs.reason }}
     steps:
       - name: Refuse an unpinned classifier
@@ -124,5 +143,6 @@ jobs:
           INPUT_RENOVATE_AUTHORS: ${{ inputs.renovate-authors }}
           INPUT_VERSION_FILES: ${{ inputs.version-files }}
           INPUT_VENDED_PATHS: ${{ inputs.vended-paths }}
+          INPUT_TESTED_CHECK: ${{ inputs.tested-check }}
         # -I: the classifier runs isolated from PYTHON* variables and the working directory.
         run: python3 -I changes-classifier/scripts/changes/classify.py < /dev/null

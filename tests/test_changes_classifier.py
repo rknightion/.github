@@ -766,68 +766,73 @@ class FailClosed(unittest.TestCase):
                     "vended_only": "false",
                     "docs_only": "false",
                     "hub_workflows": "[]",
+                    "tested_tree": "false",
                     "reason": "fail closed, everything runs: unexpected RuntimeError",
                 },
             )
 
 
-class EndToEnd(unittest.TestCase):
-    def script(
-        self,
-        files=None,
-        event="pull_request",
-        changed=None,
-        api=None,
-        author=RENOVATE,
-        base=BASE,
-        head=HEAD,
-        env_extra=None,
-        payload=None,
-    ):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            if payload is None:
-                payload = {
-                    "pull_request": {
-                        "number": 7,
-                        "changed_files": len(files or []) if changed is None else changed,
-                        "user": {"login": author},
-                        "base": {
-                            "sha": base,
-                            "repo": {"full_name": "rknightion/example"},
-                        },
-                        "head": {
-                            "sha": head,
-                            "repo": {"full_name": "rknightion/example"},
-                        },
-                    }
+def run_script(
+    case: unittest.TestCase,
+    files=None,
+    event="pull_request",
+    changed=None,
+    api=None,
+    author=RENOVATE,
+    base=BASE,
+    head=HEAD,
+    env_extra=None,
+    payload=None,
+):
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        if payload is None:
+            payload = {
+                "pull_request": {
+                    "number": 7,
+                    "changed_files": len(files or []) if changed is None else changed,
+                    "user": {"login": author},
+                    "base": {
+                        "sha": base,
+                        "repo": {"full_name": "rknightion/example"},
+                    },
+                    "head": {
+                        "sha": head,
+                        "repo": {"full_name": "rknightion/example"},
+                    },
                 }
-            (root / "event.json").write_text(json.dumps(payload))
-            env = {
-                "PATH": os.environ["PATH"],
-                "GITHUB_EVENT_NAME": event,
-                "GITHUB_EVENT_PATH": str(root / "event.json"),
-                "GITHUB_REPOSITORY": "rknightion/example",
-                "GITHUB_API_URL": api or "http://127.0.0.1:9",
-                "GH_TOKEN": "fixture-token",
-                "GITHUB_OUTPUT": str(root / "out"),
-                "GITHUB_STEP_SUMMARY": str(root / "summary"),
-                "INPUT_RENOVATE_AUTHORS": RENOVATE,
-                "INPUT_VERSION_FILES": "",
-                "INPUT_VENDED_PATHS": "",
             }
-            env.update(env_extra or {})
-            done = subprocess.run(
-                [sys.executable, "-I", str(SCRIPT)],
-                check=False,
-                env=env,
-                capture_output=True,
-                text=True,
-                timeout=60,
-                stdin=subprocess.DEVNULL,
-            )
-            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            return outputs((root / "out").read_text()), done.stdout
+        (root / "event.json").write_text(json.dumps(payload))
+        env = {
+            "PATH": os.environ["PATH"],
+            "GITHUB_EVENT_NAME": event,
+            "GITHUB_EVENT_PATH": str(root / "event.json"),
+            "GITHUB_REPOSITORY": "rknightion/example",
+            "GITHUB_API_URL": api or "http://127.0.0.1:9",
+            "GH_TOKEN": "fixture-token",
+            "GITHUB_OUTPUT": str(root / "out"),
+            "GITHUB_STEP_SUMMARY": str(root / "summary"),
+            "INPUT_RENOVATE_AUTHORS": RENOVATE,
+            "INPUT_VERSION_FILES": "",
+            "INPUT_VENDED_PATHS": "",
+        }
+        env.update(env_extra or {})
+        done = subprocess.run(
+            [sys.executable, "-I", str(SCRIPT)],
+            check=False,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=60,
+            stdin=subprocess.DEVNULL,
+        )
+        case.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        return outputs((root / "out").read_text()), done.stdout
+
+
+class EndToEnd(unittest.TestCase):
+    def script(self, files=None, **kw):
+        return run_script(self, files, **kw)
 
     def serve(self, **kw):
         api = FakeCompareAPI(**kw)
@@ -1008,27 +1013,32 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(out["vended_only"], "true", out["reason"])
 
 
+def documented_gate(step):
+    """The run script of a step of docs/changes/README.md, as written."""
+    text = (ROOT / "docs/changes/README.md").read_text()
+    lines = text.split(f"- name: {step}\n")[1].splitlines()
+    start = next(i for i, line in enumerate(lines) if line.strip() == "run: |") + 1
+    indent = len(lines[start]) - len(lines[start].lstrip())
+    body = []
+    for line in lines[start:]:
+        if line.startswith("```") or (line.strip() and len(line) - len(line.lstrip()) < indent):
+            break
+        body.append(line[indent:])
+    return "\n".join(body)
+
+
 class DocumentedCiSuccess(unittest.TestCase):
     """The ci-success step in docs/changes/README.md, which callers copy, as written."""
-
-    def gate(self):
-        text = (ROOT / "docs/changes/README.md").read_text()
-        lines = text.split("- name: Fail if an application suite was skipped without a verdict\n")[
-            1
-        ].splitlines()
-        start = next(i for i, line in enumerate(lines) if line.strip() == "run: |") + 1
-        indent = len(lines[start]) - len(lines[start].lstrip())
-        body = []
-        for line in lines[start:]:
-            if line.startswith("```") or (line.strip() and len(line) - len(line.lstrip()) < indent):
-                break
-            body.append(line[indent:])
-        return "\n".join(body)
 
     def verdict(self, changes, app, *suites):
         env = dict(os.environ, CHANGES=changes, APP=app, SUITES=" ".join(suites))
         return subprocess.run(
-            ["bash", "-e", "-c", self.gate()],
+            [
+                "bash",
+                "-e",
+                "-c",
+                documented_gate("Fail if an application suite was skipped without a verdict"),
+            ],
             check=False,
             env=env,
             capture_output=True,
@@ -1064,6 +1074,7 @@ class Workflow(unittest.TestCase):
         "vended_only",
         "docs_only",
         "hub_workflows",
+        "tested_tree",
         "reason",
     ]
 
@@ -1094,15 +1105,478 @@ class Workflow(unittest.TestCase):
         self.assertIn("run: python3 -I changes-classifier/scripts/changes/classify.py", self.text)
 
     def test_least_privilege(self):
-        self.assertIn("\npermissions: {}\n", self.text)
-        self.assertEqual(
-            re.findall(r"^    permissions:\n((?:      .*\n)+)", self.text, re.MULTILINE),
-            ["      contents: read\n"],
+        # The job declares no permissions, so it holds exactly the caller job's grant: a called
+        # job asking for more than its caller gave fails to start, so asking for checks: read
+        # here would break every caller that grants only contents: read. Least privilege is
+        # then the grant each caller pattern documents: read scopes only, and the opt-in scopes
+        # only where tested-check is set.
+        self.assertNotRegex(self.text, r"(?m)^\s*permissions:")
+        docs = (ROOT / "docs/changes/README.md").read_text()
+        grants = re.findall(
+            r"^    permissions:\n((?:      .*\n)+)    uses: rknightion/\.github/\.github/"
+            r"workflows/changes\.yml@<sha> # vX\.Y\.Z\n((?:    with:\n)?(?:      .*\n)*)",
+            docs,
+            re.MULTILINE,
+        )
+        self.assertEqual(len(grants), 2, grants)
+        for grant, with_block in grants:
+            scopes = dict(re.findall(r"^      ([a-z-]+): (\S+)$", grant, re.MULTILINE))
+            want = {"contents": "read"}
+            if "tested-check:" in with_block:
+                want.update({"pull-requests": "read", "checks": "read"})
+            self.assertEqual(scopes, want)
+        ci = (ROOT / ".github/workflows/ci.yml").read_text()
+        self.assertIn(
+            "  changes:\n    permissions:\n      contents: read\n"
+            "    uses: ./.github/workflows/changes.yml\n",
+            ci,
         )
 
     def test_job_is_not_skipped_by_an_event_condition(self):
         # Callers read needs.changes.result; a skipped job leaves every output empty.
         self.assertNotRegex(self.text, r"(?m)^    if:")
+
+
+# -------------------------------------------------------------------------------------
+# tested_tree
+
+REPO = "rknightion/example"
+BEFORE = "a" * 40
+AFTER = "d" * 40
+TREE = "e" * 40
+NUMBER = 7
+
+
+def push_event(**changes):
+    event = {
+        "ref": "refs/heads/main",
+        "before": BEFORE,
+        "after": AFTER,
+        "created": False,
+        "deleted": False,
+        "forced": False,
+        "repository": {"full_name": REPO, "default_branch": "main"},
+    }
+    event.update(changes)
+    return event
+
+
+def check_run(id_, conclusion="success", status="completed", name="ci-success", app=None):
+    return {
+        "id": id_,
+        "name": name,
+        "head_sha": HEAD,
+        "status": status,
+        "conclusion": conclusion if status == "completed" else None,
+        "app": {"slug": app or "github-actions"},
+    }
+
+
+def world():
+    """The API of a squash merge whose pull request passed ci-success and test on its head."""
+    pr = {
+        "number": NUMBER,
+        "merged_at": "2026-12-01T00:00:00Z",
+        "merge_commit_sha": AFTER,
+        "base": {"ref": "main", "repo": {"full_name": REPO}},
+        "head": {"sha": HEAD, "repo": {"full_name": REPO}},
+    }
+    checks = "/repos/{r}/commits/{h}/check-runs?check_name={n}&filter=all&per_page=100"
+    return {
+        f"/repos/{REPO}/rules/branches/main": [{"type": "deletion"}, {"type": "non_fast_forward"}],
+        f"/repos/{REPO}/commits/{AFTER}/pulls?per_page=100": [pr],
+        f"/repos/{REPO}/issues/{NUMBER}/events?per_page=100&page=1": [
+            {"event": "merged"},
+            {"event": "closed"},
+        ],
+        f"/repos/{REPO}/compare/{BEFORE}...{HEAD}?per_page=1": {
+            "status": "ahead",
+            "behind_by": 0,
+            "merge_base_commit": {"sha": BEFORE},
+        },
+        f"/repos/{REPO}/git/commits/{AFTER}": {"tree": {"sha": TREE}},
+        f"/repos/{REPO}/git/commits/{HEAD}": {"tree": {"sha": TREE}},
+        checks.format(r=REPO, h=HEAD, n="ci-success"): {
+            "total_count": 1,
+            "check_runs": [check_run(5)],
+        },
+        checks.format(r=REPO, h=HEAD, n="test"): {
+            "total_count": 1,
+            "check_runs": [check_run(4, name="test")],
+        },
+    }
+
+
+PULLS = f"/repos/{REPO}/commits/{AFTER}/pulls?per_page=100"
+EVENTS = f"/repos/{REPO}/issues/{NUMBER}/events?per_page=100&page=1"
+
+
+def events_page(page):
+    return f"/repos/{REPO}/issues/{NUMBER}/events?per_page=100&page={page}"
+
+
+COMPARE = f"/repos/{REPO}/compare/{BEFORE}...{HEAD}?per_page=1"
+CI_SUCCESS = (
+    f"/repos/{REPO}/commits/{HEAD}/check-runs?check_name=ci-success&filter=all&per_page=100"
+)
+NAMES = ["ci-success", "test"]
+
+
+class TestedTree(unittest.TestCase):
+    """c.tested_tree against an in-memory API: the pass, and each refusal."""
+
+    def judge(self, api=None, event=None, names=NAMES, env_extra=None):
+        api = world() if api is None else api
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "event.json"
+            path.write_text(json.dumps(push_event() if event is None else event))
+            env = {
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_EVENT_PATH": str(path),
+                "GITHUB_REPOSITORY": REPO,
+                "GITHUB_SHA": AFTER,
+            }
+            env.update(env_extra or {})
+            requests = []
+
+            def get(p):
+                requests.append(p)
+                if p not in api:
+                    raise c.NotTested(f"{p}: the API answered HTTP 404")
+                return copy.deepcopy(api[p])
+
+            try:
+                return c.tested_tree(env, list(names), get), requests
+            except c.NotTested as exc:
+                return f"refused: {exc}", requests
+
+    def refused(self, contains, **kw):
+        why, _ = self.judge(**kw)
+        self.assertTrue(why.startswith("refused: "), why)
+        self.assertIn(contains, why)
+
+    def edit(self, path, change):
+        api = world()
+        change(api[path])
+        return api
+
+    def test_a_squash_merge_of_a_tested_head_is_tested(self):
+        why, requests = self.judge()
+        self.assertEqual(
+            why, f"pull request #{NUMBER} passed ci-success, test on this tree (cccccccccccc)"
+        )
+        self.assertEqual(sorted(requests), sorted(world()))
+
+    def test_an_identical_previous_head_and_a_failed_run_retried_to_success_pass(self):
+        # A merge or rebase merge of a head already up to date with the base; and a re-run.
+        api = self.edit(COMPARE, lambda b: b.update(status="identical"))
+        api[CI_SUCCESS]["check_runs"] = [check_run(3, "failure"), check_run(9)]
+        api[CI_SUCCESS]["total_count"] = 2
+        why, _ = self.judge(api=api)
+        self.assertFalse(why.startswith("refused"), why)
+
+    def test_only_a_push_to_the_default_branch(self):
+        self.refused(
+            "event pull_request is not a push", env_extra={"GITHUB_EVENT_NAME": "pull_request"}
+        )
+        self.refused("not to the default branch", event=push_event(ref="refs/heads/release"))
+        self.refused("not to the default branch", event=push_event(ref="refs/tags/v1.0.0"))
+        self.refused(
+            "not to the default branch",
+            event=push_event(repository={"full_name": REPO, "default_branch": "trunk"}),
+        )
+        self.refused("is not the pushed repository", env_extra={"GITHUB_REPOSITORY": "other/repo"})
+        self.refused("not the commit this run is for", env_extra={"GITHUB_SHA": "f" * 40})
+
+    def test_a_created_deleted_forced_or_unreadable_push(self):
+        for flag in ("created", "deleted", "forced"):
+            with self.subTest(flag=flag):
+                self.refused(f"the push is {flag}", event=push_event(**{flag: True}))
+        event = push_event()
+        del event["forced"]
+        self.refused("the push is forced or does not say", event=event)
+        self.refused("no previous head", event=push_event(before="0" * 40))
+        self.refused("no previous head", event=push_event(after="abc"))
+        self.refused("payload is unreadable", event=[])
+
+    def test_a_default_branch_that_allows_force_pushes(self):
+        # A rewound base could have been tested with a commit the merged tree lacks.
+        api = world()
+        api[f"/repos/{REPO}/rules/branches/main"] = [{"type": "deletion"}]
+        self.refused("does not refuse force pushes", api=api)
+        api[f"/repos/{REPO}/rules/branches/main"] = {"message": "x"}
+        self.refused("does not refuse force pushes", api=api)
+
+    def test_not_exactly_one_pull_request_merged_as_the_pushed_commit(self):
+        api = world()
+        for pulls, why in (
+            ([], "0 pull requests"),
+            ([api[PULLS][0], api[PULLS][0]], "2 pull requests"),
+            ({"message": "x"}, "no pull requests"),
+        ):
+            with self.subTest(why=why):
+                self.refused(why, api=dict(world(), **{PULLS: pulls}))
+        for change, why in (
+            (lambda p: p.update(merged_at=None), "is not merged"),
+            (lambda p: p.update(merge_commit_sha=HEAD), "not merged as the pushed commit"),
+            (lambda p: p["base"].update(ref="release"), "not into the default branch"),
+            (lambda p: p["base"]["repo"].update(full_name="other/repo"), "not into the default"),
+            (lambda p: p["head"]["repo"].update(full_name="someone/example"), "head in a fork"),
+            (lambda p: p["head"].update(repo=None), "head in a fork"),
+            (lambda p: p["head"].update(sha="abc"), "is malformed"),
+        ):
+            with self.subTest(why=why):
+                self.refused(why, api=self.edit(PULLS, lambda pulls, f=change: f(pulls[0])))
+
+    def test_a_retargeted_pull_request(self):
+        # Tested against another base branch, whose merge ref need not have had the head's tree.
+        for event in sorted(c.BASE_CHANGE_EVENTS):
+            with self.subTest(event=event):
+                self.refused(
+                    "changed its base branch",
+                    api=self.edit(EVENTS, lambda e, ev=event: e.append({"event": ev})),
+                )
+
+    def test_events_are_read_to_the_last_page_and_no_further_than_the_limit(self):
+        api = world()
+        api[EVENTS] = [{"event": "commented"}] * 100
+        api[events_page(2)] = [{"event": "base_ref_changed"}]
+        self.refused("changed its base branch", api=api)
+        api = world()
+        for page in range(1, c.EVENT_PAGE_LIMIT + 1):
+            api[events_page(page)] = [{"event": "commented"}] * 100
+        self.refused("more events than are read", api=api)
+
+    def test_a_base_that_moved_on_after_the_head_was_tested(self):
+        # A revert (or any commit) landed on the base after the pull request was tested.
+        for change in (
+            lambda b: b.update(status="diverged", behind_by=1),
+            lambda b: b.update(status="behind", behind_by=1),
+            lambda b: b.update(merge_base_commit={"sha": "f" * 40}),
+            lambda b: b.update(behind_by=None),
+        ):
+            with self.subTest(change=change):
+                self.refused("not an ancestor", api=self.edit(COMPARE, change))
+
+    def test_a_pushed_tree_other_than_the_head_tree(self):
+        api = self.edit(
+            f"/repos/{REPO}/git/commits/{AFTER}", lambda b: b.update(tree={"sha": "f" * 40})
+        )
+        self.refused("is not pull request #7's head tree", api=api)
+        api = self.edit(f"/repos/{REPO}/git/commits/{HEAD}", lambda b: b.update(tree=None))
+        self.refused("head tree", api=api)
+
+    def test_a_check_that_did_not_pass_on_the_head(self):
+        for runs, why in (
+            ([], "no GitHub Actions check run named 'ci-success'"),
+            ([check_run(5, app="some-other-app")], "no GitHub Actions check run"),
+            ([check_run(5, name="ci-success-lookalike")], "no GitHub Actions check run"),
+            ([check_run(5) | {"head_sha": "f" * 40}], "no GitHub Actions check run"),
+            # A re-run that failed after the run that passed.
+            ([check_run(5), check_run(6, "failure")], "is failure"),
+            ([check_run(5), check_run(6, status="in_progress")], "is in_progress"),
+            ([check_run(5), check_run(6, status="queued")], "is queued"),
+            # ci-success passed through a fast path, and the suite was skipped.
+            ([check_run(5, "skipped")], "is skipped"),
+            ([check_run(5, "neutral")], "is neutral"),
+            ([check_run(5, "cancelled")], "is cancelled"),
+        ):
+            with self.subTest(why=why, runs=runs):
+                api = world()
+                api[CI_SUCCESS] = {"total_count": len(runs), "check_runs": runs}
+                self.refused(why, api=api)
+
+    def test_every_named_check_must_pass(self):
+        api = world()
+        test = CI_SUCCESS.replace("ci-success", "test")
+        api[test]["check_runs"] = [check_run(4, "skipped", name="test")]
+        self.refused("named 'test' on the head is skipped", api=api)
+        api = world()
+        api[CI_SUCCESS.replace("ci-success", "build")] = {"total_count": 0, "check_runs": []}
+        self.refused(
+            "no GitHub Actions check run named 'build'", api=api, names=["ci-success", "build"]
+        )
+
+    def test_more_check_runs_than_are_read(self):
+        api = world()
+        api[CI_SUCCESS]["total_count"] = c.CHECK_RUN_LIMIT + 1
+        self.refused("cannot all be read", api=api)
+        api[CI_SUCCESS] = {"message": "x"}
+        self.refused("cannot all be read", api=api)
+
+    def test_check_names_are_quoted_in_the_query(self):
+        name = "build / test (3.15) & more"
+        api = world()
+        key = f"/repos/{REPO}/commits/{HEAD}/check-runs?check_name=build%20%2F%20test%20%283.15%29%20%26%20more&filter=all&per_page=100"
+        api[key] = {"total_count": 1, "check_runs": [check_run(5, name=name)]}
+        why, _ = self.judge(api=api, names=[name])
+        self.assertFalse(why.startswith("refused"), why)
+
+    def test_an_api_failure_refuses(self):
+        for path in world():
+            with self.subTest(path=path):
+                api = world()
+                del api[path]
+                why, _ = self.judge(api=api)
+                self.assertTrue(why.startswith("refused: "), why)
+                self.assertIn("HTTP 404", why)
+
+
+class FakeRoutes:
+    """A local stand-in for the API that answers each path from a table."""
+
+    def __init__(self, routes, status=None):
+        self.requests = []
+        outer = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                outer.requests.append((self.path, self.headers.get("Authorization")))
+                code = (status or {}).get(self.path, 200 if self.path in routes else 404)
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(json.dumps(routes.get(self.path, {"message": "no"})).encode())
+
+            def log_message(self, format, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_address[1]}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class TestedTreeEndToEnd(unittest.TestCase):
+    """The script as the workflow runs it, on a push, against a local API."""
+
+    def push(self, routes=None, status=None, checks="ci-success\ntest", event=None, env_extra=None):
+        api = FakeRoutes(world() if routes is None else routes, status)
+        self.addCleanup(api.close)
+        env = {"INPUT_TESTED_CHECK": checks, "GITHUB_SHA": AFTER, "GITHUB_REPOSITORY": REPO}
+        env.update(env_extra or {})
+        out, _ = run_script(
+            self,
+            event="push",
+            api=api.url,
+            payload=push_event() if event is None else event,
+            env_extra=env,
+        )
+        return out, api.requests
+
+    def test_a_tested_push_says_so_and_still_gives_app_true(self):
+        out, requests = self.push()
+        self.assertEqual(out["tested_tree"], "true", out["reason"])
+        self.assertEqual(out["app"], "true")
+        self.assertEqual(
+            (out["hub_pins_only"], out["release_only"], out["vended_only"], out["docs_only"]),
+            ("false",) * 4,
+        )
+        self.assertIn("; tested_tree true: pull request #7 passed ci-success, test", out["reason"])
+        self.assertEqual(sorted(p for p, _ in requests), sorted(world()))
+        self.assertEqual({a for _, a in requests}, {"Bearer fixture-token"})
+
+    def test_off_makes_no_api_call_and_leaves_the_reason_alone(self):
+        for checks in ("", "\n# a comment\n"):
+            with self.subTest(checks=checks):
+                out, requests = self.push(checks=checks)
+                self.assertEqual(out["tested_tree"], "false")
+                self.assertEqual(out["app"], "true")
+                self.assertNotIn("tested_tree", out["reason"])
+                self.assertEqual(requests, [])
+
+    def test_a_missing_permission_is_a_false_not_an_error(self):
+        for path in (PULLS, CI_SUCCESS, EVENTS):
+            with self.subTest(path=path):
+                out, _ = self.push(status={path: 403})
+                self.assertEqual(out["tested_tree"], "false")
+                self.assertIn("HTTP 403", out["reason"])
+                self.assertEqual(out["app"], "true")
+
+    def test_no_token_or_an_unreachable_api_is_a_false(self):
+        out, requests = self.push(env_extra={"GH_TOKEN": ""})
+        self.assertEqual(out["tested_tree"], "false")
+        self.assertIn("no token", out["reason"])
+        self.assertEqual(requests, [])
+        out, _ = self.push(env_extra={"GITHUB_API_URL": "http://127.0.0.1:9"})
+        self.assertEqual(out["tested_tree"], "false")
+
+    def test_a_pull_request_event_is_never_tested_tree(self):
+        files = pins_only()
+        api = FakeCompareAPI(body={"files": files})
+        self.addCleanup(api.close)
+        out, _ = run_script(
+            self, files, api=api.url, env_extra={"INPUT_TESTED_CHECK": "ci-success"}
+        )
+        self.assertEqual(out["hub_pins_only"], "true", out["reason"])
+        self.assertEqual(out["tested_tree"], "false")
+        self.assertIn("tested_tree false: event pull_request is not a push", out["reason"])
+
+    def test_an_unexpected_error_is_a_false(self):
+        with mock.patch.object(c, "tested_tree", side_effect=RuntimeError("fixture detail")):
+            self.assertEqual(
+                c.tested_tree_output({"INPUT_TESTED_CHECK": "ci-success", "GH_TOKEN": "x"}),
+                ("false", "tested_tree false: unexpected RuntimeError"),
+            )
+
+
+class DocumentedTestedCiSuccess(unittest.TestCase):
+    """The opt-in ci-success step in docs/changes/README.md, as written."""
+
+    def verdict(self, event, changes, app, tested, *suites):
+        env = dict(
+            os.environ,
+            EVENT=event,
+            CHANGES=changes,
+            APP=app,
+            TESTED=tested,
+            SUITES=" ".join(suites),
+        )
+        return subprocess.run(
+            [
+                "bash",
+                "-e",
+                "-c",
+                documented_gate(
+                    "Fail if an application suite was skipped without a tested verdict"
+                ),
+            ],
+            check=False,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=10,
+        ).returncode
+
+    def test_skipped_suites_pass_only_on_a_verdict_of_false(self):
+        for case in (
+            ("push", "success", "true", "true", "skipped", "skipped"),
+            ("push", "success", "true", "false", "success", "success"),
+            ("push", "success", "true", "true", "success", "skipped"),
+            ("pull_request", "success", "false", "false", "skipped", "skipped"),
+            ("pull_request", "success", "true", "false", "success", "success"),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(self.verdict(*case), 0)
+
+    def test_a_skipped_suite_without_a_verdict_fails(self):
+        for case in (
+            ("push", "success", "true", "false", "skipped", "success"),
+            # tested_tree excuses a skip only on a push.
+            ("pull_request", "success", "true", "true", "skipped", "skipped"),
+            ("workflow_dispatch", "success", "true", "true", "skipped", "skipped"),
+            ("push", "success", "true", "", "skipped", "skipped"),
+            ("push", "success", "true", "yes", "skipped", "skipped"),
+            ("push", "failure", "", "", "skipped", "skipped"),
+            ("push", "cancelled", "true", "true", "skipped", "skipped"),
+            ("push", "skipped", "", "", "skipped", "skipped"),
+            ("push", "success", "", "true", "skipped", "skipped"),
+        ):
+            with self.subTest(case=case):
+                self.assertEqual(self.verdict(*case), 1)
 
 
 if __name__ == "__main__":
