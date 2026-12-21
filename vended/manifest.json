@@ -47,6 +47,7 @@
   {"repo": "rknightion/otel-instrumentation-skills", "grafana_sandbox": true},
   {"repo": "rknightion/agent-history", "grafana_sandbox": true},
   {"repo": "m7kni/design-system", "python_standard": true},
+  {"repo": "m7kni/trustheader-website", "skills": [], "contributing": false, "agents_block": false, "privacy_sweep": false, "pr_template": false, "docs_style": false, "design_md": true},
   {"repo": "rknightion/dispatcharr2otel", "grafana_sandbox": true, "python_standard": true},
   {"repo": "rknightion/hcp2otel", "grafana_sandbox": true},
   {"repo": "rknightion/1password2otel", "grafana_sandbox": true}
