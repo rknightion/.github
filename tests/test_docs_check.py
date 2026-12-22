@@ -254,7 +254,9 @@ class DocsCheckTests(unittest.TestCase):
     def test_links_that_work_on_the_site_pass(self):
         self.write("docs/assets/x.png", "")
         self.write("docs/assets/a&b.txt", "")
+        self.write("docs/assets/foo_bar.txt", "")
         links = [
+            "[x](assets/foo\\_bar.txt)",
             "[x](https://example.com/gone.md)",
             "[x](mailto:someone@example.com)",
             '[x](settings.md "Title")',
