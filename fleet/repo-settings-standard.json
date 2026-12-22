@@ -250,7 +250,7 @@
         "unit:smartctl-exporter", "unit:traefik"
       ],
       "m7kni/agents": [
-        "agent-docs", "agent-files", "agent-history", "agent-skills", "agent-workflows", "loop-pi", "policy"
+        "agent-docs", "agent-files", "agent-history", "agent-skills", "agent-workflows", "homelab", "loop-pi", "policy"
       ],
       "m7kni/brewmdm-control-plane": [
         "ade", "ddm", "enrollment", "fleet", "mdm", "parity", "policy", "production-worker"
