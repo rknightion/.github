@@ -336,6 +336,16 @@ class RepoHygieneTests(unittest.TestCase):
         violations = self.violations_for({"b.py": "x = MagicMock()\ndef (:\n"})
         self.assert_violation_lines(violations, ["b.py:1"])
 
+    def test_named_exception_is_honoured_when_python_cannot_be_parsed(self):
+        source = (
+            "a = MagicMock()  # hygiene-allow: unspecced-mock no real type exists\n"
+            "# hygiene-allow: unspecced-mock no real type exists\n"
+            "b = MagicMock()\n"
+            "c = MagicMock()\n"
+            "def (:\n"
+        )
+        self.assert_violation_lines(self.violations_for({"a.py": source}), ["a.py:4"])
+
     def test_action_version_pin_in_new_test_line_fails(self):
         sha = "0123456789abcdef" * 2 + "01234567"
         bad = (
