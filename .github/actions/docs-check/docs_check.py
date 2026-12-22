@@ -156,6 +156,11 @@ def slug(text: str) -> str:
     return re.sub(r"[-\s]+", "-", text)
 
 
+def github_slug(text: str) -> str:
+    """GitHub drops punctuation too, but turns every space into a hyphen: "a / b" is a--b."""
+    return re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
+
+
 def heading_text(source: str) -> str:
     """The text a heading renders to. Only what can change its slug is handled."""
     parts = []
@@ -173,13 +178,17 @@ def heading_text(source: str) -> str:
     return "".join(parts)
 
 
-def heading_anchors(prose: str) -> set[str] | None:
-    if re.search(r"^\s*-+8<-+", prose, re.MULTILINE):
+def heading_anchors(prose: str, published: bool) -> set[str] | None:
+    """Anchors on the docs site, or on GitHub for docs that are not published there."""
+    if published and re.search(r"^\s*-+8<-+", prose, re.MULTILINE):
         return None
-    anchors = set(ID_RE.findall(prose)) | set(ATTR_ID_RE.findall(prose))
+    anchors = set(ID_RE.findall(prose))
+    if published:
+        anchors.update(ATTR_ID_RE.findall(prose))
+    github: set[str] = set()
     lines = prose.split("\n")
     for index, line in enumerate(lines):
-        match = re.match(r"\s*#{1,6}(.+?)#*\s*$", line)
+        match = re.match(r"[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*#{1,6}(.+?)#*\s*$", line)
         underlined = (
             line.strip()
             and (index == 0 or not lines[index - 1].strip())
@@ -189,6 +198,14 @@ def heading_anchors(prose: str) -> set[str] | None:
         if not match and not underlined:
             continue
         heading = match[1].strip() if match else line.strip()
+        if not published:
+            base = anchor = github_slug(heading_text(heading))
+            count = 0
+            while anchor in github:
+                count += 1
+                anchor = f"{base}-{count}"
+            github.add(anchor)
+            continue
         if re.search(r"\{:?[^{}]*#[^{}]*\}\s*$", heading):
             continue  # its own id, found above, replaces the slug
         anchor = slug(heading_text(re.sub(r"\{:?[^{}]*\}\s*$", "", heading)))
@@ -196,14 +213,14 @@ def heading_anchors(prose: str) -> set[str] | None:
             numbered = re.fullmatch(r"(.*)_(\d+)", anchor)
             anchor = f"{numbered[1]}_{int(numbered[2]) + 1}" if numbered else f"{anchor}_1"
         anchors.add(anchor)
-    return anchors
+    return anchors | github
 
 
-def read_page(docs: Path, path: Path, findings: list[Finding]) -> Page:
+def read_page(docs: Path, path: Path, findings: list[Finding], published: bool) -> Page:
     page = Page(path.relative_to(docs).as_posix(), path)
     page.meta, text = split_front_matter(path.read_text(encoding="utf-8-sig"))
     page.prose = without_indented_code(COMMENT_RE.sub(blank, without_fences(text)))
-    page.anchors = heading_anchors(page.prose)
+    page.anchors = heading_anchors(page.prose, published)
     visible = CODE_SPAN_RE.sub(blank, page.prose)
 
     def line_of(offset: int) -> int:
@@ -493,7 +510,7 @@ def main() -> int:
     for path in sorted(docs.rglob("*.md")):
         name = path.relative_to(docs)
         if name.as_posix() not in unpublished and not SNIPPET_DIRS.intersection(name.parts):
-            pages[name.as_posix()] = read_page(docs, path, findings)
+            pages[name.as_posix()] = read_page(docs, path, findings, manifest.is_file())
     if not pages:
         parser.error("docs/ holds no published pages")
 

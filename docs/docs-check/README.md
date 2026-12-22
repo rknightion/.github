@@ -55,7 +55,7 @@ token and no secrets.
   first `##` section. In `docs.toml`, design pages sit in a "Design records" group, last in the menu.
   Pages named `index.md`, `README.md`, `changelog.md` and `404.md` are exempt.
 - **Links.** Each relative link reaches a file, and each `#anchor` a heading, using the docs site's
-  own anchor rule. A link out of `docs/` fails, because it is dead on the site, unless the repository
+  own anchor rule, or GitHub's when the repository has no `docs.toml`. A link out of `docs/` fails, because it is dead on the site, unless the repository
   has no `docs.toml`. A menu entry in `docs.toml` needs its page. Links to other sites are not
   followed, and nor are absolute addresses in raw HTML.
 - **Settings.** The names in backticks in the first column of the settings tables match the command's
