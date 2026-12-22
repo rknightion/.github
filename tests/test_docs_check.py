@@ -232,6 +232,12 @@ class DocsCheckTests(unittest.TestCase):
             "dead link: other.md": '<a href="other.md">x</a>',
             # The site rewrites raw HTML links from the source file, so this one ends outside it.
             "dead link: ../assets/x.png": '<img src="../assets/x.png">',
+            "dead link: in-list.md": "\n\n- item\n\n    [x](in-list.md)\n\n",
+            "dead link: in-nested.md": "\n\n1. a\n    - b\n\n        [x](in-nested.md)\n\n",
+            "dead link: in-note.md": "\n\n!!! note\n\n    [x](in-note.md)\n\n",
+            "dead link: in-html.md": "\n\n<div>\n\n    <a href='in-html.md'>x</a>\n\n</div>\n\n",
+            "dead link: lazy.md": "text\n    [x](lazy.md)\n\n",
+            "link to a missing heading: #in-code": "[x](#in-code)\n\n    # in code\n\n",
             "link reference [gone] has no definition": "[x][gone]",
             "dead link: gone-too.md": "[x][here]\n\n[here]: gone-too.md",
         }
@@ -242,6 +248,7 @@ class DocsCheckTests(unittest.TestCase):
 
     def test_links_that_work_on_the_site_pass(self):
         self.write("docs/assets/x.png", "")
+        self.write("docs/assets/a&b.txt", "")
         links = [
             "[x](https://example.com/gone.md)",
             "[x](mailto:someone@example.com)",
@@ -252,6 +259,10 @@ class DocsCheckTests(unittest.TestCase):
             '<a href="/example/anything/">x</a>',
             '<a href="settings.md#settings">x</a>',
             '<a href="settings/">x</a>',
+            '<a href="assets/a&amp;b.txt">x</a>',
+            "[x](assets/a&amp;b.txt)",
+            "\n\n    [x](gone.md)\n    <a href='gone.md'>x</a>\n\n",
+            "\n\n- item\n\n        [x](gone.md)\n\n",
             '<img src="assets/x.png">',
             "[x](#install_1)\n\n## Install\n\n",
             "[x](#mine)\n\n## Something else {#mine}\n\n",
