@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import subprocess
 import sys
@@ -17,6 +18,14 @@ def load_module():
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
+
+
+class RunnerPythonTests(unittest.TestCase):
+    def test_checker_scripts_parse_on_an_older_runner_python(self):
+        # The reusable workflow runs these with the runner's own python3.
+        for script in sorted(SCRIPT.parent.glob("*.py")):
+            with self.subTest(script=script.name):
+                ast.parse(script.read_text(encoding="utf-8"), feature_version=(3, 10))
 
 
 class RepoHygieneTests(unittest.TestCase):
