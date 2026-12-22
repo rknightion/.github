@@ -43,6 +43,59 @@ Author only concepts missing from standard OpenTelemetry conventions. Reference 
 through the pinned `dependencies` entry in `manifest.yaml` instead of duplicating them under your
 service namespace.
 
+## Shared exporter names
+
+The registry in [`telemetry/registry`](../../telemetry/registry) defines the names every exporter uses to
+report on itself, under `io.m7kni.exporter`. To generate constants for them, add it as a second dependency
+in `telemetry/registry/manifest.yaml`, replacing `vX.Y.Z` with a release of this repository that has the
+`telemetry/registry` directory:
+
+```yaml
+dependencies:
+  - schema_url: https://opentelemetry.io/schemas/1.43.0
+    registry_path: https://github.com/open-telemetry/semantic-conventions/archive/refs/tags/v1.43.0.zip[model]
+  - schema_url: https://github.com/rknightion/.github/telemetry/0.1.0
+    registry_path: https://github.com/rknightion/.github.git@vX.Y.Z[telemetry/registry]
+```
+
+Then list what the exporter emits in `telemetry/registry/shared.yaml`. Weaver leaves out a dependency's
+definitions unless they are referenced or imported:
+
+```yaml
+imports:
+  metrics:
+    - io.m7kni.exporter.collector.last_success.timestamp
+    - io.m7kni.exporter.collector.duration
+    - io.m7kni.exporter.collector.errors
+    - otel.sdk.exporter.operation.duration
+  attribute_groups:
+    - registry.io.m7kni.exporter
+```
+
+`just semconv` then writes `IoM7kniExporterCollectorDurationName` and the rest beside the service's own
+constants. A copy of the template made before this section existed needs the attribute group filter from
+`weaver.yaml` for both targets, or `IoM7kniExporterCollectorNameKey` is missing.
+
+Two traps, both seen with Weaver v0.30.0:
+
+- Use the `.git@<ref>[path]` form shown, not the `archive/...zip` form. With the zip of this repository
+  Weaver finds no manifest, warns and exits 0 without the shared names.
+- An import that matches nothing is also only a warning. `just semconv-check` catches it once the
+  generated constants are committed, because they disappear from the fresh output. Check that the
+  constants are there the first time.
+
+To let Renovate move the pin, add this to `customManagers`:
+
+```json
+{
+  "customType": "regex",
+  "description": "Track the shared exporter registry in rknightion/.github.",
+  "managerFilePatterns": ["/^telemetry/registry/manifest\\.yaml$/"],
+  "matchStrings": ["https://github\\.com/(?<depName>rknightion/\\.github)\\.git@(?<currentValue>v[^\\[]+)\\["],
+  "datasourceTemplate": "github-tags"
+}
+```
+
 ## Digest-pinned Weaver image and Renovate
 
 `template/semconv.just` pins the `otel/weaver` container image by version tag and SHA-256 digest,
