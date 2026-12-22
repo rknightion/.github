@@ -1,6 +1,6 @@
 # Fleet repo-settings standard
 
-Every repo owned by `rknightion`, `m7kni` and `BroTEK-Solutions` is held to one declared standard.
+Every repo owned by `rknightion`, `m7kni`, `BroTEK-Solutions` and `trustheader` is held to one declared standard.
 `repo-settings-standard.json` is the machine-readable source; this file explains each value.
 `align-repo-settings.py` applies it: a human runs it in waves, and the homelab-jobs runner runs the same script every
 6 hours, posting to `github-notify` only when it changed something.
@@ -329,13 +329,13 @@ turns on the free dependency graph and Dependabot alerts only.
 
 ## Org level
 
-m7kni and BroTEK-Solutions carry the same Actions policy at org level (allowlist, SHA pinning,
+m7kni, BroTEK-Solutions and trustheader carry the same Actions policy at org level (allowlist, SHA pinning,
 read-only token, fork approval), so a new repo starts compliant. m7kni's org cache retention cap is
 raised to 14 days, because an org cap below the repo value silently limits it. m7kni's org
 artifact and log retention is **7 days**: its private repos share one artifact-storage allowance,
 and Portina's Playwright uploads exhausted it on 2026-10-10. The org value caps every repo (a repo
-PUT above it is a 409), so m7kni repos are clamped to 7 rather than the profile's 90. BroTEK is on the
-Free plan: no org rulesets and no org cache settings.
+PUT above it is a 409), so m7kni repos are clamped to 7 rather than the profile's 90. BroTEK and
+trustheader are on the Free plan: no org rulesets and no org cache settings.
 
 ## Not automatable
 

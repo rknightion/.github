@@ -709,9 +709,10 @@ class LabelReconciliation(unittest.TestCase):
 
 class Classify(unittest.TestCase):
     def test_profiles(self):
-        plans = {"m7kni": "team", "BroTEK-Solutions": "free"}
+        plans = {"m7kni": "team", "BroTEK-Solutions": "free", "trustheader": "free"}
         self.assertEqual(align.classify(repo("rknightion/cf2otel"), STD, plans), "oss")
         self.assertEqual(align.classify(repo("BroTEK-Solutions/ha-addons"), STD, plans), "oss")
+        self.assertEqual(align.classify(repo("trustheader/trustheader"), STD, plans), "oss")
         self.assertEqual(align.classify(repo("m7kni/portina", "private"), STD, plans), "private")
         self.assertEqual(
             align.classify(repo("rknightion/write-as-rob", "private"), STD, plans),
