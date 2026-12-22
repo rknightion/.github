@@ -197,6 +197,7 @@ def _names_real_thing(call: ast.Call) -> bool:
 def _check_mocks(path: str, source: str, added: dict[int, str]) -> list[str]:
     if "MagicMock" not in source:
         return []
+    lines = source.split("\n")
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
@@ -205,10 +206,9 @@ def _check_mocks(path: str, source: str, added: dict[int, str]) -> list[str]:
         return [
             f"{path}:{line_no}: cannot parse the file to check this MagicMock for spec="
             for line_no, text in added.items()
-            if "MagicMock(" in text
+            if "MagicMock(" in text and not _allowed(lines, line_no, line_no, ALLOW_UNSPECCED_MOCK)
         ]
     names = _mock_names(tree)
-    lines = source.split("\n")
     violations: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):

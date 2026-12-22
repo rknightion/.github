@@ -35,7 +35,7 @@ This workflow is for PRs and uses Zizmor annotations. Retain the Zizmor push cal
 
 A test file is one named `test_*.py`, `conftest.py`, `*_test.*`, `*.test.*` or `*.spec.*`, or a code file under `test/`, `tests/` or `__tests__/`. Files under `fixtures/` and `testdata/` are not tests. The copied wording check runs only on test files that mention a `.yml`, `.yaml` or `.md` file or `workflows`, and compares single-line strings as written.
 
-To name an exception, for example a deliberate security pin, put `hygiene-allow: <name> <reason>` in a comment on the flagged line, or in a comment line directly above it. The reason is required.
+To name an exception, for example a deliberate security pin, put `hygiene-allow: <name> <reason>` in a comment on the flagged line, or in a comment line directly above it. The reason is required. When the runner's Python cannot parse a file, put the exception on the `MagicMock(` line or directly above it.
 
 ```python
 # hygiene-allow: test-pin this release was compromised and must never return
