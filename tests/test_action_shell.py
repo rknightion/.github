@@ -35,7 +35,7 @@ def step_script(action, step_name):
     return "\n".join(block) + "\n"
 
 
-def run_script(script, env, stub_getent=None):
+def run_script(script, env, stub_getent=None, *, env_file_writable=True):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         bin_dir = root / "bin"
@@ -45,7 +45,10 @@ def run_script(script, env, stub_getent=None):
             stub.write_text("#!/bin/bash\n" + stub_getent + "\n")
             stub.chmod(0o755)
         github_env = root / "github_env"
-        github_env.write_text("")
+        if env_file_writable:
+            github_env.write_text("")
+        else:
+            github_env.mkdir()  # every append fails, as on a full or broken runner disk
         full = dict(
             env,
             HOME=str(root),
@@ -61,25 +64,34 @@ def run_script(script, env, stub_getent=None):
             timeout=20,
             check=False,
         )
-        return result, github_env.read_text()
+        return result, github_env.read_text() if env_file_writable else ""
+
+
+def split_masks(result):
+    """Return the values registered as masks, and the output the runner would still show."""
+    prefix = "::add-mask::"
+    lines = result.stdout.splitlines()
+    masks = [line.removeprefix(prefix) for line in lines if line.startswith(prefix)]
+    shown = [line for line in lines if not line.startswith(prefix)]
+    return masks, "\n".join(shown) + result.stderr
 
 
 class PinningTest(unittest.TestCase):
     ACTIONS = ("broker-token", "bao-secret", "bao-cloudflare")
     QUIET_ACTIONS = ("bao-secret", "bao-cloudflare")
 
-    def pin(self, action, stub, via=VIA):
+    def pin(self, action, stub, via=VIA, *, addr=f"https://{HOST}", env_file_writable=True):
         script = step_script(action, PIN_STEP)
         env = {
-            "BAO_ADDR": f"https://{HOST}",
+            "BAO_ADDR": addr,
             "JOIN_TAILNET": "false",
             "RESOLVE_VIA": via,
             "GITHUB_ACTION_PATH": str(ACTIONS / action),
         }
-        return run_script(script, env, stub)
+        return run_script(script, env, stub, env_file_writable=env_file_writable)
 
     def assert_private_route_not_logged(self, result, pinned_address=""):
-        log = result.stdout + result.stderr
+        _, log = split_masks(result)
         self.assertFalse(
             any(value and value in log for value in (HOST, VIA, pinned_address)),
             "resolver exposed private route details",
@@ -138,6 +150,40 @@ class PinningTest(unittest.TestCase):
                 if action in self.QUIET_ACTIONS:
                     address = exported.split(":443:", 1)[1].strip().strip("[]")
                     self.assert_private_route_not_logged(result, address)
+
+    def test_route_is_masked_before_the_job_environment_is_written(self):
+        # The runner prints the job environment in the header of every later step, so a pinned route
+        # is private only if both of its parts are masks by then. The write is made to fail, which
+        # shows that the masks do not wait for it.
+        for action in self.ACTIONS:
+            for address in ("192.0.2.10", "2001:db8::10"):
+                with self.subTest(action=action, address=address):
+                    result, _ = self.pin(
+                        action, f'echo "{address}     STREAM x"', env_file_writable=False
+                    )
+                    self.assertNotEqual(result.returncode, 0)
+                    masks, _ = split_masks(result)
+                    self.assertEqual(masks, [HOST, address], "route is not masked")
+
+    def test_host_is_masked_when_the_route_uses_ambient_dns(self):
+        for action in self.ACTIONS:
+            with self.subTest(action=action):
+                result, _ = self.pin(action, "exit 99", via="")
+                self.assertEqual(result.returncode, 0)
+                masks, _ = split_masks(result)
+                self.assertEqual(masks, [HOST], "host is not masked")
+
+    def test_refused_host_or_address_is_never_a_mask_command(self):
+        for action in self.ACTIONS:
+            with self.subTest(action=action):
+                result, _ = self.pin(action, 'echo "not-an-address STREAM x"')
+                self.assertEqual(split_masks(result)[0], [HOST])
+                result, exported = self.pin(
+                    action, 'echo "192.0.2.10 STREAM x"', addr=f"https://{HOST}/%0A::error::x"
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(split_masks(result)[0], [])
+                self.assertEqual(exported, "")
 
     def test_non_address_result_is_still_refused(self):
         for action in self.ACTIONS:
