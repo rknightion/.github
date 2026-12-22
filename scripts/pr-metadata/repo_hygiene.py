@@ -12,6 +12,10 @@ HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 EM_DASH = "\u2014"
 EN_DASH = "\u2013"
 REGULAR_FILE_MODES = (b"100644", b"100755")
+# Markdown the pull request cannot reword, so the dash check leaves it alone: skills
+# copied byte for byte from upstream, and the changelog release-please generates.
+COPIED_SKILL_DIRS = ("vended/skills/", ".agents/skills/")
+GENERATED_CHANGELOG = "CHANGELOG.md"
 
 # Test habits. A named exception is `hygiene-allow: <name> <reason>`, on a flagged
 # line or in a comment line directly above it.
@@ -300,6 +304,8 @@ def check_hygiene(repository: Path, base: str, head: str) -> list[str]:
             status in ("A", "M", "T")
             and new_mode in REGULAR_FILE_MODES
             and name.lower().endswith(".md")
+            and not name.startswith(COPIED_SKILL_DIRS)
+            and name != GENERATED_CHANGELOG
         ):
             markdown_paths.append(name)
         if (
