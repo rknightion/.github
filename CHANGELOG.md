@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.54.2](https://github.com/rknightion/.github/compare/v1.54.1...v1.54.2) (2026-12-22)
+
+
+### Bug Fixes
+
+* **ac-evidence:** exempt fork pull requests from acceptance evidence ([#713](https://github.com/rknightion/.github/issues/713)) ([cc5b89f](https://github.com/rknightion/.github/commit/cc5b89f509ff648d6d5fee03ef586c27babc2b1a))
+
 ## [1.54.1](https://github.com/rknightion/.github/compare/v1.54.0...v1.54.1) (2026-12-22)
 
 
