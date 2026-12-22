@@ -201,16 +201,10 @@ def resolve(docs: Path, page: Page, relative: str, from_html: bool) -> Path | No
     target = Path(os.path.normpath(page.path.parent / relative))
     if target.is_file():
         return target
-    if not from_html:
-        index = target / "index.md"
-        return index if index.is_file() else None
-    # Raw HTML is not rewritten, so it is relative to the page's address, docs/a.md being a/.
-    folder = page.path.parent if page.path.stem == "index" else page.path.with_suffix("")
-    served = Path(os.path.normpath(folder / relative))
-    for candidate in (served, served.with_name(served.name + ".md"), served / "index.md"):
-        if candidate.is_file():
-            return candidate
-    return None
+    # Zensical rewrites raw HTML links from the source file, as it does Markdown ones. Raw HTML may
+    # also name a page by its address, other/ for other.md.
+    names = [target / "index.md", *([target.with_name(target.name + ".md")] if from_html else [])]
+    return next((name for name in names if name.is_file()), None)
 
 
 def check_links(
@@ -449,11 +443,12 @@ def main() -> int:
         except tomllib.TOMLDecodeError as error:
             parser.error(f"cannot parse docs.toml: {error}")
     exclude = site.get("exclude", [])
-    patterns = [*UNPUBLISHED, *(exclude if isinstance(exclude, list) else [])]
+    patterns = [str(pattern) for pattern in (exclude if isinstance(exclude, list) else [])]
     unpublished = {
         path.relative_to(docs).as_posix()
-        for pattern in patterns
-        for path in docs.glob(str(pattern))
+        for pattern in (*UNPUBLISHED, *patterns)
+        # Before Python 3.13 a final ** matches directories only, so ask for what they hold.
+        for path in docs.glob(f"{pattern}/*" if pattern.endswith("**") else pattern)
     }
 
     findings: list[Finding] = []
