@@ -35,9 +35,11 @@ def lines_to_dict(text):
     return values
 
 
-def run_keys(**overrides):
+def run_keys(vendored=None, **overrides):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
+        if vendored:
+            (root / vendored).mkdir(parents=True)
         stub = root / "go"
         stub.write_text(GO_STUB)
         stub.chmod(0o755)
@@ -58,6 +60,7 @@ def run_keys(**overrides):
             "EVENT": "push",
             "REF": "refs/heads/main",
             "DEFAULT_BRANCH": "main",
+            "GO_MOD_FILE": "go.mod",
         } | overrides
         result = subprocess.run(
             [
@@ -69,6 +72,7 @@ def run_keys(**overrides):
                 "-c",
                 step_script("setup-go", KEY_STEP),
             ],
+            cwd=root,
             env=env,
             text=True,
             capture_output=True,
@@ -103,7 +107,7 @@ class SetupGoKeysTest(unittest.TestCase):
 
     def test_count_is_appended_and_existing_goflags_are_kept(self):
         for flags, expected in (
-            ("", "-count=1"),
+            ("", "-mod=readonly -count=1"),
             ("-mod=readonly", "-mod=readonly -count=1"),
             ("-mod=vendor -tags=integration", "-mod=vendor -tags=integration -count=1"),
         ):
@@ -111,6 +115,18 @@ class SetupGoKeysTest(unittest.TestCase):
                 result, exported, _ = run_keys(GOFLAGS=flags)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(exported, {"GOFLAGS": expected})
+
+    def test_a_vendored_module_is_left_to_go_to_select(self):
+        # go picks -mod=vendor by itself; -mod=readonly would override that.
+        for vendored, go_mod in (
+            ("vendor", "go.mod"),
+            ("tools/vendor", "tools/go.mod"),
+            ("vendor", "tools/go.mod"),
+        ):
+            with self.subTest(vendored=vendored, go_mod=go_mod):
+                result, exported, _ = run_keys(vendored=vendored, GO_MOD_FILE=go_mod)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(exported, {"GOFLAGS": "-count=1"})
 
     def test_only_an_opted_in_default_branch_run_saves(self):
         for overrides, expected in (
