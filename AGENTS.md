@@ -68,6 +68,13 @@ it would change the version label. The licences label comes from the repository 
 unless the caller passes `image-licenses` (an SPDX expression, or `dockerfile` to keep the
 checked-out Dockerfile's own `LABEL`).
 
+The publisher passes a dated `BUILDKIT_SANDBOX_HOSTNAME` build argument, which is part of BuildKit's
+cache key for every `RUN` step. The first build of a UTC day therefore reruns them (OS package
+upgrades included) and later builds that day use the registry cache. Keep it after the caller's
+`build-args`, because the last value wins. A build outside the publisher that reads
+`buildcache-<platform>` must pass the same value or its `RUN` steps miss the cache.
+`tests/test_run_layer_refresh.py` checks the value; the layer rerun itself needs a real buildx.
+
 The publisher retries `oras cp` of the scanned digest and `helm push` of the chart, with a bounded
 backoff and a warning per retry: GHCR can answer 404 for a manifest it has just accepted, and
 `oras cp` reads the pushed manifest back. Both pushes are content-addressed, so a repeat is

@@ -256,6 +256,14 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # A cached RUN layer replays the OS packages of the day it was built, because the command
+      # text never changes when the package repository does. BuildKit keys every RUN step on this
+      # hostname, and the Dockerfile needs no ARG for it: the first build of a UTC day reruns the
+      # RUN steps and later builds that day reuse them.
+      - name: Date the cache key of the RUN steps
+        run: |
+          echo "RUN_CACHE_DAY=buildkit-$(date -u +%F)" >> "$GITHUB_ENV"
+
       - name: Build OCI layout
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -275,6 +283,7 @@ jobs:
           build-args: |
             ${{ inputs.build-args }}
             VERSION=${{ env.COMPUTED_VERSION }}
+            BUILDKIT_SANDBOX_HOSTNAME=${{ env.RUN_CACHE_DAY }}
 
       # Read the labels back from the built image config before anything reaches GHCR, so a
       # revision that is not the checked-out commit stops the publish on each platform.
