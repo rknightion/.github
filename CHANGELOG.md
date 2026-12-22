@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.54.0](https://github.com/rknightion/.github/compare/v1.53.0...v1.54.0) (2026-12-22)
+
+
+### Features
+
+* **ac-evidence:** accept closing issues in listed repositories ([#707](https://github.com/rknightion/.github/issues/707)) ([f3d7f18](https://github.com/rknightion/.github/commit/f3d7f184cb5642bd5cca962b74e7567fcbe8f8d2))
+
+
+### Miscellaneous
+
+* **vended:** enrol the signing service and the iOS app ([#703](https://github.com/rknightion/.github/issues/703)) ([cdd1132](https://github.com/rknightion/.github/commit/cdd11320f6a6886cc1ab471d58e0e441bb7816d9))
+* **vended:** stop syncing the replaced signing repository ([#706](https://github.com/rknightion/.github/issues/706)) ([76290a8](https://github.com/rknightion/.github/commit/76290a8f33d9ce9938005143ebdfc443654d366a))
+
 ## [1.53.0](https://github.com/rknightion/.github/compare/v1.52.4...v1.53.0) (2026-12-21)
 
 
