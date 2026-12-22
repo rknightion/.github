@@ -91,7 +91,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@6001fe94c1d4d38717d6e412712d7ff40577143f # v1.60.0
+    uses: rknightion/.github/.github/workflows/privacy-sweep.yml@10c13a8cd215620006fdf5f9ce2cdc4a78fb5334 # v1.61.0
 
   # Single aggregator the branch ruleset gates on (`ci-success` required status check). Keeping the
   # ruleset pinned to one check means the job list above can change without touching branch
