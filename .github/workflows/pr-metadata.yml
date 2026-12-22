@@ -152,14 +152,14 @@ jobs:
 
       - name: Set up Node for acceptance evidence
         id: node
-        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && inputs.check-acceptance }}
+        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && inputs.check-acceptance && github.event.pull_request.head.repo.full_name == github.repository }}
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ inputs.node-version }}
           package-manager-cache: false
 
       - name: Check acceptance evidence
-        if: ${{ !cancelled() && steps.node.outcome == 'success' && inputs.check-acceptance }}
+        if: ${{ !cancelled() && steps.node.outcome == 'success' && inputs.check-acceptance && github.event.pull_request.head.repo.full_name == github.repository }}
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}

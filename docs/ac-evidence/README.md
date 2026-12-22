@@ -29,6 +29,8 @@ issue's `- [ ] ACn text` list and fails when:
 - the issue is in another repository (the job's token reads the caller's repository only), is a pull
   request, or has no readable AC list.
 
+Pull requests from forks are exempt from everything here (see the caller section below).
+
 With `enforce-all-prs: true` a pull request that closes nothing must carry either a `Refs #N` line (also accepting `Ref`, `owner/repo#N`, or a GitHub issue URL) or `Task: none, <reason>` on a line of its own. With `false`, a pull request with no closing keyword is not
 checked at all (the default). Public repositories get outside and bot pull requests, so they keep `false`; a private repository with no outside contributors sets `true`.
 
@@ -115,9 +117,12 @@ jobs:
 
 The example leaves out `edited`: it fires on every title, body or base-branch change and, with
 `cancel-in-progress`, cancels the run a push just started. The checker reads the live body, so after
-fixing the body re-run the check (`gh run rerun`) or push. A pull request from a fork runs the same check: the caller
-repository serves the fork's head commit through `refs/pull/N/head`, so the checkout by SHA and the
-cited-path checks both work, and the job needs no secret.
+fixing the body re-run the check (`gh run rerun`) or push.
+
+A pull request from a fork is not checked: the job passes without reading the body, whatever
+`enforce-all-prs` says, so outside contributors need no evidence or `Review:` line. Its closing keywords
+still close issues on merge, so the maintainer's review is the only check. A branch in the repository
+itself (maintainers, agents, Renovate, release-please) is checked as above.
 
 The caller's permissions block must grant `contents: read`, `issues: read` and `pull-requests: read`. A
 called workflow is capped by its caller and validated at startup, so a missing one is a `startup_failure`
