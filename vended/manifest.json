@@ -52,5 +52,6 @@
   {"repo": "trustheader/website", "skills": [], "contributing": false, "agents_block": false, "pr_template": false, "docs_style": false, "design_md": true},
   {"repo": "rknightion/dispatcharr2otel", "grafana_sandbox": true, "python_standard": true, "telemetry_names": true},
   {"repo": "rknightion/hcp2otel", "grafana_sandbox": true, "telemetry_names": true},
-  {"repo": "rknightion/1password2otel", "grafana_sandbox": true, "telemetry_names": true}
+  {"repo": "rknightion/1password2otel", "grafana_sandbox": true, "telemetry_names": true},
+  {"repo": "rknightion/rss2torznab", "telemetry_names": true}
 ]}
