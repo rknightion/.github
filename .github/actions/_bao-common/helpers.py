@@ -293,14 +293,10 @@ def _cmd_export_cloudflare(args: list[str]) -> None:
 
 
 def _telemetry_exports(data: dict, token: str) -> dict[str, str]:
-    otlp_url = data.get("otlp_url")
-    otlp_user = data.get("otlp_username")
-    loki_user = data.get("loki_username")
-    if (
-        not _is_printable_ascii_token(otlp_url)
-        or not otlp_url.startswith("https://")
-        or not _is_printable_ascii_token(otlp_user)
-        or not _is_printable_ascii_token(loki_user)
+    keys = ("otlp_url", "otlp_username", "loki_username")
+    otlp_url, otlp_user, loki_user = (str(data.get(key) or "") for key in keys)
+    if not otlp_url.startswith("https://") or not all(
+        map(_is_printable_ascii_token, (otlp_url, otlp_user, loki_user))
     ):
         raise SystemExit("Grafana token minter response missing telemetry endpoints")
     basic = base64.b64encode(f"{otlp_user}:{token}".encode()).decode()
