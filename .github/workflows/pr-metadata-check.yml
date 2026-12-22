@@ -27,7 +27,7 @@ jobs:
       contents: read # read the pinned checker and the tree cited by evidence
       issues: read # read issue acceptance criteria
       pull-requests: read # read the live pull request and its changed files
-    uses: rknightion/.github/.github/workflows/ac-evidence.yml@372c8826a51ed14dd372725bb7fbe61ccb594250 # v1.54.0
+    uses: rknightion/.github/.github/workflows/ac-evidence.yml@571c0bfab1c6e088a482cfcaa6d4a36737136b8e # v1.54.1
     with:
       enforce-all-prs: false
 
