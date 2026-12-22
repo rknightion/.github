@@ -640,6 +640,14 @@ class TestAdapted(ResyncCase):
         check_skills.adapted_rules(self.root, self.lock(), found)
         self.assertEqual(found, [])
 
+    def test_a_relative_root_merges_too(self) -> None:
+        sha = self.upstream("delta", "new delta")
+        with contextlib.chdir(self.root.parent):
+            rc, _, err = self.run_resync("--root", self.root.name, "--sha", sha)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("our alpha", self.ours.read_text())
+        self.assertIn("new delta", self.ours.read_text())
+
     def test_a_conflict_writes_nothing_and_names_the_way_out(self) -> None:
         sha = self.upstream("alpha", "their alpha")
         before = self.snapshot()
