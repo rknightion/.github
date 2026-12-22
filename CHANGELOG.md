@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.56.0](https://github.com/rknightion/.github/compare/v1.55.0...v1.56.0) (2026-12-22)
+
+
+### Features
+
+* **vended:** enrol openbao-plugin-secrets-grafana ([#720](https://github.com/rknightion/.github/issues/720)) ([4443a2a](https://github.com/rknightion/.github/commit/4443a2a9a3b64d1d22dc1c2e89384e62a761e637))
+
 ## [1.55.0](https://github.com/rknightion/.github/compare/v1.54.2...v1.55.0) (2026-12-22)
 
 
