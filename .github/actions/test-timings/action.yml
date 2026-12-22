@@ -1,0 +1,36 @@
+name: Slowest tests in the job summary
+description: >-
+  Write the ten slowest tests of a run to the job summary, from `go test -json`
+  output or JUnit XML (pytest, vitest, bun). Information only: it never fails the job.
+
+# The test step writes the report; this only reads it. Run it with
+# `if: ${{ !cancelled() }}` so a failing suite still gets its table.
+
+inputs:
+  paths:
+    description: >-
+      Report files or globs, one per line, relative to the workspace. `**` is
+      recursive. A file starting with `<` is read as JUnit XML, any other as
+      `go test -json` output.
+    required: true
+  top:
+    description: How many rows each table holds.
+    required: false
+    default: "10"
+  title:
+    description: Heading of the table. Set it when one job calls the action twice.
+    required: false
+    default: Slowest tests
+
+runs:
+  using: composite
+  steps:
+    - name: Summarise the slowest tests
+      shell: bash
+      env:
+        REPORT_PATHS: ${{ inputs.paths }}
+        TOP: ${{ inputs.top }}
+        TITLE: ${{ inputs.title }}
+      run: |
+        python3 -I "$GITHUB_ACTION_PATH/summarise.py" ||
+          echo '::warning::test-timings could not build the table; the job is unaffected'
