@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.58.0](https://github.com/rknightion/.github/compare/v1.57.0...v1.58.0) (2026-12-22)
+
+
+### Features
+
+* **actions:** add bao-grafana for short-lived Grafana tokens ([#746](https://github.com/rknightion/.github/issues/746)) ([f8fe54d](https://github.com/rknightion/.github/commit/f8fe54dec21e3a5e683e14a2b00b6c6dd87d05aa))
+* **vended:** one set of names for what every exporter reports about itself ([#745](https://github.com/rknightion/.github/issues/745)) ([72781c5](https://github.com/rknightion/.github/commit/72781c5a26cfac5c3ac52919db3d5f13ec2ea210))
+
 ## [1.57.0](https://github.com/rknightion/.github/compare/v1.56.0...v1.57.0) (2026-12-22)
 
 
