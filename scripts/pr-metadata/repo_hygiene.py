@@ -1,5 +1,6 @@
 """Opt-in repository hygiene checks for pull request diffs."""
 
+import ast
 import os
 import re
 import subprocess
@@ -11,6 +12,31 @@ HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 EM_DASH = "\u2014"
 EN_DASH = "\u2013"
 REGULAR_FILE_MODES = (b"100644", b"100755")
+
+# Test habits. A named exception is `hygiene-allow: <name> <reason>`, on a flagged
+# line or in a comment line directly above it.
+ALLOW_UNSPECCED_MOCK = "unspecced-mock"
+ALLOW_PINNED_VERSION = "test-pin"
+ALLOW_COPIED_WORDING = "copied-wording"
+TEST_EXTENSIONS = (".py", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".go", ".sh", ".rs")
+TEST_NAME = re.compile(r"^(?:test_.*\.py|conftest\.py|.*(?:_test|\.test|\.spec)\.\w+)$")
+# owner/repo[/path]@vN or @<40 hex>. GitHub owners have no dots, so module paths
+# such as github.com/owner/repo@v1.2.3 do not match.
+ACTION_PIN = re.compile(
+    r"(?<![\w./@-])[A-Za-z0-9-]+(?:/[A-Za-z0-9._-]+)+@(?:v\d+(?:\.\d+)*|[0-9a-f]{40})(?![\w.-])"
+)
+STRING_LITERAL = re.compile(r""""((?:\\.|[^"\\])*)"|'((?:\\.|[^'\\])*)'|`((?:\\.|[^`\\])*)`""")
+READS_WORKFLOW_OR_DOC = re.compile(r"\.ya?ml\b|\.md\b|workflows")
+# Shorter or fewer words than this is usually a name or a key, not wording.
+WORDING_MIN_LENGTH = 30
+WORDING_MIN_SPACES = 3
+WORDING_SOURCES = (
+    ":(glob)**/*.md",
+    ":(glob).github/workflows/*.yml",
+    ":(glob).github/workflows/*.yaml",
+    ":(glob).github/actions/**/*.yml",
+    ":(glob).github/actions/**/*.yaml",
+)
 
 
 def git(repository: Path, *args: str) -> bytes:
@@ -80,12 +106,12 @@ def _dash_kind(line: str) -> str | None:
     return None
 
 
-def _check_markdown_dashes(
+def _added_lines(
     repository: Path,
     merge_base: str,
     head: str,
     path: str,
-) -> list[str]:
+) -> dict[int, str]:
     diff_bytes = git(
         repository,
         "diff",
@@ -102,7 +128,7 @@ def _check_markdown_dashes(
         path,
     )
     diff_text = diff_bytes.decode("utf-8", errors="replace")
-    violations: list[str] = []
+    added: dict[int, str] = {}
     line_no = 0
     remaining_new = 0
     for raw_line in diff_text.split("\n"):
@@ -115,14 +141,136 @@ def _check_markdown_dashes(
                 remaining_new = 1 if count is None else int(count)
             continue
         if line.startswith("+"):
-            kind = _dash_kind(line[1:])
-            if kind is not None:
-                violations.append(
-                    f"{path}:{line_no}: newly added Markdown line contains {kind}; "
-                    "use a spaced hyphen ( - ) instead"
-                )
+            added[line_no] = line[1:]
             line_no += 1
             remaining_new -= 1
+    return added
+
+
+def _check_markdown_dashes(
+    repository: Path,
+    merge_base: str,
+    head: str,
+    path: str,
+) -> list[str]:
+    violations: list[str] = []
+    for line_no, text in _added_lines(repository, merge_base, head, path).items():
+        kind = _dash_kind(text)
+        if kind is not None:
+            violations.append(
+                f"{path}:{line_no}: newly added Markdown line contains {kind}; "
+                "use a spaced hyphen ( - ) instead"
+            )
+    return violations
+
+
+def _allowed(lines: list[str], first: int, last: int, name: str) -> bool:
+    marker = re.compile(rf"hygiene-allow:\s*{name}\b\W*\w")
+    if any(marker.search(line) for line in lines[first - 1 : last]):
+        return True
+    above = lines[first - 2].lstrip() if first > 1 else ""
+    return above.startswith(("#", "//")) and marker.search(above) is not None
+
+
+def _is_test_file(path: str) -> bool:
+    pure = PurePosixPath(path)
+    parts = pure.parts[:-1]
+    if pure.suffix not in TEST_EXTENSIONS or {"fixtures", "testdata"} & set(parts):
+        return False
+    return bool(TEST_NAME.match(pure.name)) or bool({"test", "tests", "__tests__"} & set(parts))
+
+
+def _mock_names(tree: ast.AST) -> set[str]:
+    names = {"MagicMock"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            names.update(a.asname for a in node.names if a.name == "MagicMock" and a.asname)
+    return names
+
+
+def _names_real_thing(call: ast.Call) -> bool:
+    specs = [k.value for k in call.keywords if k.arg in ("spec", "spec_set")]
+    specs += call.args[:1]  # MagicMock's first positional parameter is spec.
+    return any(not (isinstance(v, ast.Constant) and v.value is None) for v in specs)
+
+
+def _check_mocks(path: str, source: str, added: dict[int, str]) -> list[str]:
+    if "MagicMock" not in source:
+        return []
+    lines = source.split("\n")
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        # The runner's Python may be older than the caller's. Only fail when the
+        # change itself appears to add a mock that cannot be inspected.
+        return [
+            f"{path}:{line_no}: cannot parse the file to check this MagicMock for spec="
+            for line_no, text in added.items()
+            if "MagicMock(" in text and not _allowed(lines, line_no, line_no, ALLOW_UNSPECCED_MOCK)
+        ]
+    names = _mock_names(tree)
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", None)
+        line_no = func.end_lineno or func.lineno
+        if called not in names or line_no not in added or _names_real_thing(node):
+            continue
+        if _allowed(lines, node.lineno, node.end_lineno or node.lineno, ALLOW_UNSPECCED_MOCK):
+            continue
+        violations.append(
+            f"{path}:{line_no}: new MagicMock has no spec= or spec_set=; name the real thing "
+            f"it stands in for, or add 'hygiene-allow: {ALLOW_UNSPECCED_MOCK} <reason>'"
+        )
+    return violations
+
+
+def _in_workflow_or_doc(repository: Path, head: str, text: str) -> str | None:
+    try:
+        found = git(
+            repository, "grep", "-a", "-l", "-z", "-F", "-e", text, head, "--", *WORDING_SOURCES
+        )
+    except subprocess.CalledProcessError as error:
+        if error.returncode == 1:
+            return None
+        raise
+    return os.fsdecode(found.split(b"\0")[0]).removeprefix(f"{head}:")
+
+
+def _check_test_habits(
+    repository: Path,
+    head: str,
+    path: str,
+    source: str,
+    added: dict[int, str],
+) -> list[str]:
+    lines = source.split("\n")
+    reads_sources = READS_WORKFLOW_OR_DOC.search(source) is not None
+    violations: list[str] = []
+    for line_no, text in added.items():
+        pin = ACTION_PIN.search(text)
+        if pin and not _allowed(lines, line_no, line_no, ALLOW_PINNED_VERSION):
+            violations.append(
+                f"{path}:{line_no}: new test line pins an action version ({pin.group(0)}); "
+                "check the shape of the pin instead, or for a deliberate security pin add "
+                f"'hygiene-allow: {ALLOW_PINNED_VERSION} <reason>'"
+            )
+        if not reads_sources or _allowed(lines, line_no, line_no, ALLOW_COPIED_WORDING):
+            continue
+        for match in STRING_LITERAL.finditer(text):
+            literal = next(group for group in match.groups() if group is not None).strip()
+            if len(literal) < WORDING_MIN_LENGTH or literal.count(" ") < WORDING_MIN_SPACES:
+                continue
+            origin = _in_workflow_or_doc(repository, head, literal)
+            if origin is not None:
+                violations.append(
+                    f"{path}:{line_no}: new test line copies wording from {origin}; "
+                    "test behaviour instead, or add "
+                    f"'hygiene-allow: {ALLOW_COPIED_WORDING} <reason>'"
+                )
+                break
     return violations
 
 
@@ -131,6 +279,7 @@ def check_hygiene(repository: Path, base: str, head: str) -> list[str]:
     entries = _changed_entries(repository, merge_base, head)
     violations: list[str] = []
     markdown_paths: list[str] = []
+    code_paths: list[str] = []
 
     for status, new_mode, name in entries:
         parts = PurePosixPath(name).parts
@@ -153,9 +302,26 @@ def check_hygiene(repository: Path, base: str, head: str) -> list[str]:
             and name.lower().endswith(".md")
         ):
             markdown_paths.append(name)
+        if (
+            status in ("A", "M", "T")
+            and new_mode in REGULAR_FILE_MODES
+            and (name.endswith(".py") or _is_test_file(name))
+        ):
+            code_paths.append(name)
 
     for path in markdown_paths:
         violations.extend(_check_markdown_dashes(repository, merge_base, head, path))
+
+    for path in code_paths:
+        added = _added_lines(repository, merge_base, head, path)
+        if not added:
+            continue
+        blob = git(repository, "cat-file", "blob", f"{head}:{path}")
+        source = blob.decode("utf-8", errors="replace")
+        if path.endswith(".py"):
+            violations.extend(_check_mocks(path, source, added))
+        if _is_test_file(path):
+            violations.extend(_check_test_habits(repository, head, path, source, added))
 
     return violations
 
