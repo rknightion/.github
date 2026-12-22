@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.55.0](https://github.com/rknightion/.github/compare/v1.54.2...v1.55.0) (2026-12-22)
+
+
+### Features
+
+* **fleet:** enrol the trustheader repositories ([#718](https://github.com/rknightion/.github/issues/718)) ([d75405a](https://github.com/rknightion/.github/commit/d75405aa42e37c230d141308c58d7b1feb97f96e))
+
 ## [1.54.2](https://github.com/rknightion/.github/compare/v1.54.1...v1.54.2) (2026-12-22)
 
 
