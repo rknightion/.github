@@ -51,6 +51,14 @@ HTML_LINK_RE = re.compile(r"<[a-zA-Z][^<>]*?\s(?:href|src)\s*=\s*[\"']([^\"']+)"
 ID_RE = re.compile(r"<[a-zA-Z][^<>]*?\s(?:id|name)\s*=\s*[\"']([^\"']+)")
 ATTR_ID_RE = re.compile(r"\{:?[^{}\n]*#([^\s{}]+)[^{}\n]*\}")
 
+# Lines whose indented content is still text: list items, admonitions, tabs, footnotes, definitions.
+CONTAINER_RE = re.compile(r"\s*(?:[-*+]\s|\d+[.)]\s|!!!|\?\?\?|===|\[\^[^\]]+\]:|:\s)")
+BLOCK_TAG_RE = re.compile(
+    r"<(/?)(?:article|aside|blockquote|center|details|div|dl|figure|footer|header|main|nav|ol|p"
+    r"|picture|section|svg|table|ul)\b[^<>]*>",
+    re.IGNORECASE,
+)
+
 
 @dataclass
 class Finding:
@@ -67,7 +75,7 @@ class Page:
     name: str  # path from docs/, with forward slashes
     path: Path
     meta: dict[str, tuple[str, int]] = field(default_factory=dict)
-    prose: str = ""  # no front matter, comments or fenced code
+    prose: str = ""  # no front matter, comments or code blocks
     links: list[tuple[str, int, bool]] = field(default_factory=list)  # target, line, from HTML
     anchors: set[str] | None = None  # None when a snippet hides some of the headings
 
@@ -109,6 +117,35 @@ def without_fences(text: str) -> str:
             kept.append("")
         else:
             kept.append(line)
+    return "\n".join(kept)
+
+
+def without_indented_code(text: str) -> str:
+    """Blank code blocks marked by indentation, but not the indented content of lists and the like."""
+    kept = []
+    containers: list[int] = []  # indentation of each enclosing container's first line
+    after_blank, in_code, tags = True, False, 0
+    for line in text.split("\n"):
+        if not line.strip():
+            after_blank = True
+            kept.append(line)
+            continue
+        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
+        if after_blank:
+            while containers and indent < containers[-1] + 2:
+                containers.pop()
+        inside = containers[-1] + 4 if containers else 0
+        in_code = (after_blank or in_code) and not tags and indent >= inside + 4
+        after_blank = False
+        kept.append("" if in_code else line)
+        if in_code:
+            continue
+        if CONTAINER_RE.match(line):
+            while containers and indent <= containers[-1]:
+                containers.pop()
+            containers.append(indent)
+        for tag in BLOCK_TAG_RE.finditer(CODE_SPAN_RE.sub(blank, line)):
+            tags = max(0, tags - 1) if tag[1] else tags + 1
     return "\n".join(kept)
 
 
@@ -165,7 +202,7 @@ def heading_anchors(prose: str) -> set[str] | None:
 def read_page(docs: Path, path: Path, findings: list[Finding]) -> Page:
     page = Page(path.relative_to(docs).as_posix(), path)
     page.meta, text = split_front_matter(path.read_text(encoding="utf-8-sig"))
-    page.prose = COMMENT_RE.sub(blank, without_fences(text))
+    page.prose = without_indented_code(COMMENT_RE.sub(blank, without_fences(text)))
     page.anchors = heading_anchors(page.prose)
     visible = CODE_SPAN_RE.sub(blank, page.prose)
 
@@ -173,13 +210,13 @@ def read_page(docs: Path, path: Path, findings: list[Finding]) -> Page:
         return visible.count("\n", 0, offset) + 1
 
     for match in LINK_RE.finditer(visible):
-        page.links.append((match[1].strip("<>"), line_of(match.start()), False))
+        page.links.append((html.unescape(match[1].strip("<>")), line_of(match.start()), False))
     for match in HTML_LINK_RE.finditer(visible):
-        page.links.append((match[1], line_of(match.start()), True))
+        page.links.append((html.unescape(match[1]), line_of(match.start()), True))
     defined = set()
     for match in DEFINITION_RE.finditer(visible):
         defined.add(" ".join(match[1].split()).casefold())
-        page.links.append((match[2].strip("<>"), line_of(match.start()), False))
+        page.links.append((html.unescape(match[2].strip("<>")), line_of(match.start()), False))
     for match in REFERENCE_RE.finditer(visible):
         if " ".join(match[1].split()).casefold() not in defined:
             findings.append(
