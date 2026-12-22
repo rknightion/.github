@@ -148,11 +148,14 @@ Add the badge to the repo README:
 
 ### OpenBao secret reader
 
-The `bao-secret` resolver logs a generic routing result. The GitHub runner can show action
-inputs and environment values before the action's shell starts, so mask private values in the
-caller before invoking the action. This includes `bao-addr` and its bare hostname, `resolve-via`,
-and any private address carried by `BAO_RESOLVE`. Also mask private `role`, `mount`, `path` or
-Tailscale identity inputs. Use GitHub secrets for private inputs. For derived values, register
+The `bao-secret` resolver logs a generic routing result. It masks the bare hostname of a plain
+`https://host` address, and the address it resolves, before it writes `BAO_RESOLVE` to the job
+environment. `broker-token` and `bao-cloudflare` do the same.
+
+Those masks come too late for the inputs. The GitHub runner can show action inputs and environment
+values before the action's shell starts, defaults included, so mask private values in the
+caller before invoking the action. This includes `bao-addr` and `resolve-via`. Also mask private
+`role`, `mount`, `path` or Tailscale identity inputs. Use GitHub secrets for private inputs. For derived values, register
 masks in an earlier trusted step using the environment keys that hold them. Mask the values, not
 the key names, without echoing them as ordinary log output or enabling shell tracing. If a caller
 cannot mask a private route value before invocation, it should not use that route in a job with

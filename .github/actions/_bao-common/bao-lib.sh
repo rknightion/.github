@@ -5,6 +5,11 @@
 bao_resolve_route() {
   local host ip
   host=${BAO_ADDR#https://}
+  LC_ALL=C # ASCII-only character classes in the checks below
+  # The runner prints the job environment in the header of every later step, and BAO_RESOLVE holds
+  # both parts of the route. Mask each part before the write. A value that is not a bare hostname
+  # or an IP literal never reaches a workflow command.
+  if [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]]; then echo "::add-mask::${host}"; fi
   if [ "$JOIN_TAILNET" = "true" ]; then
     # We joined with --accept-dns=false, so MagicDNS will not resolve the
     # name. tailscaled's peer list does not depend on DNS.
@@ -27,9 +32,9 @@ bao_resolve_route() {
   # Both parts feed GITHUB_ENV, which parses one assignment per line: refuse
   # anything but a bare hostname and an IP literal, so no newline or extra
   # NAME=value pair can ride in on bao-addr, resolve-via or a lookup result.
-  LC_ALL=C
   [[ "$host" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "::error::bao-addr is not a plain https://host address"; return 1; }
   [[ "$ip" =~ ^[0-9A-Fa-f:.]+$ ]] || { echo "::error::resolved address is not an IP literal"; return 1; }
+  echo "::add-mask::${ip}"
   # curl wants an IPv6 address in brackets; an IPv4 address is written as is.
   case $ip in *:*) ip="[${ip}]" ;; esac
   echo "BAO_RESOLVE=--resolve ${host}:443:${ip}" >> "$GITHUB_ENV"
