@@ -648,6 +648,16 @@ class TestAdapted(ResyncCase):
         self.assertIn("our alpha", self.ours.read_text())
         self.assertIn("new delta", self.ours.read_text())
 
+    def test_an_edited_base_is_refused_and_keeps_our_edit(self) -> None:
+        self.base.write_text(self.ours.read_text())
+        sha = self.upstream("delta", "new delta")
+        before = self.snapshot()
+        for extra in ((), ("--resolved", "adapt")):
+            rc, _, err = self.run_resync("--sha", sha, *extra)
+            self.assertEqual(rc, 1, err)
+            self.assertIn("not upstream's text at the locked commit", err)
+            self.assertEqual(self.snapshot(), before)
+
     def test_a_conflict_writes_nothing_and_names_the_way_out(self) -> None:
         sha = self.upstream("alpha", "their alpha")
         before = self.snapshot()
