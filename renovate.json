@@ -22,7 +22,19 @@
       "semanticCommitScope": "self"
     }
   ],
+  "pep723": {
+    "description": "The docs-check action's parsers. A bump must also refresh docs_check.py.lock, or its tests fail: uv lock --script .github/actions/docs-check/docs_check.py",
+    "managerFilePatterns": ["/^\\.github/actions/docs-check/docs_check\\.py$/"]
+  },
   "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Track the uv version the docs-check action installs for itself.",
+      "managerFilePatterns": ["/^\\.github/actions/docs-check/action\\.yml$/"],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\w+: \"(?<currentValue>[^\"]+)\""
+      ]
+    },
     {
       "customType": "regex",
       "description": "Track the GoReleaser CLI, just and uv versions pinned as workflow or composite-action input defaults.",

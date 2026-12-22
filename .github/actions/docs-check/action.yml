@@ -27,16 +27,68 @@ inputs:
 runs:
   using: composite
   steps:
+    # uv builds the checker's own environment. Nothing here reaches PATH, the job's environment or
+    # the caller's uv cache: a uv of another version stays the caller's.
+    - name: Install uv for the check
+      id: uv
+      shell: bash
+      env:
+        # renovate: datasource=github-releases depName=astral-sh/uv
+        DOCS_CHECK_UV_VERSION: "0.14.0"
+      run: |
+        version=$DOCS_CHECK_UV_VERSION
+        if existing=$(command -v uv) && [[ "$("$existing" --version 2>/dev/null)" =~ ^uv\ "$version"( |$) ]]; then
+          echo "path=$existing" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64) target=x86_64-unknown-linux-musl ;;
+          Linux-ARM64) target=aarch64-unknown-linux-musl ;;
+          macOS-X64) target=x86_64-apple-darwin ;;
+          macOS-ARM64) target=aarch64-apple-darwin ;;
+          *) echo "::error::docs-check does not support $RUNNER_OS on $RUNNER_ARCH"; exit 1 ;;
+        esac
+        directory=$(mktemp -d "$RUNNER_TEMP/docs-check-uv.XXXXXXXX")
+        cd "$directory"
+        asset="uv-$target.tar.gz"
+        for name in "$asset" "$asset.sha256"; do
+          curl --retry 5 --retry-all-errors --retry-delay 2 --fail --silent --show-error --location \
+            --output "$name" "https://github.com/astral-sh/uv/releases/download/$version/$name"
+        done
+        expected=$(cut -d ' ' -f 1 "$asset.sha256")
+        if command -v sha256sum >/dev/null; then
+          actual=$(sha256sum "$asset")
+        else
+          actual=$(shasum -a 256 "$asset")
+        fi
+        if [[ ! "$expected" =~ ^[0-9a-f]{64}$ || "${actual%% *}" != "$expected" ]]; then
+          echo "::error::checksum mismatch for $asset"
+          exit 1
+        fi
+        tar -xzf "$asset" --strip-components 1 "uv-$target/uv"
+        echo "path=$directory/uv" >> "$GITHUB_OUTPUT"
     - name: Check the docs
       shell: bash
       env:
+        DOCS_CHECK_UV: ${{ steps.uv.outputs.path }}
         PAGE_KINDS: ${{ inputs.page-kinds }}
         SETTINGS_COMMAND: ${{ inputs.settings-command }}
         SETTINGS_PAGES: ${{ inputs.settings-pages }}
         SETTINGS_COLUMN: ${{ inputs.settings-column }}
       run: |
+        script="$GITHUB_ACTION_PATH/docs_check.py"
+        # The caller's uv settings must not choose the packages or the Python of this environment.
+        own_uv() (
+          for name in "${!UV_@}"; do unset "$name"; done
+          export UV_CACHE_DIR="$RUNNER_TEMP/docs-check-cache" UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/docs-check-python"
+          exec "$DOCS_CHECK_UV" "$@"
+        )
+        # --locked: every package must match a hash in docs_check.py.lock.
+        own_uv sync --quiet --no-config --locked --script "$script"
+        python=$(own_uv python find --no-config --script "$script")
+        # Run that Python by path, so the settings command still sees the caller's environment.
         # -I keeps modules in the caller's checkout off the import path.
-        python3 -I "${GITHUB_ACTION_PATH}/docs_check.py" \
+        "$python" -I "$script" \
           "--page-kinds=${PAGE_KINDS}" \
           "--settings-command=${SETTINGS_COMMAND}" \
           "--settings-pages=${SETTINGS_PAGES}" \

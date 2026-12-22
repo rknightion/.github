@@ -30,7 +30,8 @@ With a hand-written settings page, name the page and a command that prints the s
           settings-pages: configuration.md
 ```
 
-The runner needs `python3` 3.11 or newer. To run the check on your machine, from the repository root:
+The step installs what it needs, uv included, under the runner's temporary directory. It changes
+nothing in the job's own environment and works on Linux and macOS runners. To run the check on your machine, from the repository root:
 
 ```sh
 uv run https://raw.githubusercontent.com/rknightion/.github/<release-sha>/.github/actions/docs-check/docs_check.py
@@ -54,13 +55,28 @@ token and no secrets.
   `reader: contributor`, a `design_status`, and a link to a page that is not a design page before its
   first `##` section. In `docs.toml`, design pages sit in a "Design records" group, last in the menu.
   Pages named `index.md`, `README.md`, `changelog.md` and `404.md` are exempt.
-- **Links.** Each relative link reaches a file, and each `#anchor` a heading, using the docs site's
-  own anchor rule, or GitHub's when the repository has no `docs.toml`. A link out of `docs/` fails, because it is dead on the site, unless the repository
-  has no `docs.toml`. A menu entry in `docs.toml` needs its page. Links to other sites are not
+- **Links.** Each relative link reaches a file, and each `#anchor` a heading or another id. A link
+  out of `docs/` fails, because it is dead on the site. A repository with no `docs.toml` has no
+  site, so there a link may reach any file in the repository. A menu entry in `docs.toml` needs its page. Links to other sites are not
   followed, and nor are absolute addresses in raw HTML.
 - **Settings.** The names in backticks in the first column of the settings tables match the command's
   output exactly, in both directions. A table about something else needs a different first heading.
 
 Files the site does not publish are not checked: `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, snippets under
-`includes/`, and anything in `[site] exclude` of `docs.toml`. Anchors into a page that includes a
-snippet are not checked, because the snippet can hold headings.
+`includes/`, and anything in `[site] exclude` of `docs.toml`.
+
+## How it reads a page
+
+A real Markdown parser decides what is a link, code, a heading or a table, never a pattern. With a
+`docs.toml`, that is Python-Markdown with the docs sites' extensions, including files a page pulls in,
+such as the changelog. Without one, it is `markdown-it-py`, which reads a page as GitHub does. The
+rendered page has no line numbers, so a message's line is found by searching the source for the
+address: it can name an earlier line that holds the same text.
+
+`SITE_EXTENSIONS` in `docs_check.py` must match the docs hub's shared configuration. When the hub adds
+an extension, add it here. The parsers are pinned in the script and, with hashes, in
+`docs_check.py.lock`. After changing a version, run:
+
+```sh
+uv lock --script .github/actions/docs-check/docs_check.py
+```

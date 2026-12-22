@@ -1,12 +1,20 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
-# dependencies = []
+# requires-python = ">=3.11.5"
+# dependencies = [
+#   "markdown==3.11.4",
+#   "markdown-it-py==4.4.0",
+#   "mdit-py-plugins==0.8.0",
+#   "pygments==2.21.0",
+#   "pymdown-extensions==14.0.1",
+#   "pyyaml==6.0.5",
+# ]
 # ///
 """Check a repository's published docs: page kinds, links and headings, and settings pages.
 
-The rules and the caller snippet are in docs/docs-check/README.md. Standard library only, and
-Python 3.11 syntax, because the composite action runs it with the runner's own python3.
+The rules and the caller snippet are in docs/docs-check/README.md. Real parsers read the pages: the
+docs site's own, Python-Markdown with its extensions, or a GitHub one where there is no site. The
+composite action installs them from docs_check.py.lock, apart from the caller's environment.
 """
 
 import argparse
@@ -15,10 +23,24 @@ import os
 import re
 import subprocess
 import tomllib
-import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass, field
+from html.parser import HTMLParser
 from pathlib import Path
+from typing import Any
 from urllib.parse import unquote, urlsplit
+from xml.etree import ElementTree
+
+import pymdownx.emoji
+import pymdownx.slugs
+import yaml
+from markdown import Markdown
+from markdown.extensions import Extension
+from markdown.inlinepatterns import InlineProcessor, ReferenceInlineProcessor
+from markdown.treeprocessors import Treeprocessor
+from markdown_it import MarkdownIt
+from markdown_it.rules_inline import StateInline
+from mdit_py_plugins.footnote import footnote_plugin
 
 KINDS = ("guide", "explanation", "reference", "design")
 READERS = ("operator", "user", "integrator", "contributor")
@@ -39,30 +61,51 @@ HUB_FILES = {
     "assets/project-icon-solid.svg",
 }
 
-FENCE_RE = re.compile(r"^[\s>]*(`{3,}|~{3,})(.*)$")
-# A code span may wrap onto the next line of its paragraph, but not into another block.
-CODE_SPAN_RE = re.compile(
-    r"(?<![`\\])(`+)(?!`)((?:[^\n]|\n(?!\s*(?:\n|#|\||[-*+]\s|\d+[.)]\s)))+?)(?<!`)\1(?!`)"
-)
-ESCAPE_RE = re.compile(r"\\[\\`\[\]]")
-RAW_TEXT_RE = re.compile(r"<(pre|script|style)\b[^<>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
-COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-LINK_RE = re.compile(
-    r"""\]\(\s*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
-)
-DEFINITION_RE = re.compile(r"^[ ]{0,3}\[(?!\^)([^\]\n]+)\]:[ \t]*(<[^>\n]+>|\S+)", re.MULTILINE)
-REFERENCE_RE = re.compile(r"\[[^\[\]\n]+\]\[(?!\^)([^\[\]\n]+)\]")
-HTML_LINK_RE = re.compile(r"<[a-zA-Z][^<>]*?\s(?:href|src)\s*=\s*[\"']([^\"']+)")
-ID_RE = re.compile(r"<[a-zA-Z][^<>]*?\s(?:id|name)\s*=\s*[\"']([^\"']+)")
-ATTR_ID_RE = re.compile(r"\{:?[^{}\n]*#([^\s{}]+)[^{}\n]*\}")
-
-# Lines whose indented content is still text: list items, admonitions, tabs, footnotes, definitions.
-CONTAINER_RE = re.compile(r"\s*(?:[-*+]\s|\d+[.)]\s|!!!|\?\?\?|===|\[\^[^\]]+\]:|:\s)")
-BLOCK_TAG_RE = re.compile(
-    r"<(/?)(?:article|aside|blockquote|center|details|div|dl|figure|footer|header|main|nav|ol|p"
-    r"|picture|section|svg|table|ul)\b[^<>]*>",
-    re.IGNORECASE,
-)
+# The Markdown extensions of the docs sites. Keep in step with the docs hub's shared configuration;
+# options that change only the look of a page are left out.
+SITE_EXTENSIONS = [
+    "abbr",
+    "admonition",
+    "attr_list",
+    "def_list",
+    "footnotes",
+    "md_in_html",
+    "tables",
+    "toc",
+    "pymdownx.arithmatex",
+    "pymdownx.betterem",
+    "pymdownx.blocks.admonition",
+    "pymdownx.caret",
+    "pymdownx.critic",
+    "pymdownx.details",
+    "pymdownx.emoji",
+    "pymdownx.highlight",
+    "pymdownx.inlinehilite",
+    "pymdownx.keys",
+    "pymdownx.mark",
+    "pymdownx.smartsymbols",
+    "pymdownx.snippets",
+    "pymdownx.superfences",
+    "pymdownx.tabbed",
+    "pymdownx.tasklist",
+    "pymdownx.tilde",
+]
+SITE_OPTIONS: dict[str, dict[str, Any]] = {
+    "pymdownx.arithmatex": {"generic": True},
+    "pymdownx.betterem": {"smart_enable": "all"},
+    "pymdownx.emoji": {
+        "emoji_index": pymdownx.emoji.twemoji,
+        "emoji_generator": pymdownx.emoji.to_svg,
+    },
+    "pymdownx.tabbed": {
+        "alternate_style": True,
+        "combine_header_slug": True,
+        "slugify": pymdownx.slugs.slugify(case="lower"),
+    },
+    "pymdownx.tasklist": {"custom_checkbox": True},
+}
+# Set on a link written in Markdown, to tell it from raw HTML in the rendered page.
+MARK = "data-docs-check"
 
 
 @dataclass
@@ -74,199 +117,250 @@ class Finding:
 
 
 @dataclass
-class Page:
-    """One Markdown file. Text keeps its line numbers: removed parts become blank."""
+class Link:
+    target: str
+    from_html: bool
+    in_opening: bool = False  # before the page's first section
+    line: int = 1
 
+
+@dataclass
+class Page:
     name: str  # path from docs/, with forward slashes
     path: Path
     meta: dict[str, tuple[str, int]] = field(default_factory=dict)
-    prose: str = ""  # no front matter, comments or code blocks
-    links: list[tuple[str, int, bool]] = field(default_factory=list)  # target, line, from HTML
-    anchors: set[str] | None = None  # None when a snippet hides some of the headings
+    links: list[Link] = field(default_factory=list)
+    anchors: set[str] = field(default_factory=set)
+    # Each table as rows, each row as its first cell: the text, the code spans in it, and the line.
+    tables: list[list[tuple[str, list[str], int]]] = field(default_factory=list)
 
 
-def blank(match: re.Match[str]) -> str:
-    return re.sub(r"[^\n]", " ", match[0])
+class MarkdownLinks(Treeprocessor):
+    """Mark links made by Markdown. Raw HTML is still a placeholder when this runs."""
+
+    def run(self, root: ElementTree.Element) -> None:
+        for element in root.iter():
+            if element.tag in ("a", "img"):
+                element.set(MARK, "")
 
 
-def split_front_matter(text: str) -> tuple[dict[str, tuple[str, int]], str]:
-    """Top-level scalar fields with their line numbers, and the text with the front matter blanked."""
-    lines = text.split("\n")
-    if lines[0].rstrip() != "---":
-        return {}, text
-    end = next((i for i, line in enumerate(lines[1:], 1) if line.rstrip() in ("---", "...")), None)
-    if end is None:
-        return {}, text
-    meta = {}
-    for number, line in enumerate(lines[1:end], 2):
-        match = re.match(r"([A-Za-z_][\w-]*):(?:\s+(.*))?$", line.rstrip())
-        if match:
-            value = (match[2] or "").strip()
-            quoted = re.match(r"""(["'])(.*?)\1\s*(?:#.*)?$""", value)
-            value = quoted[2] if quoted else re.sub(r"(?:^|\s+)#.*$", "", value)
-            meta[match[1]] = (value, number)
-    return meta, "\n".join([""] * (end + 1) + lines[end + 1 :])
+class ReferenceProbe(ReferenceInlineProcessor):
+    """Python-Markdown's [text][label] links, noting each label that has no definition."""
+
+    def __init__(self, md: Markdown, missing: dict[str, None]) -> None:
+        super().__init__(r"\[", md)
+        self.missing = missing
+
+    def evalId(self, data: str, index: int, text: str) -> tuple[str | None, int, bool]:
+        label, end, handled = super().evalId(data, index, text)
+        known = self.md.references if self.md else {}
+        if handled and label and " ".join(label.split()) not in known:
+            self.missing[label] = None
+        return label, end, handled
 
 
-def without_fences(text: str) -> str:
-    kept = []
-    fence = ""
-    for line in text.split("\n"):
-        match = FENCE_RE.match(line)
-        if fence:
-            if match and match[1].startswith(fence) and not match[2].strip():
-                fence = ""
-            kept.append("")
-        elif match and not (match[1][0] == "`" and "`" in match[2]):
-            fence = match[1]
-            kept.append("")
-        else:
-            kept.append(line)
-    return "\n".join(kept)
+class Icon(InlineProcessor):
+    """The site theme's own icons, such as :material-check:, which are not in the emoji index."""
+
+    def handleMatch(self, m: re.Match[str], data: str) -> tuple[ElementTree.Element, int, int]:
+        return ElementTree.Element("span"), m.start(0), m.end(0)
 
 
-def without_indented_code(text: str) -> str:
-    """Blank code blocks marked by indentation, but not the indented content of lists and the like."""
-    kept = []
-    containers: list[int] = []  # indentation of each enclosing container's first line
-    after_blank, in_code, tags = True, False, 0
-    for line in text.split("\n"):
-        if not line.strip():
-            after_blank = True
-            kept.append(line)
-            continue
-        indent = len(line.expandtabs(4)) - len(line.expandtabs(4).lstrip())
-        if after_blank:
-            while containers and indent < containers[-1] + 2:
-                containers.pop()
-        inside = containers[-1] + 4 if containers else 0
-        in_code = (after_blank or in_code) and not tags and indent >= inside + 4
-        after_blank = False
-        kept.append("" if in_code else line)
-        if in_code:
-            continue
-        if CONTAINER_RE.match(line):
-            while containers and indent <= containers[-1]:
-                containers.pop()
-            containers.append(indent)
-        for tag in BLOCK_TAG_RE.finditer(CODE_SPAN_RE.sub(blank, line)):
-            tags = max(0, tags - 1) if tag[1] else tags + 1
-    return "\n".join(kept)
+class SiteChecks(Extension):
+    def __init__(self, missing: dict[str, None]) -> None:
+        super().__init__()
+        self.missing = missing
+
+    def extendMarkdown(self, md: Markdown) -> None:
+        md.treeprocessors.register(MarkdownLinks(md), "docs-check-links", 1)
+        md.inlinePatterns.register(ReferenceProbe(md, self.missing), "reference", 170)
+        icon = Icon(r":(?:material|fontawesome|octicons|simple)-[\w-]+:", md)
+        md.inlinePatterns.register(icon, "docs-check-icon", 76)
 
 
-def slug(text: str) -> str:
-    """Python-Markdown's slugify_unicode, which names the headings on the docs sites."""
-    text = unicodedata.normalize("NFKC", text)
-    text = re.sub(r"[^\w\s-]", "", text).strip().lower()
-    return re.sub(r"[-\s]+", "-", text)
+def render_for_site(text: str, root: Path) -> tuple[str, list[str], list[str]]:
+    """The page as the docs site renders it, its link definitions and the undefined references."""
+    missing: dict[str, None] = {}
+    # The hub puts a file from outside docs/, such as the changelog, into the page that includes it.
+    snippets = {
+        "base_path": [str(root / "docs"), str(root)],
+        "auto_append": ["includes/abbreviations.md"],
+    }
+    md = Markdown(
+        extensions=[*SITE_EXTENSIONS, SiteChecks(missing)],
+        extension_configs={**SITE_OPTIONS, "pymdownx.snippets": snippets},
+    )
+    rendered = md.convert(text)
+    return rendered, [target for target, _ in md.references.values()], list(missing)
+
+
+def render_for_github(text: str) -> tuple[str, list[str], list[str]]:
+    """The same for a page read on GitHub, which uses CommonMark with tables and footnotes."""
+    missing: dict[str, None] = {}
+
+    def probe(state: StateInline, silent: bool) -> bool:
+        """Note a [text][label] whose label has no definition, and leave it to the other rules."""
+        if state.src[state.pos] != "[":
+            return False
+        helper = state.md.helpers.parseLinkLabel
+        end = helper(state, state.pos)
+        if end >= 0 and state.src[end + 1 : end + 2] == "[":
+            close = helper(state, end + 1)
+            label = state.src[end + 2 : close] if close >= 0 else ""
+            known = {name.casefold() for name in state.env.get("references", {})}
+            if (
+                label.strip()
+                and not label.startswith("^")
+                and " ".join(label.split()).casefold() not in known
+            ):
+                missing[label] = None
+        return False
+
+    md = MarkdownIt("commonmark").enable(["table", "strikethrough"]).use(footnote_plugin)
+    md.inline.ruler.before("link", "docs-check-reference", probe)
+    env: dict[str, Any] = {}
+    tokens = md.parse(text, env)
+    for token in tokens:
+        for child in token.children or []:
+            if child.type in ("link_open", "image"):
+                child.attrSet(MARK, "")
+    definitions = [entry["href"] for entry in env.get("references", {}).values()]
+    return md.renderer.render(tokens, md.options, env), definitions, list(missing)
 
 
 def github_slug(text: str) -> str:
-    """GitHub drops punctuation too, but turns every space into a hyphen: "a / b" is a--b."""
+    """GitHub drops punctuation and turns every space into a hyphen: "a / b" is a--b."""
     return re.sub(r"[^\w\- ]", "", text.strip().lower()).replace(" ", "-")
 
 
-def heading_text(source: str) -> str:
-    """The text a heading renders to. Only what can change its slug is handled."""
-    parts = []
-    position = 0
-    for match in [*CODE_SPAN_RE.finditer(source), None]:
-        plain = source[position : match.start() if match else len(source)]
-        plain = re.sub(r"!\[[^\]]*\]\([^)]*\)", "", plain)
-        plain = re.sub(r"\]\([^)]*\)|\]\[[^\]]*\]", "", plain)
-        plain = re.sub(r"</?[a-zA-Z][^<>]*>", "", plain)
-        plain = re.sub(r"(?<![\w\\])_+(?=\S)|(?<=[^\s\\])_+(?!\w)", "", plain)
-        parts.append(html.unescape(plain))
-        if match:
-            parts.append(match[2])
-            position = match.end()
-    return "".join(parts)
+class RenderedPage(HTMLParser):
+    """Collects the links, anchors and tables of a rendered page into a Page."""
+
+    def __init__(self, page: Page, github: bool) -> None:
+        super().__init__()
+        self.page = page
+        self.github = github
+        self.opening = True
+        self.heading: list[str] | None = None
+        self.slugs: set[str] = set()
+        self.cells = 0  # cells seen in the current table row
+        self.cell: list[str] | None = None
+        self.codes: list[str] = []
+        self.code: list[str] | None = None
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        for key in ("id", "name"):
+            if value := values.get(key):
+                self.page.anchors.add(value)
+        for key in ("href", "src"):
+            if value := values.get(key):
+                self.page.links.append(Link(value, MARK not in values, self.opening))
+        if re.fullmatch(r"h[1-6]", tag):
+            self.heading = []
+            self.opening = self.opening and tag == "h1"
+        elif tag == "table":
+            self.page.tables.append([])
+        elif tag == "tr":
+            self.cells = 0
+        elif tag in ("td", "th"):
+            self.cells += 1
+            self.cell, self.codes = ([] if self.cells == 1 else None), []
+        elif tag == "code":
+            self.code = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if re.fullmatch(r"h[1-6]", tag) and self.heading is not None:
+            if self.github:
+                base = anchor = github_slug("".join(self.heading))
+                count = 0
+                while anchor in self.slugs:
+                    count += 1
+                    anchor = f"{base}-{count}"
+                self.slugs.add(anchor)
+                self.page.anchors.add(anchor)
+            self.heading = None
+        elif tag == "code" and self.code is not None:
+            self.codes.append("".join(self.code).strip())
+            self.code = None
+        elif tag in ("td", "th") and self.cell is not None:
+            if self.page.tables:
+                self.page.tables[-1].append(("".join(self.cell).strip(), self.codes, 1))
+            self.cell = None
+
+    def handle_data(self, data: str) -> None:
+        for text in (self.heading, self.cell, self.code):
+            if text is not None:
+                text.append(data)
 
 
-def heading_anchors(prose: str, published: bool) -> set[str] | None:
-    """Anchors on the docs site, or on GitHub for docs that are not published there."""
-    if published and re.search(r"^\s*-+8<-+", prose, re.MULTILINE):
-        return None
-    visible = visible_text(prose)
-    anchors = set(ID_RE.findall(visible))
-    if published:
-        anchors.update(ATTR_ID_RE.findall(visible))
-    github: set[str] = set()
-    lines = prose.split("\n")
-    for index, line in enumerate(lines):
-        match = re.match(r"[\s>]*(?:(?:[-*+]|\d+[.)])\s+)*#{1,6}(.+?)#*\s*$", line)
-        underlined = (
-            line.strip()
-            and (index == 0 or not lines[index - 1].strip())
-            and index + 1 < len(lines)
-            and re.fullmatch(r"\s*(?:=+|-+)\s*", lines[index + 1])
-        )
-        if not match and not underlined:
-            continue
-        heading = match[1].strip() if match else line.strip()
-        if not published:
-            base = anchor = github_slug(heading_text(heading))
-            count = 0
-            while anchor in github:
-                count += 1
-                anchor = f"{base}-{count}"
-            github.add(anchor)
-            continue
-        if re.search(r"\{:?[^{}]*#[^{}]*\}\s*$", heading):
-            continue  # its own id, found above, replaces the slug
-        anchor = slug(heading_text(re.sub(r"\{:?[^{}]*\}\s*$", "", heading)))
-        while anchor in anchors or not anchor:
-            numbered = re.fullmatch(r"(.*)_(\d+)", anchor)
-            anchor = f"{numbered[1]}_{int(numbered[2]) + 1}" if numbered else f"{anchor}_1"
-        anchors.add(anchor)
-    return anchors | github
+def split_front_matter(text: str) -> tuple[str, str]:
+    """The front matter, and the text with it blanked so that line numbers stay the same."""
+    lines = text.split("\n")
+    if lines[0].rstrip() == "---":
+        for end, line in enumerate(lines[1:], 1):
+            if line.rstrip() in ("---", "..."):
+                return "\n".join(lines[1:end]), "\n".join([""] * (end + 1) + lines[end + 1 :])
+    return "", text
 
 
-def visible_text(prose: str) -> str:
-    """The prose without code spans, raw blocks and escaped punctuation, none of which make links."""
-    text = CODE_SPAN_RE.sub(blank, RAW_TEXT_RE.sub(blank, prose))
-    return ESCAPE_RE.sub(blank, text)
+def line_finder(text: str) -> Callable[..., int]:
+    """Finds the source line of something in the rendered page, which has no line numbers.
 
+    This only places a message: the parser has already decided what is a link. Asking again for the
+    same text gives the next line that has it, and 1 means that no line has it as written.
+    """
 
-def opens_link(text: str, close: int) -> bool:
-    """Whether the ] at close has its [ in the same paragraph."""
-    depth = 0
-    for match in re.finditer(r"[\[\]]", text[text.rfind("\n\n", 0, close) + 1 : close][::-1]):
-        depth += 1 if match[0] == "]" else -1
-        if depth < 0:
-            return True
-    return False
+    def plain(value: str) -> str:
+        return unquote(html.unescape(re.sub(r"\\(?=[^\w\s]|_)", "", value)))
+
+    lines = [plain(line) for line in text.split("\n")]
+    seen: dict[str, int] = {}
+
+    def find(value: str, beside: str = "") -> int:
+        wanted = plain(value)
+        # First as a link's address, so that a short one is not found in other text.
+        address = re.compile(rf"[(\"'<=:]\s*{re.escape(wanted)}(?=[)\s\"'>]|$)")
+        near = [(n, line) for n, line in enumerate(lines, 1) if wanted in line and beside in line]
+        found = [n for n, line in near if address.search(line)] or [n for n, _ in near]
+        line = next((n for n in found if n > seen.get(wanted, 0)), found[-1] if found else 1)
+        seen[wanted] = line
+        return line
+
+    return find
 
 
 def read_page(docs: Path, path: Path, findings: list[Finding], published: bool) -> Page:
     page = Page(path.relative_to(docs).as_posix(), path)
-    page.meta, text = split_front_matter(path.read_text(encoding="utf-8-sig"))
-    page.prose = without_indented_code(COMMENT_RE.sub(blank, without_fences(text)))
-    page.anchors = heading_anchors(page.prose, published)
-    visible = visible_text(page.prose)
+    front_matter, text = split_front_matter(path.read_text(encoding="utf-8-sig"))
+    try:
+        node = yaml.compose(front_matter, yaml.SafeLoader)
+    except yaml.YAMLError as error:
+        problem = " ".join(str(error).split())
+        findings.append(Finding(f"docs/{page.name}", 1, f"front matter is not YAML: {problem}"))
+        node = None
+    if isinstance(node, yaml.MappingNode):
+        for key, value in node.value:
+            shown = value.value if isinstance(value, yaml.ScalarNode) else "a list or mapping"
+            page.meta[str(key.value)] = (shown, key.start_mark.line + 2)
 
-    def line_of(offset: int) -> int:
-        return visible.count("\n", 0, offset) + 1
-
-    for match in LINK_RE.finditer(visible):
-        if not opens_link(visible, match.start()):
-            continue
-        page.links.append((html.unescape(match[1].strip("<>")), line_of(match.start()), False))
-    for match in HTML_LINK_RE.finditer(visible):
-        page.links.append((html.unescape(match[1]), line_of(match.start()), True))
-    defined = set()
-    for match in DEFINITION_RE.finditer(visible):
-        defined.add(" ".join(match[1].split()).casefold())
-        page.links.append((html.unescape(match[2].strip("<>")), line_of(match.start()), False))
-    for match in REFERENCE_RE.finditer(visible):
-        if " ".join(match[1].split()).casefold() not in defined:
-            findings.append(
-                Finding(
-                    f"docs/{page.name}",
-                    line_of(match.start()),
-                    f"link reference [{match[1]}] has no definition",
-                )
-            )
+    render = render_for_site(text, docs.parent) if published else render_for_github(text)
+    rendered, definitions, missing = render
+    collector = RenderedPage(page, github=not published)
+    collector.feed(rendered)
+    collector.close()
+    used = {link.target for link in page.links}
+    page.links += [Link(target, False) for target in definitions if target not in used]
+    find = line_finder(text)
+    for link in page.links:
+        link.line = find(link.target)
+    page.tables = [
+        [(cell, codes, find(f"`{codes[0]}`" if codes else cell, "|")) for cell, codes, _ in table]
+        for table in page.tables
+    ]
+    for label in missing:
+        message = f"link reference [{label}] has no definition"
+        findings.append(Finding(f"docs/{page.name}", find(f"[{label}]"), message))
     return page
 
 
@@ -291,7 +385,8 @@ def check_links(
     """Dead links and missing headings. Without a docs.toml the docs are read on GitHub only."""
     findings = []
     for page in pages.values():
-        for target, line, from_html in page.links:
+        for link in page.links:
+            target, line, from_html = link.target, link.line, link.from_html
             try:
                 parsed = urlsplit(target)
             except ValueError:
@@ -327,10 +422,12 @@ def check_links(
             name = destination.relative_to(docs).as_posix()
             if name in unpublished:
                 report(f"link to a page the site does not publish: {target}")
-            elif parsed.fragment and name in pages:
-                anchors = pages[name].anchors
-                if anchors is not None and unquote(parsed.fragment) not in anchors:
-                    report(f"link to a missing heading: {target}")
+            elif (
+                parsed.fragment
+                and name in pages
+                and unquote(parsed.fragment) not in pages[name].anchors
+            ):
+                report(f"link to a missing heading: {target}")
     return findings
 
 
@@ -402,15 +499,11 @@ def check_kinds(docs: Path, pages: dict[str, Page], warn: bool) -> list[Finding]
         choice("design_status", DESIGN_STATUSES)
         if reader in READERS and reader != "contributor":
             report("a design page has reader: contributor", "reader")
-        first_section = re.search(r"^##", page.prose, re.MULTILINE)
-        opening = page.prose.count("\n", 0, first_section.start()) + 1 if first_section else None
-        for target, line, from_html in page.links:
-            if opening is not None and line >= opening:
+        for link in page.links:
+            parsed = urlsplit(link.target)
+            if not link.in_opening or parsed.scheme or parsed.netloc or not parsed.path:
                 continue
-            parsed = urlsplit(target)
-            if parsed.scheme or parsed.netloc or not parsed.path:
-                continue
-            destination = resolve(docs, page, unquote(parsed.path), from_html)
+            destination = resolve(docs, page, unquote(parsed.path), link.from_html)
             if destination is None or not destination.is_relative_to(docs):
                 continue
             current = pages.get(destination.relative_to(docs).as_posix())
@@ -426,24 +519,16 @@ def check_kinds(docs: Path, pages: dict[str, Page], warn: bool) -> list[Finding]
 def documented_settings(page: Page, column: str, findings: list[Finding]) -> dict[str, int]:
     """Names in backticks in the first column of each table whose first heading is the column."""
     names: dict[str, int] = {}
-    tables = 0
-    lines = page.prose.split("\n")
-    in_table = False
-    for index, line in enumerate(lines):
-        if "|" not in line:
-            in_table = False
-            continue
-        cell = re.split(r"(?<!\\)\|", line.strip().removeprefix("|"), maxsplit=1)[0].strip()
-        if index + 1 < len(lines) and re.fullmatch(r"\s*\|?[\s|:-]*-[\s|:-]*", lines[index + 1]):
-            in_table = cell.casefold() == column.casefold()
-            tables += in_table
-        elif in_table and not re.fullmatch(r":?-+:?", cell):
-            spans = [match[2].strip() for match in CODE_SPAN_RE.finditer(cell)]
-            if not spans:
+    tables = [
+        table for table in page.tables if table and table[0][0].casefold() == column.casefold()
+    ]
+    for table in tables:
+        for cell, codes, line in table[1:]:
+            if not codes:
                 message = f"settings row does not name its setting in backticks: {cell}"
-                findings.append(Finding(f"docs/{page.name}", index + 1, message))
-            for name in spans:
-                names.setdefault(name, index + 1)
+                findings.append(Finding(f"docs/{page.name}", line, message))
+            for name in codes:
+                names.setdefault(name, line)
     if not tables:
         message = f"no table on this settings page has '{column}' as its first column"
         findings.append(Finding(f"docs/{page.name}", 1, message))

@@ -25,3 +25,10 @@ respect-type-ignore-comments = false
 [tool.ty.environment]
 # These suites import standalone scripts via sys.path insertions.
 extra-paths = ["scripts/changes", "scripts/vend"]
+
+[[tool.ty.overrides]]
+# Its packages are in its own lock, docs_check.py.lock, not in this project's environment.
+include = [".github/actions/docs-check/docs_check.py"]
+
+[tool.ty.overrides.rules]
+import-not-found = "ignore"
