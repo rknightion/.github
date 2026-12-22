@@ -15,7 +15,7 @@ set -euo pipefail
 version="${1:?usage: next-rc-tag.sh <pending-version>}"
 version="${version#v}"
 
-if ! printf '%s' "${version}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+if ! grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' <<<"${version}"; then
   echo "next-rc-tag.sh: not a plain semver version: ${version}" >&2
   exit 2
 fi

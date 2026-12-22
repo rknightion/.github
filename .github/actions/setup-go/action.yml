@@ -2,6 +2,7 @@ name: Set up Go
 description: >-
   Install Go and give one job its own build cache, saved at most once a day and
   only from the default branch. Tests always run (-count=1 is added to GOFLAGS).
+  An unset GOFLAGS also gets -mod=readonly, except beside a vendor directory.
 
 # actions/setup-go keys one cache per go.mod for the whole repository, so the
 # first job to finish owns it until go.mod changes. Here each scope has its own
@@ -33,14 +34,17 @@ runs:
         go-version-file: ${{ inputs.go-mod-file }}
         cache: false
 
-    # GOFLAGS is the job's own value plus one literal flag, and a value holding a
-    # line break is refused before the write.
+    # GOFLAGS is the job's own value plus -count=1, and a value holding a line
+    # break is refused before the write. Writing it hides a justfile's
+    # env('GOFLAGS', '-mod=readonly') default, so an empty value gets that flag
+    # here, unless a vendor directory makes go choose -mod=vendor itself.
     - name: Work out the cache keys and turn off test result caching
       id: keys
       shell: bash
       env:
         SCOPE: ${{ inputs.scope }}
         SAVE: ${{ inputs.save }}
+        GO_MOD_FILE: ${{ inputs.go-mod-file }}
         GO_MOD_HASH: ${{ hashFiles(inputs.go-mod-file) }}
         GO_SUM_HASH: ${{ hashFiles('**/go.sum') }}
         EVENT: ${{ github.event_name }}
@@ -66,6 +70,9 @@ runs:
         if [[ "$flags" == *$'\n'* || "$flags" == *$'\r'* ]]; then
           echo "::error::GOFLAGS holds a line break"
           exit 1
+        fi
+        if [[ -z "$flags" && ! -d vendor && ! -d "$(dirname -- "$GO_MOD_FILE")/vendor" ]]; then
+          flags=-mod=readonly
         fi
         # The last -count wins, so this also overrides an earlier one.
         printf 'GOFLAGS=%s\n' "${flags:+$flags }-count=1" >> "$GITHUB_ENV"

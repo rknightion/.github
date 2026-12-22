@@ -140,7 +140,7 @@ Add the badge to the repo README:
 
 | Action | Purpose |
 |---|---|
-| `setup-go` | Install Go with a build cache per job, saved once a day from the default branch by the one job that sets `save: 'true'` (the test job). Takes `scope`, adds `-count=1` to `GOFLAGS`. Not for release jobs. |
+| `setup-go` | Install Go with a build cache per job, saved once a day from the default branch by the one job that sets `save: 'true'` (the test job). Takes `scope`, adds `-count=1` to `GOFLAGS`, and adds `-mod=readonly` when the job set no `GOFLAGS` and there is no vendor directory. A job that sets `GOFLAGS` keeps its own value, so a justfile default for `GOFLAGS` does not apply after this step. Not for release jobs. |
 | `setup-just` | Install a pinned `just`. Use inside your own job when `just-check.yml` is too rigid (matrices, toolchain caching, extra steps). |
 | `test-timings` | Put the ten slowest tests (and Go packages) in the job summary, from `go test -json` or JUnit XML (pytest `--junit-xml`, vitest `--reporter=junit`, `bun test --reporter=junit`). Never fails the job. Pass `paths` and run it with `if: ${{ !cancelled() }}`; write Go reports with `gotestsum --jsonfile` or `go test -json`. |
 | `setup-uv` | Install pinned uv with a lockfile-keyed cache. See the [shared Python standard](docs/python-standard.md) for opt-in vending and the consumer gate. |

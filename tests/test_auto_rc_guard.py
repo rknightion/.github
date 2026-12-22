@@ -8,11 +8,13 @@ version. Each case reads should_release from the step's GITHUB_OUTPUT.
 import base64
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/auto-rc.yml"
@@ -33,9 +35,21 @@ esac
 """
 
 
-def decide_script():
+# Prints a stable tag, then more after the reader has had time to leave, as a long tag
+# list can. Refuses to push, so a step that misses the tag cannot reach a remote.
+SLOW_GIT = r"""#!/bin/bash
+case "$1 $2" in
+  "tag --points-at") echo v1.1.0; sleep 0.5; echo other ;;
+  "fetch --tags") ;;
+  "push "*) exit 9 ;;
+  *) exec "$REAL_GIT" "$@" ;;
+esac
+"""
+
+
+def step_shell(marker):
     lines = WORKFLOW.read_text().splitlines()
-    start = lines.index("      - name: Decide whether to cut an RC")
+    start = lines.index(marker)
     start = lines.index("        run: |", start) + 1
     block = []
     for line in lines[start:]:
@@ -43,6 +57,10 @@ def decide_script():
             break
         block.append(line[10:])
     return "\n".join(block) + "\n"
+
+
+def decide_script():
+    return step_shell("      - name: Decide whether to cut an RC")
 
 
 class Repo:
@@ -168,6 +186,56 @@ class AutoRcGuard(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(should, "false", result.stdout)
         self.assertIn(reason, result.stdout)
+
+    # the commit already carries a stable release tag
+
+    def slow_git(self):
+        real = shutil.which("git")
+        (self.bin / "git").write_text(SLOW_GIT)
+        (self.bin / "git").chmod(0o755)
+        return {"REAL_GIT": real}
+
+    def recheck(self, extra=()):
+        """Run the step that re-checks for a stable tag just before it creates the RC."""
+        return subprocess.run(
+            ["bash", "-e", "-c", step_shell("        id: create")],
+            check=False,
+            cwd=self.repo.path,
+            env=dict(
+                os.environ,
+                PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+                GH_TOKEN="x",
+                TAG="v1.1.0-rc.1",
+                VERSION=self.PENDING,
+                PREV="v1.0.0",
+                PR="7",
+                SHA=self.repo.git("rev-parse", "HEAD"),
+                REPO="owner/product",
+                IMAGE_REF="",
+                RUNNER_TEMP=str(self.root),
+                GITHUB_OUTPUT=str(self.root / "github-output"),
+                **dict(extra),
+            ),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+
+    def test_stable_tag_is_skipped(self):
+        self.repo.commit("fix: real change")
+        self.repo.tag("v1.1.0")
+        self.assertSkipped("HEAD is already a stable release tag")
+
+    def test_stable_tag_is_seen_when_the_tag_list_outlives_the_match(self):
+        self.repo.commit("fix: real change")
+        with mock.patch.dict(os.environ, self.slow_git()):
+            self.assertSkipped("HEAD is already a stable release tag")
+
+    def test_recheck_sees_a_stable_tag_when_the_tag_list_outlives_the_match(self):
+        self.repo.commit("fix: real change")
+        result = self.recheck(self.slow_git())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("HEAD became a stable release tag", result.stdout)
 
     # release-skip-deps
 
