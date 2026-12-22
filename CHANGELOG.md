@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.59.0](https://github.com/rknightion/.github/compare/v1.58.0...v1.59.0) (2026-12-22)
+
+
+### Features
+
+* **pr-metadata:** block two weak test habits in added lines ([#741](https://github.com/rknightion/.github/issues/741)) ([20845f7](https://github.com/rknightion/.github/commit/20845f72fb3946368792140a387afb5bf1cce232))
+
 ## [1.58.0](https://github.com/rknightion/.github/compare/v1.57.0...v1.58.0) (2026-12-22)
 
 
