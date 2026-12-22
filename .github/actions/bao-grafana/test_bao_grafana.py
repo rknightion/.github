@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 ACTION = Path(__file__).with_name("action.yml")
 ERROR_MARKER = "sensitive_error_fixture_marker"
@@ -209,10 +210,8 @@ class GrafanaMinterTests(unittest.TestCase):
         self.assertEqual(exports(content), {"GRAFANA_CANARY_TOKEN": GRAFANA_TOKEN_MARKER})
 
     def test_rejects_unsafe_env_names_and_responses_without_a_token(self):
-        cases = [
-            {"BAO_EXPORT_NAME": name}
-            for name in ("", "lower", "A=B", "A\nB", "NODE_OPTIONS", "GITHUB_TOKEN", "RUNNER_TEMP")
-        ]
+        names = ("", "lower", "A=B", "A\nB", "NODE_OPTIONS", "GITHUB_TOKEN", "RUNNER_TEMP")
+        cases: list[dict[str, Any]] = [{"BAO_EXPORT_NAME": name} for name in names]
         cases += [{"creds": creds} for creds in ({}, {"token": ""}, {"token": "a\nb"})]
         cases += [{"BAD_STAGE": "creds"}]
         for case in cases:
