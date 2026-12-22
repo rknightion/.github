@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.61.0](https://github.com/rknightion/.github/compare/v1.60.0...v1.61.0) (2026-12-22)
+
+
+### Features
+
+* **docs-check:** check page kinds, links and settings pages in pull requests ([#744](https://github.com/rknightion/.github/issues/744)) ([6841387](https://github.com/rknightion/.github/commit/68413874d76bd1bb2d835a105de953b7e1b5bfa2))
+
 ## [1.60.0](https://github.com/rknightion/.github/compare/v1.59.0...v1.60.0) (2026-12-22)
 
 
