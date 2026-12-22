@@ -57,7 +57,8 @@ Many enrolled repositories carry a template whose Issue and Acceptance evidence 
 There are two kinds of skill under `skills/`:
 
 - **Pinned upstream skills** are copied unchanged from an upstream repository at the commit
-  recorded in `upstream.lock.json`, with that repository's `LICENSE` beside them. Today they all
+  recorded in `upstream.lock.json`, with that repository's `LICENSE` beside them. A skill that carries
+  its own `LICENSE` upstream keeps it, and the repository's goes beside it as `LICENSE.root`. Today they all
   come from [dzhng/skills](https://github.com/dzhng/skills). Never edit one: change the pin with
   `just vend-resync <sha>` (which runs `scripts/vend/resync.py` and then the checker) and review the
   upstream diff in the pull request. If an upstream skill moves, update its path in the lock
@@ -91,7 +92,7 @@ in `skills`. No skill in the default set may cite or link an opt-in skill.
 `just check-vended` runs `scripts/vend/check_skills.py`:
 
 - A pinned skill must match the lock byte for byte, file modes included, plus the source's
-  `LICENSE`. It skips the provenance, licence-frontmatter and name-mention rules.
+  `LICENSE` (`LICENSE.root` when the skill has its own). It skips the provenance, licence-frontmatter and name-mention rules.
 - Our own skills need frontmatter, a licence of MIT or Apache-2.0 whose text is in `LICENSE`, the
   `Source:` line and the "Changes" note, and may not name a skill that is not vended.
 - Every skill: no `allowed-tools`, no symlink, UTF-8 only, no banned term, and every

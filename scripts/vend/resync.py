@@ -4,7 +4,8 @@
               [--add NAME=UPSTREAM_PATH ...] [--dry-run]
 
 Every locked skill of the source is re-read at SHA. A skill with `"vend": true` is copied byte for
-byte into `<root>/skills/<name>/` with the source's root LICENSE beside it; a `"vend": false` skill is
+byte into `<root>/skills/<name>/` with the source's root LICENSE beside it (as LICENSE.root when the
+skill has its own LICENSE, which is kept); a `"vend": false` skill is
 pinned for other consumers (the owner's agent homes) and not vended. `--add` adds an entry with
 vend false; flip it to true by editing the lock.
 
@@ -39,6 +40,8 @@ from pathlib import Path
 LOCK_NAME = "upstream.lock.json"
 # Upstream's own text of each adapted skill, the base of the next merge. Never sent to consumers.
 BASE_DIR = "upstream-base"
+# Where the source's root LICENSE goes in a vended skill that carries its own LICENSE upstream.
+ROOT_LICENSE_COPY = "LICENSE.root"
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent.parent / "vended"
 DEFAULT_SOURCE = "dzhng/skills"
 REGULAR = ("100644", "100755")
@@ -192,9 +195,17 @@ def read_tree(repo: Path, sha: str, path: str) -> dict[str, tuple[str, bytes]]:
             raise Refused(f"{name!r}: outside {path} upstream")
         rel = safe_rel(name[len(path) + 1 :])
         files[rel] = (mode, git_bytes("cat-file", "blob", obj, cwd=repo))
-    # stage_skill adds LICENSE to every skill, so no file or directory there may take that name.
-    if any(rel.split("/", 1)[0].casefold() == "license" for rel in files):
-        raise Refused(f"{path}: a skill-level licence file would collide with the root LICENSE")
+    # stage_skill adds the root LICENSE to every skill. A skill's own file named exactly LICENSE is
+    # kept and the root one goes beside it; anything else that would take either name is refused.
+    for rel in files:
+        head = rel.split("/", 1)[0].casefold()
+        if head == "license" and rel != "LICENSE":
+            raise Refused(f"{path}: {rel!r} would collide with the root LICENSE")
+        if "LICENSE" in files and head == ROOT_LICENSE_COPY.casefold():
+            raise Refused(
+                f"{path}: {rel!r} would collide with the copy of the root LICENSE, "
+                f"{ROOT_LICENSE_COPY}"
+            )
     # Every directory on the way counts too: Ref/a.md and ref/b.md merge on a case-insensitive disk.
     folded: dict[str, str] = {}
     for rel in files:
@@ -225,14 +236,18 @@ def read_file(repo: Path, sha: str, path: str) -> bytes:
     return git_bytes("cat-file", "blob", obj, cwd=repo)
 
 
+def root_license_name(files: dict) -> str:
+    return ROOT_LICENSE_COPY if "LICENSE" in files else "LICENSE"
+
+
 def matches_lock(dest: Path, files: dict, license_sha256: str | None) -> bool:
-    """True when dest holds exactly the locked files (plus LICENSE), byte for byte."""
+    """True when dest holds exactly the locked files plus the root LICENSE, byte for byte."""
     if not dest.is_dir() or dest.is_symlink() or not files:
         return False
     have = {
         f.relative_to(dest).as_posix() for f in dest.rglob("*") if f.is_file() or f.is_symlink()
     }
-    if have != set(files) | {"LICENSE"}:
+    if have != set(files) | {root_license_name(files)}:
         return False
     for rel, spec in files.items():
         f = dest / rel
@@ -242,7 +257,7 @@ def matches_lock(dest: Path, files: dict, license_sha256: str | None) -> bool:
             or hashlib.sha256(f.read_bytes()).hexdigest() != spec.get("sha256")
         ):
             return False
-    lic = dest / "LICENSE"
+    lic = dest / root_license_name(files)
     return not lic.is_symlink() and hashlib.sha256(lic.read_bytes()).hexdigest() == license_sha256
 
 
@@ -256,8 +271,9 @@ def stage_skill(dest: Path, files: dict[str, tuple[str, bytes]], license_bytes: 
         out.parent.mkdir(parents=True, exist_ok=True)
         out.write_bytes(data)
         out.chmod(0o755 if mode == "100755" else 0o644)
-    (dest / "LICENSE").write_bytes(license_bytes)
-    (dest / "LICENSE").chmod(0o644)
+    lic = dest / root_license_name(files)
+    lic.write_bytes(license_bytes)
+    lic.chmod(0o644)
 
 
 def base_path(root: Path, name: str, rel: str) -> Path:
