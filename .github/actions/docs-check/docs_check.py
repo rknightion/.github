@@ -40,13 +40,18 @@ HUB_FILES = {
 }
 
 FENCE_RE = re.compile(r"^[\s>]*(`{3,}|~{3,})(.*)$")
-CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+# A code span may wrap onto the next line of its paragraph, but not into another block.
+CODE_SPAN_RE = re.compile(
+    r"(?<![`\\])(`+)(?!`)((?:[^\n]|\n(?!\s*(?:\n|#|\||[-*+]\s|\d+[.)]\s)))+?)(?<!`)\1(?!`)"
+)
+ESCAPE_RE = re.compile(r"\\[\\`\[\]]")
+RAW_TEXT_RE = re.compile(r"<(pre|script|style)\b[^<>]*>.*?</\1\s*>", re.DOTALL | re.IGNORECASE)
 COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
 LINK_RE = re.compile(
-    r"""(?<!\\)\]\(\s*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)"""
+    r"""\]\(\s*(<[^>\n]*>|[^\s()]*(?:\([^\s()]*\)[^\s()]*)*)(?:\s+(?:"[^"]*"|'[^']*'|\([^()]*\)))?\s*\)"""
 )
 DEFINITION_RE = re.compile(r"^[ ]{0,3}\[(?!\^)([^\]\n]+)\]:[ \t]*(<[^>\n]+>|\S+)", re.MULTILINE)
-REFERENCE_RE = re.compile(r"(?<!\\)\[[^\[\]\n]+\]\[(?!\^)([^\[\]\n]+)\]")
+REFERENCE_RE = re.compile(r"\[[^\[\]\n]+\]\[(?!\^)([^\[\]\n]+)\]")
 HTML_LINK_RE = re.compile(r"<[a-zA-Z][^<>]*?\s(?:href|src)\s*=\s*[\"']([^\"']+)")
 ID_RE = re.compile(r"<[a-zA-Z][^<>]*?\s(?:id|name)\s*=\s*[\"']([^\"']+)")
 ATTR_ID_RE = re.compile(r"\{:?[^{}\n]*#([^\s{}]+)[^{}\n]*\}")
@@ -182,9 +187,10 @@ def heading_anchors(prose: str, published: bool) -> set[str] | None:
     """Anchors on the docs site, or on GitHub for docs that are not published there."""
     if published and re.search(r"^\s*-+8<-+", prose, re.MULTILINE):
         return None
-    anchors = set(ID_RE.findall(prose))
+    visible = visible_text(prose)
+    anchors = set(ID_RE.findall(visible))
     if published:
-        anchors.update(ATTR_ID_RE.findall(prose))
+        anchors.update(ATTR_ID_RE.findall(visible))
     github: set[str] = set()
     lines = prose.split("\n")
     for index, line in enumerate(lines):
@@ -216,17 +222,35 @@ def heading_anchors(prose: str, published: bool) -> set[str] | None:
     return anchors | github
 
 
+def visible_text(prose: str) -> str:
+    """The prose without code spans, raw blocks and escaped punctuation, none of which make links."""
+    text = CODE_SPAN_RE.sub(blank, RAW_TEXT_RE.sub(blank, prose))
+    return ESCAPE_RE.sub(blank, text)
+
+
+def opens_link(text: str, close: int) -> bool:
+    """Whether the ] at close has its [ in the same paragraph."""
+    depth = 0
+    for match in re.finditer(r"[\[\]]", text[text.rfind("\n\n", 0, close) + 1 : close][::-1]):
+        depth += 1 if match[0] == "]" else -1
+        if depth < 0:
+            return True
+    return False
+
+
 def read_page(docs: Path, path: Path, findings: list[Finding], published: bool) -> Page:
     page = Page(path.relative_to(docs).as_posix(), path)
     page.meta, text = split_front_matter(path.read_text(encoding="utf-8-sig"))
     page.prose = without_indented_code(COMMENT_RE.sub(blank, without_fences(text)))
     page.anchors = heading_anchors(page.prose, published)
-    visible = CODE_SPAN_RE.sub(blank, page.prose)
+    visible = visible_text(page.prose)
 
     def line_of(offset: int) -> int:
         return visible.count("\n", 0, offset) + 1
 
     for match in LINK_RE.finditer(visible):
+        if not opens_link(visible, match.start()):
+            continue
         page.links.append((html.unescape(match[1].strip("<>")), line_of(match.start()), False))
     for match in HTML_LINK_RE.finditer(visible):
         page.links.append((html.unescape(match[1]), line_of(match.start()), True))
