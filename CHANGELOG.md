@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.62.0](https://github.com/rknightion/.github/compare/v1.61.0...v1.62.0) (2026-12-22)
+
+
+### Features
+
+* **bao-grafana:** export the OTLP endpoint and headers of a lease ([#760](https://github.com/rknightion/.github/issues/760)) ([096ed3b](https://github.com/rknightion/.github/commit/096ed3b6a0ee67e2d9452f0bdf733857ab6bd723))
+
 ## [1.61.0](https://github.com/rknightion/.github/compare/v1.60.0...v1.61.0) (2026-12-22)
 
 
