@@ -141,6 +141,7 @@ Add the badge to the repo README:
 | Action | Purpose |
 |---|---|
 | `setup-just` | Install a pinned `just`. Use inside your own job when `just-check.yml` is too rigid (matrices, toolchain caching, extra steps). |
+| `test-timings` | Put the ten slowest tests (and Go packages) in the job summary, from `go test -json` or JUnit XML (pytest `--junit-xml`, vitest `--reporter=junit`, `bun test --reporter=junit`). Never fails the job. Pass `paths` and run it with `if: ${{ !cancelled() }}`; write Go reports with `gotestsum --jsonfile` or `go test -json`. |
 | `setup-uv` | Install pinned uv with a lockfile-keyed cache. See the [shared Python standard](docs/python-standard.md) for opt-in vending and the consumer gate. |
 | `broker-token` | Mint a short-lived, permission-scoped GitHub App installation token from the OpenBao broker. |
 | `bao-secret` | Read a KV v2 secret from OpenBao into masked env vars. |
