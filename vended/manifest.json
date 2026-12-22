@@ -31,7 +31,6 @@
   {"repo": "trustheader/trustheader", "privacy_sweep": false, "design_md": true},
   {"repo": "m7kni/m7kni-com-site", "privacy_sweep": false, "python_standard": true, "design_md": true},
   {"repo": "rknightion/grafana-cloud-vending-machine", "grafana_sandbox": true},
-  {"repo": "rknightion/grafana-cloud-agento11y-demo", "grafana_sandbox": true},
   {"repo": "rknightion/autopi-ha", "grafana_sandbox": true, "python_standard": true},
   {"repo": "rknightion/bumblebee-catalog", "grafana_sandbox": true, "python_standard": true},
   {"repo": "rknightion/bumblebee-intune", "grafana_sandbox": true},
