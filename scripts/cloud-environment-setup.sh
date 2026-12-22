@@ -20,7 +20,10 @@ require() {
 }
 
 version_is() {
-  "$1" --version 2>/dev/null | head -n 1 | grep -Eq "(^|[^0-9.])$2([^0-9.]|$)"
+  # Captured first: in a pipeline, a reader that leaves early can fail the writer.
+  local output
+  output="$("$1" --version 2>/dev/null)" || return 1
+  grep -Eq "(^|[^0-9.])$2([^0-9.]|$)" <<<"${output%%$'\n'*}"
 }
 
 install_actionlint() {
