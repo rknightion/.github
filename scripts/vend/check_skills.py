@@ -13,7 +13,7 @@ for the dash and term rules. Prints `path:line: message` per finding. Exit 0 cle
 
 Skills are read only by agents, so the dash rules apply only to the two human-read files. A skill
 named in `<root>/upstream.lock.json` with `"vend": true` is a pinned upstream copy: it must match
-the lock byte for byte (plus the source's LICENSE) and skips the provenance, licence-frontmatter and
+the lock byte for byte (plus the source's LICENSE, named LICENSE.root when the skill has its own) and skips the provenance, licence-frontmatter and
 name-mention rules, which upstream text cannot meet. Every skill's `../<name>/` links must resolve,
 as the skill reads after the edits in vend.SKILL_REWRITES. No vended text may link a file a default
 consumer lacks, and the two contributor files may not name a conditional file (refs.py).
@@ -34,7 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from refs import TOLERATED_ABSENT_SKILLS, dead_references, guide_findings, path_set, prose_lines
-from resync import Refused, adapted_entries, base_path
+from resync import Refused, adapted_entries, base_path, root_license_name
 from vend import (
     AGENTS_PATH,
     CONTRIBUTING_PATH,
@@ -176,12 +176,15 @@ def sha256_file(f: Path) -> str:
 
 
 def pinned_rules(d: Path, entry: dict, source: dict, out: list[str]) -> None:
-    """A pinned skill holds exactly the locked files plus the source's LICENSE, unchanged."""
+    """A pinned skill holds exactly the locked files plus the source's LICENSE, unchanged.
+
+    A skill with its own LICENSE has that as a locked file and the source's in LICENSE.root."""
     want = entry.get("files") or {}
     have = {
         f.relative_to(d).as_posix() for f in skill_entries(d) if f.is_file() and not f.is_symlink()
     }
-    for rel in sorted(have - set(want) - {"LICENSE"}):
+    root_copy = root_license_name(want)
+    for rel in sorted(have - set(want) - {root_copy}):
         out.append(f"{d / rel}:0: not in {LOCK_NAME}; a pinned skill holds only upstream files")
     for rel in sorted(set(want) - have):
         out.append(f"{d / rel}:0: missing; {LOCK_NAME} pins it")
@@ -194,7 +197,9 @@ def pinned_rules(d: Path, entry: dict, source: dict, out: list[str]) -> None:
             out.append(
                 f"{f}:0: mode {file_mode(f)} differs from the locked {spec.get('mode', '100644')}"
             )
-    lic = d / "LICENSE"
+    lic = d / root_copy
+    if "LICENSE" in want and not lic.is_file():
+        out.append(f"{lic}:0: missing; the upstream LICENSE goes here beside the skill's own")
     if lic.is_file() and sha256_file(lic) != source.get("license_sha256"):
         out.append(f"{lic}:0: differs from the upstream LICENSE recorded in {LOCK_NAME}")
 

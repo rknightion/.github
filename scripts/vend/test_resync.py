@@ -254,10 +254,47 @@ class TestResync(ResyncCase):
         sha2 = self.commit("inner link")
         self.assertRefusedClean("--sha", sha2, needle="extra.md': mode 120000")
 
-    def test_skill_level_license_is_refused(self) -> None:
+    def test_skill_level_license_is_kept_beside_the_root_one(self) -> None:
         self.write_up("skills/eng/one/LICENSE", "Other licence\n")
+        self.write_up("skills/eng/two/LICENSE", "Third licence\n")
         sha2 = self.commit("own licence")
-        self.assertRefusedClean("--sha", sha2, needle="a skill-level licence")
+        rc, _, err = self.run_resync("--sha", sha2)
+        self.assertEqual(rc, 0, err)
+        dest = self.root / "skills/one"
+        self.assertEqual((dest / "LICENSE").read_text(), "Other licence\n")
+        self.assertEqual((dest / "LICENSE.root").read_bytes(), (self.up / "LICENSE").read_bytes())
+        lock = self.lock()
+        for name in ("one", "two"):
+            self.assertIn("LICENSE", lock["skills"][name]["files"])
+        out: list[str] = []
+        check_skills.pinned_rules(dest, lock["skills"]["one"], lock["sources"]["ex/skills"], out)
+        self.assertEqual(out, [])
+        # The copy is still recognised as ours, so a second run replaces it without complaint.
+        rc, out2, err = self.run_resync("--sha", sha2)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("one: unchanged", out2)
+        for name in ("LICENSE", "LICENSE.root"):
+            with self.subTest(edited=name):
+                before = (dest / name).read_bytes()
+                (dest / name).write_text("edited\n")
+                findings: list[str] = []
+                check_skills.pinned_rules(
+                    dest, lock["skills"]["one"], lock["sources"]["ex/skills"], findings
+                )
+                self.assertIn(name, "\n".join(findings))
+                (dest / name).write_bytes(before)
+        (dest / "LICENSE.root").unlink()
+        findings = []
+        check_skills.pinned_rules(
+            dest, lock["skills"]["one"], lock["sources"]["ex/skills"], findings
+        )
+        self.assertIn("LICENSE.root", "\n".join(findings))
+
+    def test_skill_file_taking_the_root_licence_copy_name_is_refused(self) -> None:
+        self.write_up("skills/eng/one/LICENSE", "Other licence\n")
+        self.write_up("skills/eng/one/license.root", "x\n")
+        sha2 = self.commit("own licence and a clash")
+        self.assertRefusedClean("--sha", sha2, needle="LICENSE.root")
 
     def test_unsafe_paths_are_refused(self) -> None:
         for path in ("../outside", "/abs/path", "skills/../x", "skills//x"):
