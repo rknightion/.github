@@ -530,6 +530,17 @@ class TestDeadReferences(LintCase):
         (self.root / "docs-style.md").write_text("See [x](nowhere.md).\n")
         self.assertFinding("docs-style.md:1: links 'nowhere.md'")
 
+    def test_telemetry_names_follow_the_guide_rules(self) -> None:
+        (self.root / "telemetry").mkdir()
+        for name in ("names.md", "AGENTS-fragment.md"):
+            with self.subTest(name=name):
+                page = self.root / "telemetry" / name
+                page.write_text("One — two.\n")
+                self.assertFinding(f"{name}:1: em dash")
+                page.write_text("See [x](nowhere.md).\n")
+                self.assertFinding(f"{name}:1: links 'nowhere.md'")
+                page.write_text("A plain guide.\n")
+
     def test_conditional_file_in_a_guide_is_a_finding(self) -> None:
         for guide in ("CONTRIBUTING.md", "AGENTS-block.md"):
             with self.subTest(guide=guide):
