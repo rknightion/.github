@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Shared bash helpers for OpenBao composite GitHub Actions.
-# Sourced by bao-secret, bao-cloudflare and bao-revoke; never executed directly.
+# Sourced by bao-secret, bao-cloudflare, bao-grafana and bao-revoke; never executed directly.
 
 bao_resolve_route() {
   local host ip

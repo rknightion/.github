@@ -36,7 +36,7 @@ on:
         type: boolean
         default: true
       check-repo-hygiene:
-        description: Opt-in repository hygiene check rejecting newly added root Makefile, scripts/*.sh, tracked codex/ files, or em/en dashes in newly added Markdown lines.
+        description: Opt-in repository hygiene check rejecting newly added root Makefile, scripts/*.sh, tracked codex/ files, em/en dashes in newly added Markdown lines, or two weak test habits in added lines (see docs/pr-metadata.md).
         type: boolean
         default: false
       skip-docs-only-lint:

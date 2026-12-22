@@ -69,6 +69,7 @@ test:
     uv run --locked python -m unittest discover -s fleet -p 'test_*.py'
     uv run --locked python -m unittest discover -s .github/actions/bao-secret -p 'test_*.py'
     uv run --locked python -m unittest discover -s .github/actions/bao-cloudflare -p 'test_*.py'
+    uv run --locked python -m unittest discover -s .github/actions/bao-grafana -p 'test_*.py'
     uv run --locked python -m unittest discover -s .github/actions/bao-revoke -p 'test_*.py'
     uv run --locked python -m unittest discover -s tests -p 'test_*.py'
     node --test scripts/ac-evidence/ac-evidence-check.test.mjs

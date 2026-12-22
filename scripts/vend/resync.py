@@ -302,9 +302,10 @@ def merge_file(ours: Path, base: Path, theirs: bytes, scratch: Path) -> tuple[by
     incoming = scratch / "theirs"
     incoming.write_bytes(theirs)
     labels = ("-L", "ours", "-L", "old upstream", "-L", "new upstream")
+    # git runs in the scratch directory, where a relative --root would not resolve.
+    paths = (ours.resolve(), base.resolve(), incoming)
     done = subprocess.run(
-        # git runs in the scratch directory, so a relative --root must not reach it.
-        ["git", "merge-file", "-p", "--diff3", *labels, ours.resolve(), base.resolve(), incoming],
+        ["git", "merge-file", "-p", "--diff3", *labels, *paths],
         cwd=scratch,
         env={**GIT_ENV, "HOME": str(scratch)},
         check=False,
@@ -351,6 +352,9 @@ def merge_adapted(
             for f in (ours, base):
                 if f.is_symlink() or not f.is_file() or root.resolve() not in f.resolve().parents:
                     raise Refused(f"{f}: not a regular file inside {root}")
+            # An edited base would merge our own changes away, then be re-hashed as sound.
+            if hashlib.sha256(base.read_bytes()).hexdigest() != spec.get("sha256"):
+                raise Refused(f"{base}: not upstream's text at the locked commit; restore it")
             theirs = read_file(repo, sha, f"{safe_rel(entry['path'])}/{rel}")
             if theirs == base.read_bytes():
                 continue

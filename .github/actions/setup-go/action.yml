@@ -1,0 +1,116 @@
+name: Set up Go
+description: >-
+  Install Go and give one job its own build cache, saved at most once a day and
+  only from the default branch. Tests always run (-count=1 is added to GOFLAGS).
+
+# actions/setup-go keys one cache per go.mod for the whole repository, so the
+# first job to finish owns it until go.mod changes. Here each scope has its own
+# build cache. Do not use this in a release or publish job: those stay uncached.
+# A pull request can read a cache saved on the default branch, so a job that
+# saves must not write anything secret into GOCACHE or GOMODCACHE.
+
+inputs:
+  scope:
+    description: "Name of this job's build cache, for example test or race-1. Letters, digits, '.', '_' and '-'."
+    required: true
+  save:
+    description: >-
+      'true' for the one job that owns the cache (the test job). It saves only on
+      a push, schedule or manual run of the default branch. Every other run restores.
+    required: false
+    default: "false"
+  go-mod-file:
+    description: "Path to the go.mod that selects the Go version and keys the build cache."
+    required: false
+    default: go.mod
+
+runs:
+  using: composite
+  steps:
+    - name: Set up Go
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: ${{ inputs.go-mod-file }}
+        cache: false
+
+    # GOFLAGS is the job's own value plus one literal flag, and a value holding a
+    # line break is refused before the write.
+    - name: Work out the cache keys and turn off test result caching
+      id: keys
+      shell: bash
+      env:
+        SCOPE: ${{ inputs.scope }}
+        SAVE: ${{ inputs.save }}
+        GO_MOD_HASH: ${{ hashFiles(inputs.go-mod-file) }}
+        GO_SUM_HASH: ${{ hashFiles('**/go.sum') }}
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+        DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+      run: | # zizmor: ignore[github-env]
+        if ! [[ "$SCOPE" =~ ^[A-Za-z0-9._-]+$ ]]; then
+          echo "::error::scope may hold only letters, digits, '.', '_' and '-'"
+          exit 1
+        fi
+        if [[ "$SAVE" != true && "$SAVE" != false ]]; then
+          echo "::error::save must be 'true' or 'false'"
+          exit 1
+        fi
+        save=false
+        case "$EVENT" in
+          push|schedule|workflow_dispatch)
+            if [[ "$SAVE" == true && "$REF" == "refs/heads/$DEFAULT_BRANCH" ]]; then save=true; fi
+            ;;
+        esac
+
+        flags=$(go env GOFLAGS)
+        if [[ "$flags" == *$'\n'* || "$flags" == *$'\r'* ]]; then
+          echo "::error::GOFLAGS holds a line break"
+          exit 1
+        fi
+        # The last -count wins, so this also overrides an earlier one.
+        printf 'GOFLAGS=%s\n' "${flags:+$flags }-count=1" >> "$GITHUB_ENV"
+
+        # '@' ends the scope, so the prefix of scope "test" cannot match scope "test-race".
+        prefix="gobuild-${RUNNER_OS}-${RUNNER_ARCH}-${ImageOS:-self-hosted}-$(go env GOVERSION)-${SCOPE}@"
+        {
+          echo "save=$save"
+          echo "gocache=$(go env GOCACHE)"
+          echo "gomodcache=$(go env GOMODCACHE)"
+          echo "build-key=${prefix}${GO_MOD_HASH}-$(date -u +%Y-%m-%d)"
+          echo "build-restore-keys<<END_KEYS"
+          echo "${prefix}${GO_MOD_HASH}-"
+          echo "${prefix}"
+          echo "END_KEYS"
+          echo "mod-key=gomod-${RUNNER_OS}-${RUNNER_ARCH}-${GO_SUM_HASH}"
+        } >> "$GITHUB_OUTPUT"
+
+    # No restore-keys for modules: a rolled module cache would keep every old version.
+    - name: Restore and save the module cache
+      if: steps.keys.outputs.save == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.keys.outputs.gomodcache }}
+        key: ${{ steps.keys.outputs.mod-key }}
+
+    - name: Restore the module cache
+      if: steps.keys.outputs.save != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.keys.outputs.gomodcache }}
+        key: ${{ steps.keys.outputs.mod-key }}
+
+    - name: Restore and save the build cache
+      if: steps.keys.outputs.save == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.keys.outputs.gocache }}
+        key: ${{ steps.keys.outputs.build-key }}
+        restore-keys: ${{ steps.keys.outputs.build-restore-keys }}
+
+    - name: Restore the build cache
+      if: steps.keys.outputs.save != 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.keys.outputs.gocache }}
+        key: ${{ steps.keys.outputs.build-key }}
+        restore-keys: ${{ steps.keys.outputs.build-restore-keys }}

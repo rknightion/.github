@@ -19,6 +19,11 @@ extend = "vended/python/ruff.toml"
 # Do not apply Ruff's non-Python formatters to this hub's other gate inputs.
 include = ["*.py", "*.pyi", "*.pyw"]
 
+[tool.ruff.per-file-target-version]
+# The pr-metadata workflow runs these with the runner's own python3, so the
+# formatter must not rewrite them with newer syntax.
+"scripts/pr-metadata/*.py" = "py310"
+
 [tool.ty.analysis]
 respect-type-ignore-comments = false
 

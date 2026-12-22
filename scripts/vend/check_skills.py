@@ -44,6 +44,7 @@ from vend import (
     PRIVACY_FILES,
     SKILL_REWRITES,
     SKILLS_DIR,
+    TELEMETRY_NAMES_PATH,
     RewriteError,
     apply_rewrites,
     is_opt_in,
@@ -460,9 +461,22 @@ def run(root: Path) -> list[str]:
                     as_path = AGENTS_PATH
                 for no, message in dead_references(as_path, text, consumer, conditional=True):
                     out.append(f"{p}:{no}: {message}")
-    # Include the optional Python section in the same duplicate check as the shared block.
+    # Opt-in guidance: vend.py refuses an entry that asks for a file missing here.
+    for name, as_path in (
+        ("telemetry/names.md", TELEMETRY_NAMES_PATH),
+        ("telemetry/AGENTS-fragment.md", AGENTS_PATH),
+    ):
+        p = root / name
+        if p.is_file():
+            text = p.read_text(encoding="utf-8")
+            text_rules(p, text, out, terms)
+            if skills_root.is_dir():
+                for no, message in dead_references(as_path, text, consumer, conditional=True):
+                    out.append(f"{p}:{no}: {message}")
+    # Include the optional sections in the same duplicate check as the shared block.
     guides = (
         root / "AGENTS-block.md",
+        root / "telemetry/AGENTS-fragment.md",
         root / "python/AGENTS-fragment.md",
         root / CONTRIBUTING_PATH,
     )

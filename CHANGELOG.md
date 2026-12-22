@@ -1,5 +1,33 @@
 # Changelog
 
+## [1.58.0](https://github.com/rknightion/.github/compare/v1.57.0...v1.58.0) (2026-12-22)
+
+
+### Features
+
+* **actions:** add bao-grafana for short-lived Grafana tokens ([#746](https://github.com/rknightion/.github/issues/746)) ([f8fe54d](https://github.com/rknightion/.github/commit/f8fe54dec21e3a5e683e14a2b00b6c6dd87d05aa))
+* **vended:** one set of names for what every exporter reports about itself ([#745](https://github.com/rknightion/.github/issues/745)) ([72781c5](https://github.com/rknightion/.github/commit/72781c5a26cfac5c3ac52919db3d5f13ec2ea210))
+
+## [1.57.0](https://github.com/rknightion/.github/compare/v1.56.0...v1.57.0) (2026-12-22)
+
+
+### Features
+
+* **actions:** put the ten slowest tests in the job summary ([#740](https://github.com/rknightion/.github/issues/740)) ([f54a85e](https://github.com/rknightion/.github/commit/f54a85e920dff651beed129e7fc3943b673a89f6))
+* **setup-go:** give the test job its own compile cache ([#742](https://github.com/rknightion/.github/issues/742)) ([9dd4a98](https://github.com/rknightion/.github/commit/9dd4a9831f3ef43dcd2618f931b479283ceda7eb))
+* **vended:** say which skill to read and add four repo-conventions rules ([#739](https://github.com/rknightion/.github/issues/739)) ([e23fbae](https://github.com/rknightion/.github/commit/e23fbae4075c384e327f38710eb8bde91c7335ca))
+
+
+### Build & CI
+
+* **deps:** update dependency goreleaser/goreleaser to v2.20.7 ([#731](https://github.com/rknightion/.github/issues/731)) ([309bb25](https://github.com/rknightion/.github/commit/309bb2578414d5802f1cde1ac5f66185b58a7398))
+* **deps:** update dependency opentofu/opentofu to v1.13.13 ([#723](https://github.com/rknightion/.github/issues/723)) ([5b7c437](https://github.com/rknightion/.github/commit/5b7c437ce9aa2646c144fa58d8bd74b1a76b70af))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to a2ddbb6 ([#725](https://github.com/rknightion/.github/issues/725)) ([5809239](https://github.com/rknightion/.github/commit/58092396c7b297fd5b22da60ce5aa2f89ea9c7ba))
+
 ## [1.56.0](https://github.com/rknightion/.github/compare/v1.55.0...v1.56.0) (2026-12-22)
 
 

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites name="bun test" tests="2" assertions="1" failures="0" skipped="0" time="0.214126201">
+  <testsuite name="sample.test.ts" file="sample.test.ts" tests="2" assertions="1" failures="0" skipped="0" time="0.161357026" hostname="runner" timestamp="2026-12-22T19:05:09.448Z">
+    <testsuite name="group" file="sample.test.ts" line="5" tests="2" assertions="1" failures="0" skipped="0" time="0.143" hostname="runner" timestamp="2026-12-22T19:05:09.448Z">
+      <testcase name="slow" classname="group" time="0.122678" file="sample.test.ts" line="6" assertions="1" />
+      <testcase name="quick" classname="group" time="0.021081" file="sample.test.ts" line="10" assertions="0" />
+    </testsuite>
+  </testsuite>
+</testsuites>
