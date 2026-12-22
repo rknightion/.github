@@ -303,7 +303,8 @@ def merge_file(ours: Path, base: Path, theirs: bytes, scratch: Path) -> tuple[by
     incoming.write_bytes(theirs)
     labels = ("-L", "ours", "-L", "old upstream", "-L", "new upstream")
     done = subprocess.run(
-        ["git", "merge-file", "-p", "--diff3", *labels, ours, base, incoming],
+        # git runs in the scratch directory, so a relative --root must not reach it.
+        ["git", "merge-file", "-p", "--diff3", *labels, ours.resolve(), base.resolve(), incoming],
         cwd=scratch,
         env={**GIT_ENV, "HOME": str(scratch)},
         check=False,
