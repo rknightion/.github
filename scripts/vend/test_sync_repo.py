@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -39,6 +40,21 @@ def pr(number: int, cross: bool, owner: str) -> dict:
 
 
 @unittest.skipUnless(shutil.which("jq") and shutil.which("bash"), "needs bash and jq")
+class EnrolledOwners(unittest.TestCase):
+    def test_the_workflow_has_a_permission_set_for_every_enrolled_owner(self) -> None:
+        # The plan job stops the whole sync, not one repository, on an owner it does not name.
+        root = SCRIPT.parents[2]
+        workflow = (root / ".github/workflows/vend-sync.yml").read_text(encoding="utf-8")
+        cases = re.findall(
+            r"^ +([A-Za-z0-9-]+(?: \| [A-Za-z0-9-]+)*)\) ;;$", workflow, re.MULTILINE
+        )
+        self.assertEqual(len(cases), 1)
+        manifest = json.loads((root / "vended/manifest.json").read_text(encoding="utf-8"))
+        owners = {entry["repo"].split("/")[0] for entry in manifest["repos"]}
+        self.assertIn("trustheader", owners)
+        self.assertLessEqual(owners, set(cases[0].split(" | ")))
+
+
 class SyncRepoTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()

@@ -25,7 +25,7 @@ not see a majority drifting together and never enforced anything.
 |---|---|---|---|
 | `oss` | every public repo | `main` (gated or base) + release tags | full free public set |
 | `private` | m7kni private repos (Team plan) | `main` (gated or base) + release tags | via the org code security configuration |
-| `personal-private` | rknightion private repos, BroTEK private repos (Free plan) | none | none (not available) |
+| `personal-private` | rknightion private repos, BroTEK and trustheader private repos (Free plan) | none | none (not available) |
 | `scratch` | `scratch_repos` in the JSON: disposable fixtures and demos | none | none |
 
 Forks and archived repos are skipped entirely. Membership is derived at run time from owner,
@@ -129,8 +129,16 @@ check runs on every pull request but is not yet required.
 `tracker: github`, or has no `tracker:` key (which means github), lands its people's and agents' changes by pull request. The writers listed for it
 in `tracker_bypass_allow` below (machine writers, and the admin role only where explicitly flagged)
 are the sanctioned direct pushers; any other bypass actor
-already on its rulesets keeps working until a human removes it, and is reported (below)
-A repo with no `LOOP.md` is not a tracker repo. There the aligner adds no admin bypass and removes the standard's own one from every
+already on its rulesets keeps working until a human removes it, and is reported (below).
+
+A repo with no `LOOP.md` is not a tracker repo unless `rulesets.pull_request_repos` names it, and keeps the admin's `always`
+bypass. That list is for public repositories that land by pull request but publish no `LOOP.md`, because
+their maintainer's run notes are private: today the three `trustheader` repositories. A listed repo is treated
+exactly as a tracker repo. Its rulesets start once it is public, since a private repo on a Free plan can
+have none, and its required checks need no entry of their own: `ci-success` and `pr-metadata-success` are
+each added once they have reported there (above).
+
+On a tracker repo the aligner adds no admin bypass and removes the standard's own one from every
 default-branch ruleset, except as `tracker_bypass_allow_admin` below allows for a flagged repo. Any other bypass actor is left in place and reported as `tracker-bypass`
 for a human to decide. The admin role then goes back on at `pull_request` only (below), so a pull
 request can still be merged past a failing check. The key is read the way agent-docs `loop-lint` reads them (opening
@@ -227,8 +235,6 @@ Current entries:
 | `m7kni/rob-knight-com-site` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `m7kni/m7kni-net-site` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `m7kni/m7kni-com-site` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
-| `m7kni/trustheader-website` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
-| `m7kni/dmarc-reporties-docs` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `m7kni/brewmdm-docs` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `m7kni/renovate-config` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
 | `m7kni/notesbackup` | admin role (RepositoryRole 5), flagged in `tracker_bypass_allow_admin` | direct-to-main repo (below) |
@@ -259,7 +265,7 @@ default-branch ruleset, never to a second ruleset someone made without it, such 
 no-bypass pull-request ruleset before `LOOP.md` declares `tracker: github`.
 
 `ungated_repos` in the JSON stay on base deliberately (no pull_request CI): rkps-awsinfra,
-portina-site, agent-docs, dmarc-reporties-docs.
+portina-site, agent-docs.
 
 **`release-tags`**, on every repo with `release-please-config.json` or `.release-please-config.json`
 at the repo root, and on every repo listed in `rulesets.release_tags.repos` (currently

@@ -26,8 +26,7 @@
   "scratch_repos": [],
   "ungated_repos": [
     "m7kni/rkps-awsinfra",
-    "m7kni/agent-docs",
-    "m7kni/dmarc-reporties-docs"
+    "m7kni/agent-docs"
   ],
   "labels": {
     "managed": [
@@ -261,7 +260,6 @@
       "m7kni/brewmdm-environments": ["mdm"],
       "m7kni/brewmdm-macos-agent": ["enrollment", "policy"],
       "m7kni/brewmdm-protocol": ["enrollment", "policy"],
-      "m7kni/dmarc-reporties": ["mta-sts", "policy", "seam", "spf", "tlsrpt"],
       "m7kni/factory": ["engine"],
       "m7kni/m7kni-net-site": ["fleet"],
       "m7kni/rkps-awsinfra": ["fleet", "portina-platform", "realism"],
@@ -279,7 +277,8 @@
         "area: switch", "area: wireless", "mt", "organization"
       ],
       "rknightion/synthkit": ["ai-factory", "causal", "engine", "fleet", "realism"],
-      "rknightion/tailscale2otel": ["area: streaming", "guarded"]
+      "rknightion/tailscale2otel": ["area: streaming", "guarded"],
+      "trustheader/trustheader": ["mta-sts", "policy", "seam", "spf", "tlsrpt"]
     }
   },
   "required_check": {
@@ -558,6 +557,11 @@
       "rebase"
     ],
     "require_extra_approval_for_unattributed_changes": false,
+    "pull_request_repos": [
+      "trustheader/docs",
+      "trustheader/trustheader",
+      "trustheader/website"
+    ],
     "tracker_bypass_allow": {
       "m7kni/gc-gitsync-m7kni": [
         {
@@ -603,20 +607,6 @@
         }
       ],
       "m7kni/m7kni-com-site": [
-        {
-          "actor_type": "RepositoryRole",
-          "actor_id": 5,
-          "bypass_mode": "always"
-        }
-      ],
-      "m7kni/trustheader-website": [
-        {
-          "actor_type": "RepositoryRole",
-          "actor_id": 5,
-          "bypass_mode": "always"
-        }
-      ],
-      "m7kni/dmarc-reporties-docs": [
         {
           "actor_type": "RepositoryRole",
           "actor_id": 5,
@@ -684,14 +674,12 @@
       "m7kni/brewmdm-docs",
       "m7kni/ci-fleet",
       "m7kni/cloud-dev-environment",
-      "m7kni/dmarc-reporties-docs",
       "m7kni/m7kni-com-site",
       "m7kni/m7kni-net-site",
       "m7kni/notesbackup",
       "m7kni/renovate-config",
       "m7kni/rkps-awsinfra",
       "m7kni/rob-knight-com-site",
-      "m7kni/trustheader-website",
       "rknightion/avatars",
       "rknightion/teamsdemo-scripts",
       "rknightion/write-as-rob"
