@@ -145,6 +145,7 @@ Add the badge to the repo README:
 | `broker-token` | Mint a short-lived, permission-scoped GitHub App installation token from the OpenBao broker. |
 | `bao-secret` | Read a KV v2 secret from OpenBao into masked env vars. |
 | `next-rc-tag` | Compute the next `vX.Y.Z-rc.N` tag for a pending release-please version. |
+| `docs-check` | Check `docs/` in a pull request: page kinds, links and headings, and optionally that settings pages match the code. See [docs-check](docs/docs-check/README.md). |
 
 ### OpenBao secret reader
 
