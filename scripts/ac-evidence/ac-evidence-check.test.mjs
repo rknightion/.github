@@ -21,6 +21,7 @@ import {
   parseClosesTargets,
   parseEvidenceLine,
   parseEvidenceTable,
+  parseExternalIssueRepos,
   parseRefsLine,
   parseReviewLine,
   parseTaskNone,
@@ -677,6 +678,61 @@ test("a closing form names an issue in any owner, and the command refuses an iss
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /another repository/);
   assert.ok(!r.calls.some((c) => c.url.includes("Another-Owner")), "no request is made for another repository");
+});
+
+test("external-issue-repos takes owner/repo names and refuses a malformed entry", () => {
+  assert.deepEqual(parseExternalIssueRepos(undefined), []);
+  assert.deepEqual(parseExternalIssueRepos(" \n"), []);
+  assert.deepEqual(parseExternalIssueRepos("example-org/tracker, example-org/other\nexample-org/third"), ["example-org/tracker", "example-org/other", "example-org/third"]);
+  for (const bad of ["tracker", "example-org/", "/tracker", "example-org/*", "example-org/tracker/issues", "example-org/tracker#5", "https://github.com/example-org/tracker"]) {
+    assert.throws(() => parseExternalIssueRepos(`example-org/other ${bad}`), /entry 2 is not an owner\/repo name/, bad);
+  }
+});
+
+test("the command accepts an issue in a listed repository with an Evidence line, and does not read it", async () => {
+  const env = { PR_HEAD_SHA: "a".repeat(40), AC_EVIDENCE_EXTERNAL_ISSUE_REPOS: "Example-Org/Tracker" };
+  const evidence = "Evidence: just check exit 0";
+
+  for (const target of ["example-org/tracker#5", "https://github.com/EXAMPLE-ORG/tracker/issues/5"]) {
+    const listed = await run({ ...env, __body: lineBody(`Closes ${target}\nCloses #101`, evidence) });
+    assert.equal(listed.status, 0, listed.out);
+    assert.match(listed.out, /tracker#5: closed with an Evidence line\. The issue was not read/i);
+    assert.match(listed.out, /app#101: closed with an Evidence line\.$/m);
+    assert.ok(!listed.calls.some((c) => /tracker/i.test(c.url)), "no request is made for the listed repository");
+    assert.ok(listed.calls.some((c) => c.url === "/repos/example-org/app/issues/101"), "the caller's own issue is still read");
+  }
+
+  // The same body fails with no list, and a repository that only resembles the listed one is not accepted.
+  const body = lineBody("Closes example-org/tracker#5", evidence);
+  for (const list of ["", "example-org/track", "example-org/tracker2", "other-org/tracker"]) {
+    const unlisted = await run({ ...env, AC_EVIDENCE_EXTERNAL_ISSUE_REPOS: list, __body: body });
+    assert.equal(unlisted.status, 1, `${list}: ${unlisted.out}`);
+    assert.match(unlisted.out, /example-org\/tracker#5: is in another repository/);
+  }
+  const mixed = await run({ ...env, __body: lineBody("Closes example-org/tracker#5\nCloses example-org/other#6", evidence) });
+  assert.equal(mixed.status, 1, mixed.out);
+  assert.match(mixed.out, /example-org\/other#6: is in another repository/);
+
+  // No Evidence line: neither a bare body nor a table is enough.
+  const bare = await run({ ...env, __body: lineBody("Closes example-org/tracker#5", "Verified by hand.") });
+  assert.equal(bare.status, 1, bare.out);
+  const tabled = await run({ ...env, __body: prBody("Closes example-org/tracker#5", table("| example-org/tracker#5 | AC1 | x | code | y |")) });
+  assert.equal(tabled.status, 1, tabled.out);
+  assert.match(tabled.out, /tracker#5: .*needs an "Evidence:/);
+
+  // A workflow change still cannot carry a closing keyword.
+  const workflow = await run({ ...env, __body: body, __files: [{ filename: ".github/workflows/ci.yml" }] });
+  assert.equal(workflow.status, 1, workflow.out);
+  assert.match(workflow.out, /must not carry closing keywords/);
+
+  // Listing the caller's own repository does not stop its issues being read.
+  const own = await run({ ...env, AC_EVIDENCE_EXTERNAL_ISSUE_REPOS: "example-org/app", __body: lineBody("Closes #999", evidence) });
+  assert.equal(own.status, 1, own.out);
+  assert.match(own.out, /#999: could not read the issue/);
+
+  const malformed = await run({ ...env, AC_EVIDENCE_EXTERNAL_ISSUE_REPOS: "example-org/*", __body: body });
+  assert.equal(malformed.status, 2, malformed.out);
+  assert.match(malformed.out, /AC_EVIDENCE_EXTERNAL_ISSUE_REPOS: entry 1 is not an owner\/repo name/);
 });
 
 // One evidence line is enough: a pull request that closes an issue passes with the table or with a line that starts

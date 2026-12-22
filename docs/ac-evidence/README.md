@@ -13,7 +13,8 @@ Provenance: ported from a private project's checker with its rules, messages and
 A pull request that closes an issue passes with one line of its own, outside an HTML comment, that
 starts `Evidence:` and carries text with a letter or digit after it, for example
 `Evidence: just check exit 0 on the head`. With such a line the table is not read, and the check fails
-only when a closed target is in another repository, is a pull request, or cannot be read.
+only when a closed target is in another repository the caller does not list (see
+"Issues in another repository"), is a pull request, or cannot be read.
 
 Without an `Evidence:` line, for each issue the pull request body closes, the checker reads that
 issue's `- [ ] ACn text` list and fails when:
@@ -108,6 +109,7 @@ jobs:
     # with:
     #   enforce-all-prs: false         # default; a private repo with no outside contributors sets true
     #   release-please-author: ''      # see below
+    #   external-issue-repos: example-org/tracker  # see "Issues in another repository"
     #   runs-on: ubuntu-latest         # a private m7kni caller passes a self-hosted label
 ```
 
@@ -134,6 +136,7 @@ with no log.
 | --- | --- | --- |
 | `enforce-all-prs` | `false` | Every pull request needs a Closes target with evidence, a `Refs #N` line, or `Task: none, <reason>`. `false` checks only pull requests that close an issue. |
 | `release-please-author` | empty | Login of the release-please account (for example `github-actions[bot]`). When release-please replaces an oversized release body with its one-sentence overflow notice, that body counts as `Task: none` only from this account on the `release-please--branches--main` branch. Empty never accepts it. |
+| `external-issue-repos` | empty | Other repositories whose issues a pull request here may close, as `owner/repo` names separated by spaces, commas or newlines. See "Issues in another repository". |
 | `runs-on` | `ubuntu-latest` | Runner label. |
 | `harden` | `false` | Deprecated, no effect: harden-runner is no longer run. Still accepted so callers that pass it keep starting. |
 | `node-version` | seeded in the fleet image | Node for the checker, installed only when no Node 22 or newer is on `PATH`. |
@@ -147,6 +150,27 @@ A release pull request carries its `Task: none` line through release-please's fo
 ```json
 "pull-request-footer": "Task: none, release-please release pull request"
 ```
+
+### Issues in another repository
+
+The job's token reads the caller's repository only, so a closing target in any other repository fails by
+default. List a repository in `external-issue-repos` to accept its issues:
+
+```yaml
+    with:
+      external-issue-repos: example-org/tracker
+```
+
+- The pull request needs an `Evidence:` line. The table form cannot be matched without reading the issue,
+  so a table alone fails for such a target.
+- The issue is not read, and the log says so. The check does not prove that it exists, is open or is an
+  issue and not a pull request. A reviewer checks the target.
+- Names are compared without regard to case. An entry that is not `owner/repo`, a wildcard included, fails
+  the check whenever the checker runs.
+- Every other rule still applies: an unlisted repository is refused, and a change to `.github/workflows/`
+  or `.github/actions/` must not carry a closing keyword. The caller's own issues are always read, even if
+  its name is in the list.
+- The caller's workflow file shows the list, so a public caller must not name a private repository.
 
 ### The check name
 
@@ -189,8 +213,8 @@ is `close`, `closes`, `closed`, `fix`, `fixes`, `fixed`, `resolve`, `resolves` o
 letter case, not glued to a preceding word, optionally followed by a colon. Spaces or tabs separate
 it from the issue, which is `#N`, `<owner>/<repo>#N` for any owner or the issue's
 `https://github.com/<owner>/<repo>/issues/N` address (`http` is read too). A number followed by a letter
-or digit is not a number. An issue in a repository other than the caller's is refused: close it from a
-pull request there.
+or digit is not a number. An issue in a repository other than the caller's is refused unless the caller lists
+that repository in `external-issue-repos`: close it from a pull request there.
 
 Each of these closes an issue:
 

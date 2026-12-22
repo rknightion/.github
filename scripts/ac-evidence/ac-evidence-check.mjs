@@ -2,7 +2,9 @@
 // that issue, and the evidence rows say what the issue says.
 //
 // One line in the pull request body that starts "Evidence:" and says what was run and what it showed is enough: the
-// closed targets must then be readable issues of this repository, and nothing more is matched. The longer form, still
+// closed targets must then be readable issues of this repository, and nothing more is matched. A closed target in
+// another repository the caller lists (AC_EVIDENCE_EXTERNAL_ISSUE_REPOS) is accepted with that line and is not read,
+// because the job's token cannot read it. The longer form, still
 // accepted, is a table under "Acceptance evidence" (issue, AC, AC text, evidence class, proof).
 // For each issue the body closes, this reads the issue's `- [ ] ACn text` list and fails when the rows do not
 // match it (count, number or exact text), when a proof cites a repository file the pull request head does not
@@ -32,6 +34,16 @@ const FILE_EXTENSIONS = /\.(?:go|ts|tsx|js|mjs|json|md|ya?ml|py|sql|sh|just|toml
 const stripComments = (text) => text.replace(/<!--[\s\S]*?-->/g, "");
 const normalize = (text) => text.replace(/\s+/g, " ").trim();
 const refOf = ({ repo, number }) => `${repo}#${number}`;
+const REPO_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+
+// The caller's external-issue-repos input: owner/repo names separated by spaces, commas or newlines. One malformed
+// entry fails the whole list, so a typo or a wildcard is reported instead of silently matching nothing.
+export function parseExternalIssueRepos(text) {
+  const names = (text ?? "").split(/[\s,]+/).filter((name) => name !== "");
+  const malformed = names.findIndex((name) => !REPO_NAME.test(name));
+  if (malformed !== -1) throw new Error(`entry ${malformed + 1} is not an owner/repo name`);
+  return names;
+}
 
 // Every GitHub closing keyword counts, not only "Closes": any of them closes the issue on merge, so any of them
 // owes evidence. A keyword inside an HTML comment closes nothing and is ignored.
@@ -316,8 +328,12 @@ export async function checkEvidence({
   getChangedFiles = async () => [],
   pull = {},
   releaseAuthor = "",
+  externalIssueRepos = [],
 }) {
   const errors = [];
+  // GitHub names are case-insensitive. The caller's own repository is always read, even when it is listed.
+  const sameRepo = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const isExternal = ({ repo }) => !sameRepo(repo, defaultRepo) && externalIssueRepos.some((name) => sameRepo(name, repo));
   const targets = parseClosesTargets(body, defaultRepo);
   if (targets.length === 0) {
     if (!enforceAll) return { applicable: false, errors, checked: [] };
@@ -362,12 +378,16 @@ export async function checkEvidence({
     errors.push(`this pull request closes ${targets.length} issues; the check reads at most ${MAX_TARGETS}`);
     return { applicable: true, errors, checked: [] };
   }
-  // One Evidence line is enough. Each closed target must still be a readable issue of this repository, and no row is
-  // matched against its criteria, so the table is not read.
+  // One Evidence line is enough. Each closed target must still be a readable issue of this repository, or be in a
+  // listed external repository, and no row is matched against its criteria, so the table is not read.
   if (parseEvidenceLine(body)) {
     const checked = [];
     for (const target of targets) {
       const ref = refOf(target);
+      if (isExternal(target)) {
+        checked.push({ repo: target.repo, number: target.number, evidenceLine: true, notRead: true });
+        continue;
+      }
       try {
         const issue = await getIssue(target);
         if (issue.pull_request) errors.push(`${ref} is a pull request, not an issue`);
@@ -421,6 +441,10 @@ export async function checkEvidence({
 
   const checked = [];
   for (const [ref, target] of closed) {
+    if (isExternal(target)) {
+      errors.push(`${ref}: is in a listed external repository, which this job cannot read to match the table, so it needs an "Evidence: <command and result>" line`);
+      continue;
+    }
     let issue;
     try {
       issue = await getIssue(target);
@@ -486,7 +510,13 @@ async function main(env) {
   if (!token) return usage("GH_TOKEN is not set");
   if (!/^[1-9][0-9]*$/.test(pr ?? "")) return usage("PR_NUMBER must be the pull request number");
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) return usage("PR_HEAD_SHA must be the 40 character head commit");
-  if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo ?? "")) return usage("GITHUB_REPOSITORY must be owner/name");
+  if (!REPO_NAME.test(repo ?? "")) return usage("GITHUB_REPOSITORY must be owner/name");
+  let externalIssueRepos;
+  try {
+    externalIssueRepos = parseExternalIssueRepos(env.AC_EVIDENCE_EXTERNAL_ISSUE_REPOS);
+  } catch (error) {
+    return usage(`AC_EVIDENCE_EXTERNAL_ISSUE_REPOS: ${error.message}`);
+  }
   const base = (env.GITHUB_API_URL || "https://api.github.com").replace(/\/+$/, "");
   // The pull request tree: the workflow checks it out into its own directory beside the checker's and names it in
   // AC_EVIDENCE_TREE. Without it (a local run), the workspace or the current directory.
@@ -510,6 +540,7 @@ async function main(env) {
     enforceAll: mode === "true",
     pull,
     releaseAuthor: env.AC_EVIDENCE_RELEASE_AUTHOR ?? "",
+    externalIssueRepos,
     getChangedFiles: async () => {
       if (!Number.isInteger(changedFilesCount) || changedFilesCount < 0) {
         throw new Error("pull request changed_files count is missing or invalid");
@@ -562,7 +593,8 @@ async function main(env) {
     console.log("Acceptance evidence not owed: this pull request references an issue without closing it (Refs).");
   } else {
     for (const c of result.checked) {
-      console.log(c.evidenceLine ? `${c.repo}#${c.number}: closed with an Evidence line.` : `${c.repo}#${c.number}: ${c.criteria} acceptance criteria, each with one row of evidence.`);
+      if (c.notRead) console.log(`${c.repo}#${c.number}: closed with an Evidence line. The issue was not read: it is in a listed external repository.`);
+      else console.log(c.evidenceLine ? `${c.repo}#${c.number}: closed with an Evidence line.` : `${c.repo}#${c.number}: ${c.criteria} acceptance criteria, each with one row of evidence.`);
     }
   }
   return 0;
