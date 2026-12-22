@@ -1,5 +1,6 @@
 """Execute the composite Grafana token minter against isolated fixtures."""
 
+import base64
 import json
 import os
 import stat
@@ -208,6 +209,41 @@ class GrafanaMinterTests(unittest.TestCase):
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(exports(content), {"GRAFANA_CANARY_TOKEN": GRAFANA_TOKEN_MARKER})
+
+    def test_telemetry_exports_the_endpoint_and_a_masked_header(self):
+        creds = {
+            "token": GRAFANA_TOKEN_MARKER,
+            "otlp_url": "https://otlp.invalid/otlp",
+            "otlp_username": "1001",
+            "loki_username": "1002",
+        }
+        result, _calls, _remaining, content, _outputs, _td, _mode = self.execute(
+            creds, BAO_GRAFANA_TELEMETRY="true"
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        basic = base64.b64encode(f"1001:{GRAFANA_TOKEN_MARKER}".encode()).decode()
+        self.assertEqual(
+            exports(content),
+            {
+                "GRAFANA_TOKEN": GRAFANA_TOKEN_MARKER,
+                "GRAFANA_OTLP_ENDPOINT": "https://otlp.invalid/otlp",
+                "GRAFANA_OTLP_HEADERS": f"Authorization=Basic {basic}",
+                "GRAFANA_OTLP_USER": "1001",
+                "GRAFANA_LOKI_USER": "1002",
+            },
+        )
+        self.assertIn(f"::add-mask::Authorization=Basic {basic}\n", result.stdout)
+        self.assertIn(f"::add-mask::{basic}\n", result.stdout)
+
+        for missing in ("otlp_url", "otlp_username", "loki_username"):
+            with self.subTest(missing=missing):
+                partial = {k: v for k, v in creds.items() if k != missing}
+                result, _calls, _remaining, content, _outputs, _td, _mode = self.execute(
+                    partial, BAO_GRAFANA_TELEMETRY="true"
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(content, "")
+                self.assertNotIn(GRAFANA_TOKEN_MARKER, result.stdout + result.stderr)
 
     def test_rejects_unsafe_env_names_and_responses_without_a_token(self):
         names = ("", "lower", "A=B", "A\nB", "NODE_OPTIONS", "GITHUB_TOKEN", "RUNNER_TEMP")
