@@ -144,13 +144,16 @@ Add the badge to the repo README:
 | `setup-uv` | Install pinned uv with a lockfile-keyed cache. See the [shared Python standard](docs/python-standard.md) for opt-in vending and the consumer gate. |
 | `broker-token` | Mint a short-lived, permission-scoped GitHub App installation token from the OpenBao broker. |
 | `bao-secret` | Read a KV v2 secret from OpenBao into masked env vars. |
+| `bao-grafana` | Lease a short-lived Grafana token from OpenBao into a masked env var, for one job. |
+| `bao-cloudflare` | Lease short-lived Cloudflare credentials from OpenBao into masked env vars, for one job. |
+| `bao-revoke` | Revoke the OpenBao session of `bao-grafana` or `bao-cloudflare`, which deletes its leased credentials. |
 | `next-rc-tag` | Compute the next `vX.Y.Z-rc.N` tag for a pending release-please version. |
 
 ### OpenBao secret reader
 
 The `bao-secret` resolver logs a generic routing result. It masks the bare hostname of a plain
 `https://host` address, and the address it resolves, before it writes `BAO_RESOLVE` to the job
-environment. `broker-token` and `bao-cloudflare` do the same.
+environment. `broker-token`, `bao-cloudflare` and `bao-grafana` do the same.
 
 Those masks come too late for the inputs. The GitHub runner can show action inputs and environment
 values before the action's shell starts, defaults included, so mask private values in the
@@ -165,6 +168,28 @@ visible logs.
 same KV v2 directory as its normal read for synthetic data only. The action checks one refusal,
 then requires the normal read to succeed with the same session. The trusted endpoint must
 forward authentication on both routes. The session is never a caller output.
+
+### Grafana token for one job
+
+`bao-grafana` leases a token from an OpenBao
+[Grafana secrets engine](https://github.com/rknightion/openbao-plugin-secrets-grafana). The token
+is deleted when the OpenBao session ends, so the login role needs `token_num_uses=0` and a
+`token_ttl` at least as long as the job. Always finish with `bao-revoke`:
+
+```yaml
+      - uses: rknightion/.github/.github/actions/bao-grafana@<release-sha> # vX.Y.Z
+        with:
+          role: grafana-example
+          grafana-role: ci-example
+          bao-addr: ${{ secrets.BAO_ADDR }}
+          tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
+          tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
+      - run: gcx resources push -p dashboards # reads GRAFANA_TOKEN
+      - if: always()
+        uses: rknightion/.github/.github/actions/bao-revoke@<release-sha> # vX.Y.Z
+        with:
+          token-file: ${{ runner.temp }}/bao-grafana-token
+```
 
 ## CodeQL policy
 

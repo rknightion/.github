@@ -1,0 +1,164 @@
+name: Mint a short-lived Grafana token from OpenBao
+description: >-
+  Authenticate to OpenBao via GitHub OIDC, lease a Grafana token into a masked
+  environment variable, and stash the OpenBao client token in a private runner
+  temp file for bao-revoke.
+
+# The lease ends with the OpenBao token, so finish the job with an if: always()
+# bao-revoke step that names the same token-file: it deletes the Grafana token.
+#
+# The caller MUST set `permissions: id-token: write`.
+
+inputs:
+  role:
+    description: >-
+      auth/gha JWT role to log in as. Must have token_num_uses=0 so OpenBao
+      does not revoke the token and its Grafana lease mid-job, and a
+      token_ttl at least as long as the job.
+    required: true
+  grafana-role:
+    description: >-
+      Grafana secrets engine role name under <mount>/creds/<grafana-role>.
+    required: true
+  mount:
+    description: Grafana secrets engine mount point.
+    required: false
+    default: grafana
+  env-name:
+    description: Name of the environment variable that receives the token.
+    required: false
+    default: GRAFANA_TOKEN
+  bao-addr:
+    description: >-
+      OpenBao HTTPS address (tailnet-only, e.g. https://openbao.example.com).
+      Pass it from a secret, so that the job log masks it.
+    required: true
+  tailscale-client-id:
+    description: >-
+      Tailscale federated identity client ID (an identifier, not a secret).
+      Not required when join-tailnet is false.
+    required: false
+    default: ""
+  tailscale-audience:
+    description: >-
+      Tailscale federated identity audience (an identifier, not a secret).
+      Not required when join-tailnet is false.
+    required: false
+    default: ""
+  resolve-via:
+    description: >-
+      Hostname to resolve in order to reach OpenBao when NOT joining the tailnet.
+      Ignored when join-tailnet is true.
+    required: false
+    default: ""
+  join-tailnet:
+    description: >-
+      Whether to join the tailnet. Set to 'false' on self-hosted runners that
+      are already on the tailnet. A job that an earlier step (such as
+      broker-token) has joined is not joined again.
+    required: false
+    default: "true"
+  token-file:
+    description: >-
+      Path inside runner.temp where the OpenBao client token is stored (mode
+      0600, out of GITHUB_ENV) so bao-revoke can revoke it at job exit.
+    required: false
+    default: ${{ runner.temp }}/bao-grafana-token
+
+outputs:
+  token-name:
+    description: >-
+      Non-secret Grafana token name leased for this job, useful for audit
+      correlation.
+    value: ${{ steps.mint.outputs.token-name }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check for an earlier tailnet join
+      id: tailnet
+      if: inputs.join-tailnet == 'true'
+      shell: bash
+      run: |
+        set +x
+        set -euo pipefail
+        if tailscale ip -4 openbao >/dev/null 2>&1; then
+          echo 'joined=true' >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Join the tailnet
+      if: inputs.join-tailnet == 'true' && steps.tailnet.outputs.joined != 'true'
+      uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4.4.0
+      with:
+        oauth-client-id: ${{ inputs.tailscale-client-id }}
+        audience: ${{ inputs.tailscale-audience }}
+        tags: tag:gha
+        args: --accept-dns=false
+
+    - name: Work out how to reach OpenBao
+      shell: bash
+      env:
+        BAO_ADDR: ${{ inputs.bao-addr }}
+        JOIN_TAILNET: ${{ inputs.join-tailnet }}
+        RESOLVE_VIA: ${{ inputs.resolve-via }}
+      run: |
+        set +x
+        set -euo pipefail
+        common="$(dirname "${GITHUB_ACTION_PATH:?}")/_bao-common"
+        # shellcheck source=../_bao-common/bao-lib.sh
+        source "${common}/bao-lib.sh"
+        bao_resolve_route
+
+    - name: Mint a Grafana token
+      id: mint
+      shell: bash
+      env:
+        BAO_ADDR: ${{ inputs.bao-addr }}
+        BAO_ROLE: ${{ inputs.role }}
+        GRAFANA_MOUNT: ${{ inputs.mount }}
+        GRAFANA_ROLE: ${{ inputs.grafana-role }}
+        BAO_EXPORT_NAME: ${{ inputs.env-name }}
+        TOKEN_FILE: ${{ inputs.token-file }}
+      run: |
+        set +x
+        set -euo pipefail
+        set -f
+        common="$(dirname "${GITHUB_ACTION_PATH:?}")/_bao-common"
+        helpers="${common}/helpers.py"
+        # shellcheck source=../_bao-common/bao-lib.sh
+        source "${common}/bao-lib.sh"
+
+        LC_ALL=C
+        if ! [[ "$BAO_ADDR" =~ ^https://[A-Za-z0-9.-]+$ &&
+                "$BAO_ROLE" =~ ^[A-Za-z0-9_.-]+$ &&
+                "$GRAFANA_MOUNT" =~ ^[A-Za-z0-9_-]+$ &&
+                "$GRAFANA_ROLE" =~ ^[A-Za-z0-9_-]+$ ]]; then
+          echo '::error::invalid OpenBao or Grafana role inputs'
+          exit 1
+        fi
+        if ! TOKEN_FILE=$(python3 "$helpers" validate-token-path "$TOKEN_FILE" 2>/dev/null); then
+          echo '::error::token-file must be a regular non-symlink path inside RUNNER_TEMP'
+          exit 1
+        fi
+
+        umask 077
+        tmp=$(mktemp -d)
+        trap 'rm -rf -- "$tmp"' EXIT
+        trap 'exit 129' HUP
+        trap 'exit 130' INT
+        trap 'exit 143' TERM
+        export BAO_SUMMARY="$tmp/summary"
+        export BAO_GRAFANA_FILE="$tmp/grafana.json"
+        export BAO_ENV_EXPORTS="$tmp/environment"
+        export BAO_GRAFANA_OUTPUT="$tmp/outputs"
+
+        bao_oidc_login "$tmp" "$helpers" "$TOKEN_FILE"
+
+        # shellcheck disable=SC2086
+        bao_req "$BAO_GRAFANA_FILE" "the Grafana token mint" ${BAO_RESOLVE:-} \
+          --config "$tmp/session.curl" \
+          "${BAO_ADDR}/v1/${GRAFANA_MOUNT}/creds/${GRAFANA_ROLE}"
+        rm -f -- "$tmp/session.curl"
+
+        python3 "$helpers" export-grafana > "$tmp/masks"
+        bao_emit_vetted_exports "$tmp/masks" "$BAO_ENV_EXPORTS" "$BAO_GRAFANA_OUTPUT" "$BAO_SUMMARY"

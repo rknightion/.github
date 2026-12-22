@@ -77,8 +77,8 @@ def split_masks(result):
 
 
 class PinningTest(unittest.TestCase):
-    ACTIONS = ("broker-token", "bao-secret", "bao-cloudflare")
-    QUIET_ACTIONS = ("bao-secret", "bao-cloudflare")
+    ACTIONS = ("broker-token", "bao-secret", "bao-cloudflare", "bao-grafana")
+    QUIET_ACTIONS = ("bao-secret", "bao-cloudflare", "bao-grafana")
 
     def pin(self, action, stub, via=VIA, *, addr=f"https://{HOST}", env_file_writable=True):
         script = step_script(action, PIN_STEP)

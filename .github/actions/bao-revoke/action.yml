@@ -1,14 +1,15 @@
 name: Revoke an OpenBao session token
 description: >-
-  Revoke the OpenBao client token saved by bao-cloudflare so its leased
-  Cloudflare API token (and derived R2 credentials) is deleted immediately at
-  job exit, and remove the temporary token file.
+  Revoke the OpenBao client token saved by bao-cloudflare or bao-grafana so its
+  leased credentials are deleted immediately at job exit, and remove the
+  temporary token file.
 
 inputs:
   token-file:
     description: >-
-      Path inside runner.temp written by bao-cloudflare. If absent, the action
-      exits 0 so it does not mask an earlier failure.
+      Path inside runner.temp written by bao-cloudflare or bao-grafana (their
+      defaults differ: pass bao-grafana-token for bao-grafana). If absent, the
+      action exits 0 so it does not mask an earlier failure.
     required: false
     default: ${{ runner.temp }}/bao-cf-token
 

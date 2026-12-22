@@ -26,6 +26,14 @@ def _is_printable_ascii_token(value: object) -> bool:
     return isinstance(value, str) and bool(value) and all(32 < ord(ch) <= 126 for ch in value)
 
 
+def _exportable_name(name: str) -> bool:
+    return (
+        _KEY_RE.fullmatch(name) is not None
+        and not name.startswith(("GITHUB_", "RUNNER_", "ACTIONS_"))
+        and name != "NODE_OPTIONS"
+    )
+
+
 def _escape_mask(line: str) -> str:
     return line.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
@@ -208,12 +216,7 @@ def _cmd_export_kv(args: list[str]) -> None:
     seen: set[str] = set()
     for key, val in data.items():
         name = key.upper().replace("-", "_")
-        if (
-            not _KEY_RE.fullmatch(name)
-            or name.startswith(("GITHUB_", "RUNNER_", "ACTIONS_"))
-            or name == "NODE_OPTIONS"
-            or name in seen
-        ):
+        if not _exportable_name(name) or name in seen:
             raise SystemExit("secret reader received invalid environment keys")
         seen.add(name)
         exports.append((name, str(val)))
@@ -288,6 +291,38 @@ def _cmd_export_cloudflare(args: list[str]) -> None:
         summary.write(f"minted Cloudflare credentials{suffix}: {' '.join(names)}\n")
 
 
+def _cmd_export_grafana(args: list[str]) -> None:
+    if args:
+        raise ValueError("unexpected arguments")
+    env_name = os.environ.get("BAO_EXPORT_NAME", "")
+    if not _exportable_name(env_name):
+        raise SystemExit("Grafana token minter received an invalid env-name")
+    try:
+        with open(os.environ["BAO_GRAFANA_FILE"], encoding="utf-8") as response:
+            data = json.load(response)["data"]
+        if not isinstance(data, dict):
+            raise TypeError()
+    except _PARSE_ERRORS:
+        raise SystemExit("Grafana token minter received an invalid response") from None
+
+    token = data.get("token")
+    if not _is_printable_ascii_token(token):
+        raise SystemExit("Grafana token minter response missing token")
+    token_name = data.get("token_name", "")
+    if token_name and (not isinstance(token_name, str) or not _TOKEN_NAME_RE.fullmatch(token_name)):
+        raise SystemExit("Grafana token minter received invalid token_name")
+
+    with open(os.environ["BAO_ENV_EXPORTS"], "w", encoding="utf-8") as env:
+        _emit_masks(token)
+        _write_env_export(env, env_name, token)
+    with open(os.environ["BAO_GRAFANA_OUTPUT"], "w", encoding="utf-8") as out:
+        if token_name:
+            out.write(f"token-name={token_name}\n")
+    with open(os.environ["BAO_SUMMARY"], "w", encoding="utf-8") as summary:
+        suffix = f" ({token_name})" if token_name else ""
+        summary.write(f"leased a Grafana token{suffix}: {env_name}\n")
+
+
 def main(argv: list[str]) -> None:
     if len(argv) < 2:
         raise SystemExit("missing helper subcommand")
@@ -301,6 +336,7 @@ def main(argv: list[str]) -> None:
         "revoke-session-config": _cmd_revoke_session_config,
         "export-kv": _cmd_export_kv,
         "export-cloudflare": _cmd_export_cloudflare,
+        "export-grafana": _cmd_export_grafana,
     }
     handler = handlers.get(cmd)
     if handler is None:
