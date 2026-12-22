@@ -220,6 +220,7 @@ class DocsCheckTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
 
     def test_link_faults_fail(self):
+        self.write("docs/assets/x.png", "")
         faults = {
             "docs/install.md:11: error: dead link: gone.md": "[x](gone.md)",
             "link to a missing heading: settings.md#default": "[x](settings.md#default)",
@@ -229,6 +230,8 @@ class DocsCheckTests(unittest.TestCase):
             "link leaves docs/": "[x](../README.md)",
             "dead link: gone.png": "![x](gone.png)",
             "dead link: other.md": '<a href="other.md">x</a>',
+            # The site rewrites raw HTML links from the source file, so this one ends outside it.
+            "dead link: ../assets/x.png": '<img src="../assets/x.png">',
             "link reference [gone] has no definition": "[x][gone]",
             "dead link: gone-too.md": "[x][here]\n\n[here]: gone-too.md",
         }
@@ -238,6 +241,7 @@ class DocsCheckTests(unittest.TestCase):
                 self.assert_fails(message)
 
     def test_links_that_work_on_the_site_pass(self):
+        self.write("docs/assets/x.png", "")
         links = [
             "[x](https://example.com/gone.md)",
             "[x](mailto:someone@example.com)",
@@ -246,6 +250,9 @@ class DocsCheckTests(unittest.TestCase):
             "[x][here]\n\n[here]: settings.md#settings",
             "![x](assets/social-card.png)",
             '<a href="/example/anything/">x</a>',
+            '<a href="settings.md#settings">x</a>',
+            '<a href="settings/">x</a>',
+            '<img src="assets/x.png">',
             "[x](#install_1)\n\n## Install\n\n",
             "[x](#mine)\n\n## Something else {#mine}\n\n",
             "[x](#log_level-setting)\n\n## `log_level` *setting*\n\n",
