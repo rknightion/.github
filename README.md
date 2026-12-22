@@ -150,6 +150,7 @@ Add the badge to the repo README:
 | `bao-cloudflare` | Lease short-lived Cloudflare credentials from OpenBao into masked env vars, for one job. |
 | `bao-revoke` | Revoke the OpenBao session of `bao-grafana` or `bao-cloudflare`, which deletes its leased credentials. |
 | `next-rc-tag` | Compute the next `vX.Y.Z-rc.N` tag for a pending release-please version. |
+| `docs-check` | Check `docs/` in a pull request: page kinds, links and headings, and optionally that settings pages match the code. See [docs-check](docs/docs-check/README.md). |
 
 ### OpenBao secret reader
 
