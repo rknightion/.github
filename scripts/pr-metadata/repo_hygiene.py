@@ -199,7 +199,7 @@ def _check_mocks(path: str, source: str, added: dict[int, str]) -> list[str]:
         return []
     try:
         tree = ast.parse(source)
-    except SyntaxError, ValueError:
+    except (SyntaxError, ValueError):
         # The runner's Python may be older than the caller's. Only fail when the
         # change itself appears to add a mock that cannot be inspected.
         return [
