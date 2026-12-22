@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.60.0](https://github.com/rknightion/.github/compare/v1.59.0...v1.60.0) (2026-12-22)
+
+
+### Features
+
+* **vend:** accept a skill-level LICENSE and pin dzhng/skills 2902c019 ([#748](https://github.com/rknightion/.github/issues/748)) ([6972eca](https://github.com/rknightion/.github/commit/6972eca5d2a94d995ebe3a5a73f519242567eff5))
+
+
+### Bug Fixes
+
+* **actions:** keep -mod=readonly in setup-go and close the auto-rc tag race ([#750](https://github.com/rknightion/.github/issues/750)) ([97176bb](https://github.com/rknightion/.github/commit/97176bb5422ba1299b557698aa87c257df6acf8a))
+* **container-publish:** rerun RUN layers once a day so OS package fixes arrive ([#752](https://github.com/rknightion/.github/issues/752)) ([5e6df6b](https://github.com/rknightion/.github/commit/5e6df6bd3f2804f4e81ab386c8773bd075534705))
+
 ## [1.59.0](https://github.com/rknightion/.github/compare/v1.58.0...v1.59.0) (2026-12-22)
 
 
