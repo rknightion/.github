@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -14,7 +15,9 @@ from pathlib import Path
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import check_skills
 import resync
+import upstream_report
 
 GIT_ENV = {
     **{k: v for k, v in os.environ.items() if not k.startswith("GIT_")},
@@ -587,6 +590,113 @@ class TestResync(ResyncCase):
         for guide in ("CONTRIBUTING.md", "AGENTS-block.md", "docs-style.md"):
             (self.root / guide).write_text("A plain guide.\n")
         self.assertEqual(check_skills.run(self.root), [])
+
+
+class TestAdapted(ResyncCase):
+    OLD = "# Skill\n\nalpha\n\nbeta\n\ngamma\n\ndelta\n"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.write_up("skills/eng/adapt/SKILL.md", self.OLD)
+        self.old = self.commit("adapt v1")
+        self.base = self.root / "upstream-base/adapt/SKILL.md.base"
+        self.ours = self.root / "skills/adapt/SKILL.md"
+        for path, text in (
+            (self.base, self.OLD),
+            (self.ours, self.OLD.replace("alpha", "our alpha")),
+        ):
+            path.parent.mkdir(parents=True)
+            path.write_text(text)
+        lock = self.lock()
+        lock["adapted"] = {
+            "adapt": {
+                "source": "ex/skills",
+                "path": "skills/eng/adapt",
+                "sha": self.old,
+                "files": {"SKILL.md": {"sha256": hashlib.sha256(self.OLD.encode()).hexdigest()}},
+            }
+        }
+        (self.root / "upstream.lock.json").write_text(json.dumps(lock))
+
+    def upstream(self, old: str, new: str) -> str:
+        self.write_up("skills/eng/adapt/SKILL.md", self.OLD.replace(old, new))
+        return self.commit(f"upstream {new}")
+
+    def snapshot(self) -> dict[str, bytes]:
+        return {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
+
+    def test_a_clean_merge_takes_upstream_and_keeps_our_edit(self) -> None:
+        sha = self.upstream("delta", "new delta")
+        rc, out, err = self.run_resync("--sha", sha)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("adapt: merged (adapted)", out)
+        self.assertEqual(
+            self.ours.read_text(),
+            self.OLD.replace("alpha", "our alpha").replace("delta", "new delta"),
+        )
+        self.assertEqual(self.base.read_text(), self.OLD.replace("delta", "new delta"))
+        self.assertEqual(self.lock()["adapted"]["adapt"]["sha"], sha)
+        found: list[str] = []
+        check_skills.adapted_rules(self.root, self.lock(), found)
+        self.assertEqual(found, [])
+
+    def test_a_relative_root_merges_too(self) -> None:
+        sha = self.upstream("delta", "new delta")
+        with contextlib.chdir(self.root.parent):
+            rc, _, err = self.run_resync("--root", self.root.name, "--sha", sha)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("our alpha", self.ours.read_text())
+        self.assertIn("new delta", self.ours.read_text())
+
+    def test_an_edited_base_is_refused_and_keeps_our_edit(self) -> None:
+        self.base.write_text(self.ours.read_text())
+        sha = self.upstream("delta", "new delta")
+        before = self.snapshot()
+        for extra in ((), ("--resolved", "adapt")):
+            rc, _, err = self.run_resync("--sha", sha, *extra)
+            self.assertEqual(rc, 1, err)
+            self.assertIn("not upstream's text at the locked commit", err)
+            self.assertEqual(self.snapshot(), before)
+
+    def test_a_conflict_writes_nothing_and_names_the_way_out(self) -> None:
+        sha = self.upstream("alpha", "their alpha")
+        before = self.snapshot()
+        rc, _, err = self.run_resync("--sha", sha)
+        self.assertEqual(rc, 1, err)
+        for needle in (
+            "merge conflict",
+            str(self.ours),
+            "our alpha",
+            "their alpha",
+            "--resolved adapt",
+        ):
+            self.assertIn(needle, err)
+        self.assertEqual(self.snapshot(), before)
+
+        self.ours.write_text("hand merged\n")
+        rc, _, err = self.run_resync("--sha", sha, "--resolved", "adapt")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.ours.read_text(), "hand merged\n")
+        self.assertEqual(self.base.read_text(), self.OLD.replace("alpha", "their alpha"))
+        self.assertEqual(self.lock()["adapted"]["adapt"]["sha"], sha)
+
+    def test_report_names_the_skill_and_newer_commits(self) -> None:
+        sha = self.upstream("delta", "new delta")
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(out):
+            self.assertEqual(upstream_report.main(["--root", str(self.root)]), 0)
+        self.assertIn("adapt: 1 newer upstream commit(s)", out.getvalue())
+        self.assertIn(f"{sha[:12]} ", out.getvalue())
+        self.assertIn("upstream new delta", out.getvalue())
+
+    def test_report_does_not_fail_when_upstream_is_unreadable(self) -> None:
+        lock = self.lock()
+        lock["sources"]["ex/skills"]["url"] = "/nonexistent/upstream"
+        (self.root / "upstream.lock.json").write_text(json.dumps(lock))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(upstream_report.main(["--root", str(self.root)]), 0)
+        self.assertIn("adapt: could not check ex/skills", out.getvalue())
 
 
 if __name__ == "__main__":

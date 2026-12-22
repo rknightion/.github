@@ -13,6 +13,12 @@ checkout filter can pull in anything but the committed bytes, and no upstream co
 reachable from the source's default branch. Vended copies are staged and swapped in only after every
 skill has been read and checked.
 
+A skill under the lock's `"adapted"` key is one we have changed. It records the upstream commit it
+was last compared with, and `<root>/upstream-base/<name>/` keeps upstream's text at that commit.
+Resyncing its source merges three ways (that base, upstream at SHA, our copy), so our edits stay.
+A conflict refuses the whole run; `--resolved NAME` then records that our copy, edited by hand,
+already holds what we want from SHA.
+
 Prints one line per skill (`unchanged`, `changed`, `added`). Exit 0 on success, 1 when it refuses
 (a missing upstream path, a symlink or submodule, an unreachable SHA, an unsafe path) and writes
 nothing, 2 on a usage error.
@@ -31,6 +37,8 @@ import tempfile
 from pathlib import Path
 
 LOCK_NAME = "upstream.lock.json"
+# Upstream's own text of each adapted skill, the base of the next merge. Never sent to consumers.
+BASE_DIR = "upstream-base"
 DEFAULT_ROOT = Path(__file__).resolve().parent.parent.parent / "vended"
 DEFAULT_SOURCE = "dzhng/skills"
 REGULAR = ("100644", "100755")
@@ -252,8 +260,122 @@ def stage_skill(dest: Path, files: dict[str, tuple[str, bytes]], license_bytes: 
     (dest / "LICENSE").chmod(0o644)
 
 
+def base_path(root: Path, name: str, rel: str) -> Path:
+    # The suffix keeps agent tools from reading a kept SKILL.md as a second skill.
+    return root / BASE_DIR / safe_name(name) / f"{safe_rel(rel)}.base"
+
+
+def adapted_entries(lock: dict, lock_path: Path) -> dict[str, dict]:
+    adapted = lock.get("adapted", {})
+    if not isinstance(adapted, dict) or not all(
+        isinstance(e, dict)
+        and all(isinstance(e.get(k), str) for k in ("source", "path", "sha"))
+        and re.fullmatch(r"[0-9a-f]{40}", e["sha"])
+        and isinstance(e.get("files"), dict)
+        and e["files"]
+        and all(isinstance(f, dict) for f in e["files"].values())
+        for e in adapted.values()
+    ):
+        raise Refused(f"{lock_path}: every adapted skill needs source, path, sha and files")
+    return adapted
+
+
+def merge_file(ours: Path, base: Path, theirs: bytes, scratch: Path) -> tuple[bytes, int]:
+    """`git merge-file`: the merged text and the number of conflicts in it."""
+    scratch.mkdir(parents=True, exist_ok=True)
+    incoming = scratch / "theirs"
+    incoming.write_bytes(theirs)
+    labels = ("-L", "ours", "-L", "old upstream", "-L", "new upstream")
+    # git runs in the scratch directory, where a relative --root would not resolve.
+    paths = (ours.resolve(), base.resolve(), incoming)
+    done = subprocess.run(
+        ["git", "merge-file", "-p", "--diff3", *labels, *paths],
+        cwd=scratch,
+        env={**GIT_ENV, "HOME": str(scratch)},
+        check=False,
+        capture_output=True,
+    )
+    if not 0 <= done.returncode < 128:
+        err = done.stderr.decode("utf-8", "replace").strip()
+        raise Refused(f"{ours}: git merge-file failed: {err}")
+    return done.stdout, done.returncode
+
+
+def conflict_hunks(merged: bytes) -> str:
+    out: list[str] = []
+    inside = False
+    for line in merged.decode("utf-8", "replace").splitlines():
+        inside = inside or line == "<<<<<<< ours"
+        if inside:
+            out.append(line)
+        inside = inside and line != ">>>>>>> new upstream"
+    return "\n".join(out)
+
+
+def merge_adapted(
+    root: Path,
+    adapted: dict[str, dict],
+    source: str,
+    sha: str,
+    repo: Path,
+    scratch: Path,
+    resolved: set[str] | frozenset[str],
+) -> tuple[dict[Path, bytes], list[str]]:
+    """What to write for this source's adapted skills, and a report line each. Writes nothing."""
+    writes: dict[Path, bytes] = {}
+    report: list[str] = []
+    conflicts: list[str] = []
+    mine = {n: e for n, e in sorted(adapted.items()) if e["source"] == source}
+    if unknown := sorted(resolved - set(mine)):
+        raise Refused(f"--resolved {unknown[0]}: not an adapted skill of {source}")
+    for name, entry in mine.items():
+        state = "unchanged"
+        for rel, spec in sorted(entry["files"].items()):
+            ours = root / "skills" / safe_name(name) / safe_rel(rel)
+            base = base_path(root, name, rel)
+            for f in (ours, base):
+                if f.is_symlink() or not f.is_file() or root.resolve() not in f.resolve().parents:
+                    raise Refused(f"{f}: not a regular file inside {root}")
+            # An edited base would merge our own changes away, then be re-hashed as sound.
+            if hashlib.sha256(base.read_bytes()).hexdigest() != spec.get("sha256"):
+                raise Refused(f"{base}: not upstream's text at the locked commit; restore it")
+            theirs = read_file(repo, sha, f"{safe_rel(entry['path'])}/{rel}")
+            if theirs == base.read_bytes():
+                continue
+            if name in resolved:
+                state = "upstream taken as resolved; our copy kept"
+            else:
+                merged, count = merge_file(ours, base, theirs, scratch / name)
+                if count:
+                    conflicts.append(f"{ours}:\n{conflict_hunks(merged)}")
+                    continue
+                state = "merged"
+                writes[ours] = merged
+            writes[base] = theirs
+            spec["sha256"] = hashlib.sha256(theirs).hexdigest()
+        entry["sha"] = sha
+        report.append(f"{name}: {state} (adapted)")
+    if conflicts:
+        names = " ".join(
+            f"--resolved {n}" for n in mine if any(f"/skills/{n}/" in c for c in conflicts)
+        )
+        raise Refused(
+            "merge conflict between our edits and upstream; nothing was written.\n"
+            + "\n".join(conflicts)
+            + "\nEdit our copy to hold what you want from upstream, then rerun with "
+            + f"--source {source} {names}"
+        )
+    return writes, report
+
+
 def resync(
-    root: Path, source: str, sha: str, url: str | None, adds: dict[str, str], dry_run: bool
+    root: Path,
+    source: str,
+    sha: str,
+    url: str | None,
+    adds: dict[str, str],
+    dry_run: bool,
+    resolved: set[str] | frozenset[str] = frozenset(),
 ) -> list[str]:
     lock_path = root / LOCK_NAME
     try:
@@ -289,6 +411,7 @@ def resync(
             f"{lock_path}: sources and skills must be objects; every skill needs "
             "source, path, vend and files"
         )
+    adapted = adapted_entries(lock, lock_path)
     # A directory is ours to replace or remove only while it still matches what the lock pinned.
     old_license = (sources.get(source) or {}).get("license_sha256")
     ours = {
@@ -323,6 +446,10 @@ def resync(
             for name, entry in sorted(skills.items())
             if entry["source"] == source
         }
+        writes, merged_report = merge_adapted(
+            root, adapted, source, sha, repo, Path(tmp) / "merge", resolved
+        )
+        report.extend(merged_report)
         # Everything is read and checked. Stage the vended copies, then swap them in.
         staging = Path(tmp) / "stage"
         for name, files in trees.items():
@@ -343,7 +470,13 @@ def resync(
             elif not entry["vend"] and name in ours:
                 report[-1] += "; its vended copy is removed"
         src_entry["sha"] = sha
-        src_entry["license_sha256"] = hashlib.sha256(license_bytes).hexdigest()
+        license_sha256 = hashlib.sha256(license_bytes).hexdigest()
+        # An adapted skill keeps its own LICENSE file, so a new upstream one needs a person.
+        if merged_report and src_entry.get("license_sha256") not in (None, license_sha256):
+            report.append(
+                f"{source}: the upstream LICENSE changed; check the adapted skills' copies"
+            )
+        src_entry["license_sha256"] = license_sha256
         if not dry_run:
             if (root / "skills").is_symlink():
                 raise Refused(f"{root / 'skills'}: a symlink, not the skills directory")
@@ -361,6 +494,8 @@ def resync(
                     shutil.rmtree(dest)
                 if skills[name]["vend"]:
                     shutil.move(str(staging / name), str(dest))
+            for path, data in writes.items():
+                path.write_bytes(data)
             lock_path.write_text(
                 json.dumps(lock, indent=2, sort_keys=True) + "\n", encoding="utf-8"
             )
@@ -379,6 +514,13 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         metavar="NAME=PATH",
         help="add a skill at an upstream path (vend false)",
+    )
+    parser.add_argument(
+        "--resolved",
+        action="append",
+        default=[],
+        metavar="NAME",
+        help="an adapted skill we merged by hand: keep our copy and move its base to --sha",
     )
     parser.add_argument("--dry-run", action="store_true", help="report only; write nothing")
     try:
@@ -400,7 +542,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {root} is not a directory", file=sys.stderr)
         return 2
     try:
-        for line in resync(root, args.source, args.sha, args.url, adds, args.dry_run):
+        for line in resync(
+            root, args.source, args.sha, args.url, adds, args.dry_run, set(args.resolved)
+        ):
             print(line)
     except Refused as exc:
         print(f"refused: {exc}", file=sys.stderr)

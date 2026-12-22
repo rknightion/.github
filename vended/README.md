@@ -71,6 +71,14 @@ There are two kinds of skill under `skills/`:
 - **Our own skills** carry a `Source:` line, a "Changes from the source" note and a `LICENSE`
   matching their frontmatter `license:`. `repo-conventions` holds everything the pinned skills get
   wrong for these repositories, and the vended `AGENTS.md` block says it overrides them.
+- **Adapted skills** are ours, started from an upstream skill. The `adapted` key of
+  `upstream.lock.json` records the upstream commit each was last compared with, and
+  `upstream-base/<name>/` keeps upstream's files at that commit. Never edit those.
+  `just vend-upstream` (also run by CI) lists newer upstream commits and never fails. To take them,
+  run `just vend-resync <sha> --source <owner/repo>`: it merges upstream's change into our copy. On a
+  conflict it writes nothing and shows the hunks; edit our copy by hand, then run it again with
+  `--resolved <name>`. Only the files listed in the lock are merged, so check the listed commits for
+  other files.
 
 Every directory under `skills/` is in the default set unless its `SKILL.md` frontmatter says
 
