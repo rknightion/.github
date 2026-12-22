@@ -40,6 +40,13 @@ on:
         required: false
         type: string
         default: ""
+      external-issue-repos:
+        description: >-
+          Other repositories whose issues a pull request here may close, as owner/repo names separated by spaces,
+          commas or newlines. Such an issue is accepted with an "Evidence:" line and is not read. Empty accepts none.
+        required: false
+        type: string
+        default: ""
       runs-on:
         description: "Runner label."
         required: false
@@ -176,5 +183,6 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           AC_EVIDENCE_ENFORCE_ALL_PRS: ${{ inputs.enforce-all-prs && 'true' || 'false' }}
           AC_EVIDENCE_RELEASE_AUTHOR: ${{ inputs.release-please-author }}
+          AC_EVIDENCE_EXTERNAL_ISSUE_REPOS: ${{ inputs.external-issue-repos }}
           AC_EVIDENCE_TREE: head
         run: node judge/scripts/ac-evidence/ac-evidence-check.mjs < /dev/null

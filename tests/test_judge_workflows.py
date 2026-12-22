@@ -162,6 +162,12 @@ class AcEvidenceLayoutTest(JudgeLayout, unittest.TestCase):
         self.assertIsNotNone(head)
         self.assertEqual(field(last, "AC_EVIDENCE_TREE"), head)
 
+    def test_checker_is_given_the_external_issue_repos_input(self):
+        last = steps(self.workflow)[-1][1]
+        self.assertEqual(
+            field(last, "AC_EVIDENCE_EXTERNAL_ISSUE_REPOS"), "${{ inputs.external-issue-repos }}"
+        )
+
 
 class PrivacySweepLayoutTest(JudgeLayout, unittest.TestCase):
     workflow = "privacy-sweep.yml"
