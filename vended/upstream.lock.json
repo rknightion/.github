@@ -1,4 +1,16 @@
 {
+  "adapted": {
+    "diagnosing-bugs": {
+      "files": {
+        "SKILL.md": {
+          "sha256": "849198df88cdb65fd0d97236604c1fca7ff2f22d2f705f9724a800d0266b118d"
+        }
+      },
+      "path": "skills/engineering/diagnosing-bugs",
+      "sha": "f3fc5632f401156837ee3872f14fe33ccf1024ea",
+      "source": "mattpocock/skills"
+    }
+  },
   "schema": 1,
   "skills": {
     "audit-decisions": {
@@ -208,6 +220,12 @@
       "license_sha256": "653bb41fb060605c0e01fd72e6e6be72bffef192e0ab6ae8b0cd4abf9ba8d040",
       "sha": "c363ed386ec75756d6cbd0a3d0d9e8d4427f3a5a",
       "url": "https://github.com/dzhng/skills.git"
+    },
+    "mattpocock/skills": {
+      "license_path": "LICENSE",
+      "license_sha256": "0e7ac423bf2c6e223b7c5b156f8cf72da49d748e56a1641402c31f22ad07dbb5",
+      "sha": "f3fc5632f401156837ee3872f14fe33ccf1024ea",
+      "url": "https://github.com/mattpocock/skills.git"
     }
   }
 }

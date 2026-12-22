@@ -34,6 +34,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from refs import TOLERATED_ABSENT_SKILLS, dead_references, guide_findings, path_set, prose_lines
+from resync import Refused, adapted_entries, base_path
 from vend import (
     AGENTS_PATH,
     CONTRIBUTING_PATH,
@@ -370,6 +371,26 @@ def load_lock(root: Path, out: list[str]) -> dict:
     return lock
 
 
+def adapted_rules(root: Path, lock: dict, out: list[str]) -> None:
+    """Each adapted skill is here, and its kept upstream base is what the lock recorded."""
+    try:
+        adapted = adapted_entries(lock, root / LOCK_NAME)
+        for name, entry in sorted(adapted.items()):
+            if entry["source"] not in (lock.get("sources") or {}):
+                out.append(
+                    f"{root / LOCK_NAME}:0: {name!r} names unknown source {entry['source']!r}"
+                )
+            for rel, spec in sorted(entry["files"].items()):
+                base = base_path(root, name, rel)
+                ours = root / "skills" / name / rel
+                if not ours.is_file():
+                    out.append(f"{ours}:0: missing; {LOCK_NAME} lists it as adapted")
+                if not base.is_file() or sha256_file(base) != spec.get("sha256"):
+                    out.append(f"{base}:0: not upstream's text at the locked commit; do not edit")
+    except Refused as exc:
+        out.append(str(exc))
+
+
 def consumer_paths(root: Path, skills_root: Path):
     """`exists` for a consumer that receives every skill and the privacy files and has no other
     conditional file, release-please-config.json above all."""
@@ -414,6 +435,7 @@ def run(root: Path) -> list[str]:
                 continue
             pinned = (spec, sources.get(spec.get("source"), {})) if spec is not None else None
             check_skill(entry, names, out, terms, pinned, consumer)
+        adapted_rules(root, lock, out)
         for name, spec in sorted(locked.items()):
             if spec.get("vend") and not (skills_root / name).is_dir():
                 out.append(f"{skills_root / name}:0: missing; {LOCK_NAME} vends it")

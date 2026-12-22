@@ -89,6 +89,11 @@ check-vended:
     uv run --locked python scripts/vend/vend.py list >/dev/null
     uv run --locked python scripts/vend/check_skills.py
 
+# report upstream commits newer than the adapted skills were compared with (network; never fails)
+[group('check')]
+vend-upstream:
+    uv run --locked python scripts/vend/upstream_report.py
+
 # pin the upstream skills in vended/upstream.lock.json at an upstream commit, then lint
 [group('gen')]
 [positional-arguments]
