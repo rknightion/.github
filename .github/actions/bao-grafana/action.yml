@@ -28,6 +28,13 @@ inputs:
     description: Name of the environment variable that receives the token.
     required: false
     default: GRAFANA_TOKEN
+  telemetry:
+    description: >-
+      Set to 'true' for a role that issues access policy tokens, to also export
+      GRAFANA_OTLP_ENDPOINT, GRAFANA_OTLP_HEADERS, GRAFANA_OTLP_USER and
+      GRAFANA_LOKI_USER, all masked. The headers hold the token.
+    required: false
+    default: "false"
   bao-addr:
     description: >-
       OpenBao HTTPS address (tailnet-only, e.g. https://openbao.example.com).
@@ -118,6 +125,7 @@ runs:
         GRAFANA_MOUNT: ${{ inputs.mount }}
         GRAFANA_ROLE: ${{ inputs.grafana-role }}
         BAO_EXPORT_NAME: ${{ inputs.env-name }}
+        BAO_GRAFANA_TELEMETRY: ${{ inputs.telemetry }}
         TOKEN_FILE: ${{ inputs.token-file }}
       run: |
         set +x

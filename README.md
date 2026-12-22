@@ -194,6 +194,10 @@ is deleted when the OpenBao session ends, so the login role needs `token_num_use
           token-file: ${{ runner.temp }}/bao-grafana-token
 ```
 
+For a role that issues access policy tokens, `telemetry: "true"` also exports `GRAFANA_OTLP_ENDPOINT`,
+`GRAFANA_OTLP_HEADERS`, `GRAFANA_OTLP_USER` and `GRAFANA_LOKI_USER`, all masked. Map the first two to
+`OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` only on the step that sends telemetry.
+
 ## CodeQL policy
 
 The reusable embeds the `security-extended` query suite, experimental-query exclusion, and common

@@ -7,6 +7,7 @@ captured to a vetted file by the calling shell script.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import re
@@ -291,6 +292,23 @@ def _cmd_export_cloudflare(args: list[str]) -> None:
         summary.write(f"minted Cloudflare credentials{suffix}: {' '.join(names)}\n")
 
 
+def _telemetry_exports(data: dict, token: str) -> dict[str, str]:
+    keys = ("otlp_url", "otlp_username", "loki_username")
+    otlp_url, otlp_user, loki_user = (str(data.get(key) or "") for key in keys)
+    if not otlp_url.startswith("https://") or not all(
+        map(_is_printable_ascii_token, (otlp_url, otlp_user, loki_user))
+    ):
+        raise SystemExit("Grafana token minter response missing telemetry endpoints")
+    basic = base64.b64encode(f"{otlp_user}:{token}".encode()).decode()
+    # Not OTEL_EXPORTER_OTLP_*: docker, buildx and others would start to export on their own.
+    return {
+        "GRAFANA_OTLP_ENDPOINT": otlp_url,
+        "GRAFANA_OTLP_HEADERS": f"Authorization=Basic {basic}",
+        "GRAFANA_OTLP_USER": otlp_user,
+        "GRAFANA_LOKI_USER": loki_user,
+    }
+
+
 def _cmd_export_grafana(args: list[str]) -> None:
     if args:
         raise ValueError("unexpected arguments")
@@ -312,9 +330,19 @@ def _cmd_export_grafana(args: list[str]) -> None:
     if token_name and (not isinstance(token_name, str) or not _TOKEN_NAME_RE.fullmatch(token_name)):
         raise SystemExit("Grafana token minter received invalid token_name")
 
+    telemetry = os.environ.get("BAO_GRAFANA_TELEMETRY") == "true"
+    exports = _telemetry_exports(data, token) if telemetry else {}
+    if env_name in exports:
+        raise SystemExit("Grafana token minter env-name collides with a telemetry variable")
+
     with open(os.environ["BAO_ENV_EXPORTS"], "w", encoding="utf-8") as env:
         _emit_masks(token)
         _write_env_export(env, env_name, token)
+        for name, value in exports.items():
+            _emit_masks(value)
+            _write_env_export(env, name, value)
+        if exports:
+            _emit_masks(exports["GRAFANA_OTLP_HEADERS"].rpartition(" ")[2])
     with open(os.environ["BAO_GRAFANA_OUTPUT"], "w", encoding="utf-8") as out:
         if token_name:
             out.write(f"token-name={token_name}\n")
