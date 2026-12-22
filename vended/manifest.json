@@ -28,7 +28,7 @@
   {"repo": "m7kni/brewmdm-signing-service"},
   {"repo": "m7kni/brewmdm-ios-app"},
   {"repo": "m7kni/rob-knight-com-site", "privacy_sweep": false, "design_md": true},
-  {"repo": "m7kni/dmarc-reporties", "privacy_sweep": false, "design_md": true},
+  {"repo": "trustheader/trustheader", "privacy_sweep": false, "design_md": true},
   {"repo": "m7kni/m7kni-com-site", "privacy_sweep": false, "python_standard": true, "design_md": true},
   {"repo": "rknightion/grafana-cloud-vending-machine", "grafana_sandbox": true},
   {"repo": "rknightion/grafana-cloud-agento11y-demo", "grafana_sandbox": true},
@@ -48,7 +48,8 @@
   {"repo": "rknightion/otel-instrumentation-skills", "grafana_sandbox": true},
   {"repo": "rknightion/agent-history", "grafana_sandbox": true},
   {"repo": "m7kni/design-system", "python_standard": true},
-  {"repo": "m7kni/trustheader-website", "skills": [], "contributing": false, "agents_block": false, "privacy_sweep": false, "pr_template": false, "docs_style": false, "design_md": true},
+  {"repo": "trustheader/docs", "skills": [], "contributing": false, "agents_block": false, "pr_template": false, "docs_style": false},
+  {"repo": "trustheader/website", "skills": [], "contributing": false, "agents_block": false, "pr_template": false, "docs_style": false, "design_md": true},
   {"repo": "rknightion/dispatcharr2otel", "grafana_sandbox": true, "python_standard": true},
   {"repo": "rknightion/hcp2otel", "grafana_sandbox": true},
   {"repo": "rknightion/1password2otel", "grafana_sandbox": true}

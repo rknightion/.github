@@ -18,6 +18,7 @@ Safety rules, each one a way this could otherwise break the fleet:
   (or absent, which means github) lands people's and agents' changes by pull
   request. There the standard's own bypass actors are removed from every
   default-branch ruleset, and any other bypass actor is reported, not removed.
+  `pull_request_repos` names repositories treated the same way without a LOOP.md.
 - `tracker_bypass_actors` (the admin role, bypass_mode pull_request only) goes
   back on every tracker ruleset a merge can hit, so an admin can still merge
   a pull request past a failing or stuck check but can never push to main.
@@ -688,6 +689,21 @@ def validate_standard(std: dict) -> None:
     ):
         raise ValueError(
             "rulesets.release_tags.repos must be a unique list of owner/repo under configured owners"
+        )
+    pr_repos = rcfg.get("pull_request_repos")
+    pr_repos = [] if pr_repos is None else pr_repos
+    if (
+        not isinstance(pr_repos, list)
+        or not all(
+            isinstance(r, str)
+            and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", r)
+            and r.split("/")[0] in std["owners"]
+            for r in pr_repos
+        )
+        or len(set(pr_repos)) != len(pr_repos)
+    ):
+        raise ValueError(
+            "rulesets.pull_request_repos must be a unique list of owner/repo under configured owners"
         )
     pr = rcfg.get("tracker_bypass_actors")
     pr = [] if pr is None else pr
@@ -1964,8 +1980,11 @@ class Aligner:
         return "ci" if add_ci else ("other" if gated else "none")
 
     def is_tracker_repo(self, full: str) -> bool:
-        """A LOOP.md on the default branch declares `tracker: github` or no `tracker:` key. No LOOP.md is not a tracker repo. An unreadable file raises,
+        """A LOOP.md on the default branch declares `tracker: github` or no `tracker:` key. No LOOP.md is not a tracker repo,
+        unless rulesets.pull_request_repos names it (a public repository whose LOOP.md is private). An unreadable file raises,
         so the rulesets pass stops instead of putting a bypass back on a tracker repo."""
+        if full in (self.std["rulesets"].get("pull_request_repos") or []):
+            return True
         status, body, _ = self.gh.call("GET", f"/repos/{full}/contents/LOOP.md")
         if status == 404:
             return False

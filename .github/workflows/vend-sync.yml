@@ -7,9 +7,9 @@
 # the permission sets carry no `workflows` permission.
 #
 # OpenBao objects (created by hand): permission sets vend-sync-rknightion,
-# vend-sync-m7kni and vend-sync-brotek-solutions (the owner lowercased) (contents: write, pull_requests: write, metadata: read, scoped to the
+# vend-sync-m7kni, vend-sync-brotek-solutions and vend-sync-trustheader (the owner lowercased) (contents: write, pull_requests: write, metadata: read, scoped to the
 # enrolled repositories of that owner) and the JWT role vend-sync bound to this repository,
-# allowed all three policies.
+# allowed all four policies.
 name: vend-sync
 
 # A push to main that changes the kit or the sync runs it; a release would not work, because the
@@ -93,7 +93,7 @@ jobs:
 
           for r in "${repos[@]}"; do
             case "${r%%/*}" in
-              rknightion | m7kni | BroTEK-Solutions) ;;
+              rknightion | m7kni | BroTEK-Solutions | trustheader) ;;
               *)
                 echo "::error::${r}: no vend-sync permission set for owner ${r%%/*}"
                 exit 1

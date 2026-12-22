@@ -2221,6 +2221,33 @@ class TrackerPrBypass(TrackerBypassFixture, unittest.TestCase):
         for _m, p, b in self.writes(gh):
             self.assertEqual(b["bypass_actors"], [ADMIN], p)
 
+    def test_listed_repo_without_loopmd_lands_by_pull_request(self):
+        for full in STD["rulesets"]["pull_request_repos"]:
+            with self.subTest(full=full):
+                gh = FakeGH([tracker_gate(bypass=(ADMIN,))])  # no LOOP.md
+                self.run_rulesets(gh, full)
+                (put,) = [b for m, _p, b in gh.writes if m == "PUT"]
+                self.assertEqual(put["bypass_actors"], [PR_ADMIN])
+
+    def test_listed_repo_gets_both_required_checks_on_its_first_public_run(self):
+        gh = FakeGH()  # just published: no ruleset, no LOOP.md, both checks have reported
+        al = align.Aligner(gh, STD, sweep=False)
+        al.ci_success_reported = lambda full: True
+        al.metadata_reported = lambda full: True
+        gate = al.align_rulesets(repo("trustheader/trustheader"), STD["profiles"]["oss"])
+        self.assertEqual(gate, "ci")
+        (post,) = [b for m, _p, b in gh.writes if m == "POST"]
+        self.assertEqual({c["context"] for c in required(post)}, {"ci-success", META})
+        self.assertEqual(post["bypass_actors"], [PR_ADMIN])
+
+    def test_shipped_standard_lists_the_trustheader_repos_without_a_direct_push(self):
+        listed = STD["rulesets"]["pull_request_repos"]
+        self.assertEqual(
+            listed, ["trustheader/docs", "trustheader/trustheader", "trustheader/website"]
+        )
+        self.assertFalse(set(listed) & set(STD["rulesets"]["tracker_bypass_allow"]))
+        self.assertFalse(set(listed) & set(STD["ungated_repos"]))
+
     def test_flagged_admin_keeps_always(self):
         self.assertEqual(align.tracker_pr_actors(STD, AWSINFRA), [])
         gh = FakeGH([base_main(24047088, bypass=(ADMIN,)), tracker_gate()], loopmd=LOOPMD)
@@ -2315,6 +2342,23 @@ class StandardValidation(unittest.TestCase):
                 align.validate_standard(std)
         std = json.loads(json.dumps(STD))
         std["rulesets"]["tracker_bypass_actors"] = None
+        align.validate_standard(std)
+
+    def test_rejects_a_bad_pull_request_repos_list(self):
+        for bad in (
+            "trustheader/docs",
+            ["docs"],
+            ["elsewhere/docs"],
+            [1],
+            ["trustheader/docs", "trustheader/docs"],
+        ):
+            with self.subTest(bad=bad):
+                std = json.loads(json.dumps(STD))
+                std["rulesets"]["pull_request_repos"] = bad
+                with self.assertRaisesRegex(ValueError, "pull_request_repos"):
+                    align.validate_standard(std)
+        std = json.loads(json.dumps(STD))
+        del std["rulesets"]["pull_request_repos"]  # optional
         align.validate_standard(std)
 
     def test_history_name_is_always_required(self):
