@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.54.1](https://github.com/rknightion/.github/compare/v1.54.0...v1.54.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **bao-secret:** mask the OpenBao host and resolved address before exporting the route ([#711](https://github.com/rknightion/.github/issues/711)) ([4560ee5](https://github.com/rknightion/.github/commit/4560ee52594db4b371483d81404509379fd0f609))
+
+
+### Documentation
+
+* allow SVG diagrams in the docs style guide ([#709](https://github.com/rknightion/.github/issues/709)) ([937b928](https://github.com/rknightion/.github/commit/937b928bfc0ee858d378b3fb791d03a7f198ea7f))
+
 ## [1.54.0](https://github.com/rknightion/.github/compare/v1.53.0...v1.54.0) (2026-12-22)
 
 
