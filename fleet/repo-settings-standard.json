@@ -1,5 +1,5 @@
 {
-  "$comment": "Declared GitHub repo-settings standard for rknightion, m7kni and BroTEK-Solutions. Applied by fleet/align-repo-settings.py. REPO-SETTINGS-STANDARD.md explains every value.",
+  "$comment": "Declared GitHub repo-settings standard for rknightion, m7kni, BroTEK-Solutions and trustheader. Applied by fleet/align-repo-settings.py. REPO-SETTINGS-STANDARD.md explains every value.",
   "version": 1,
   "owners": {
     "rknightion": {
@@ -12,6 +12,9 @@
       }
     },
     "BroTEK-Solutions": {
+      "kind": "org"
+    },
+    "trustheader": {
       "kind": "org"
     }
   },
@@ -726,6 +729,10 @@
       }
     },
     "BroTEK-Solutions": {
+      "actions": true,
+      "fork_pr_contributor_approval": "all_external_contributors"
+    },
+    "trustheader": {
       "actions": true,
       "fork_pr_contributor_approval": "all_external_contributors"
     }
