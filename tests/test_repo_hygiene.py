@@ -112,6 +112,19 @@ class RepoHygieneTests(unittest.TestCase):
         head_nested = self.commit("nested makefile")
         self.assertEqual(self.module.check_hygiene(self.tree, base, head_nested), [])
 
+    def test_dashes_in_copied_skills_and_the_generated_changelog_pass(self):
+        for path in (
+            "vended/skills/demo/SKILL.md",
+            ".agents/skills/demo/references/notes.md",
+            "CHANGELOG.md",
+        ):
+            self.write(path, "An upstream line \u2014 kept as written\n")
+        self.write("docs/skills/demo.md", "Our own line \u2014 still flagged\n")
+        head = self.commit("copied text")
+        violations = self.module.check_hygiene(self.tree, self.base, head)
+        self.assertEqual(len(violations), 1, violations)
+        self.assertIn("docs/skills/demo.md", violations[0])
+
     def test_newly_added_scripts_sh_fails(self):
         for path in ("scripts/run.sh", "scripts/sub/deploy.sh"):
             with self.subTest(path=path):
