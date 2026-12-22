@@ -266,6 +266,7 @@ class DocsCheckTests(unittest.TestCase):
             '<img src="assets/x.png">',
             "[x](#install_1)\n\n## Install\n\n",
             "[x](#mine)\n\n## Something else {#mine}\n\n",
+            "[x](#in-a-list)\n\n- ## In a list\n\n",
             "[x](#log_level-setting)\n\n## `log_level` *setting*\n\n",
         ]
         for link in links:
@@ -273,6 +274,29 @@ class DocsCheckTests(unittest.TestCase):
                 self.write("docs/install.md", INSTALL.replace("[settings](settings.md)", link))
                 code, output = self.check()
                 self.assertEqual(code, 0, output)
+
+    def test_docs_read_only_on_github_use_its_anchors(self):
+        (self.root / "docs.toml").unlink()
+        self.change("docs/install.md", "#series-cap-kill-switch", "#series-cap--kill-switch")
+        page = (self.root / "docs/install.md").read_text()
+        for link in (
+            "[x](../README.md#example)",
+            "[x](#install-1)\n\n## Install\n\n",
+            '[x](#mine)\n\n<a id="mine"></a>\n\n',
+        ):
+            with self.subTest(link):
+                self.write("docs/install.md", page.replace("[settings](settings.md)", link))
+                code, output = self.check()
+                self.assertEqual(code, 0, output)
+        for anchor, heading in (
+            ("series-cap-kill-switch", ""),
+            ("install_1", "## Install"),
+            ("mine", "## Something else {#mine}"),
+        ):
+            with self.subTest(anchor):
+                link = f"[x](#{anchor})\n\n{heading}\n\n"
+                self.write("docs/install.md", page.replace("[settings](settings.md)", link))
+                self.assert_fails(f"link to a missing heading: #{anchor}")
 
     def test_a_menu_entry_without_a_page_fails(self):
         self.change("docs.toml", '"install.md"', '"installing.md"')
