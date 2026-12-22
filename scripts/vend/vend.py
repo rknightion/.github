@@ -79,6 +79,12 @@ ADOPTABLE = {
     DESIGN_MD_PATH: DESIGN_MD_LEGACY_SHA256,
 }
 
+# vended/telemetry/names.md becomes .github/telemetry-names.md, the names exporters share, in a repository
+# whose manifest entry sets telemetry_names. The fragment adds one line to its AGENTS.md block.
+TELEMETRY_NAMES_SRC = "vended/telemetry/names.md"
+TELEMETRY_NAMES_PATH = ".github/telemetry-names.md"
+TELEMETRY_AGENTS_SRC = "vended/telemetry/AGENTS-fragment.md"
+
 # Only Python consumers that have adopted the standard opt in to these payloads.
 RUFF_BASE_SRC = "vended/python/ruff.toml"
 RUFF_BASE_DEST = ".github/python/ruff.toml"
@@ -102,6 +108,7 @@ MANIFEST_FLAGS = (
     "python_standard",
     "docs_style",
     "design_md",
+    "telemetry_names",
 )
 MANIFEST_KEYS = {"repo", "skills", *MANIFEST_FLAGS}
 
@@ -536,14 +543,19 @@ class UnsafePath(Exception):
 def recordable(rel: str) -> bool:
     """True for a path the engine can own, so a record key outside it is never deleted.
 
-    Skill files, the two privacy files, the docs style guide, the Grafana Dockerfile, the Ruff base, DESIGN.md,
-    CONTRIBUTING.md, AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
+    Skill files, the two privacy files, the docs style guide, the telemetry names page, the Grafana Dockerfile,
+    the Ruff base, DESIGN.md, CONTRIBUTING.md, AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
     """
     if rel in (CONTRIBUTING_PATH, AGENTS_PATH) or rel in {
         f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES
     }:
         return True
-    if rel in (RUFF_BASE_DEST, DOCS_STYLE_PATH, DESIGN_MD_PATH) or is_pr_template_path(rel):
+    if rel in (
+        RUFF_BASE_DEST,
+        DOCS_STYLE_PATH,
+        DESIGN_MD_PATH,
+        TELEMETRY_NAMES_PATH,
+    ) or is_pr_template_path(rel):
         return True
     if rel in {f"{GRAFANA_DEST}/{n}" for n in GRAFANA_FILES}:
         return True
@@ -952,12 +964,15 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
 
     if entry.get("agents_block", True):
         body = (source / "vended" / "AGENTS-block.md").read_text(encoding="utf-8")
-        if python_standard:
-            fragment = source / PYTHON_AGENTS_SRC
+        for flag, fragment_src in (
+            ("telemetry_names", TELEMETRY_AGENTS_SRC),
+            ("python_standard", PYTHON_AGENTS_SRC),
+        ):
+            if not entry.get(flag, False):
+                continue
+            fragment = source / fragment_src
             if not fragment.is_file() or fragment.is_symlink():
-                raise UsageError(
-                    f"{repo}: python_standard is set but {PYTHON_AGENTS_SRC} does not exist"
-                )
+                raise UsageError(f"{repo}: {flag} is set but {fragment_src} does not exist")
             body = body.rstrip("\n") + "\n\n" + fragment.read_text(encoding="utf-8")
         guarded(plan_agents, AGENTS_PATH, target, repo, body, recorded, force, plan)
         vended_text[AGENTS_PATH] = to_lf(body)
@@ -1065,6 +1080,26 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
             force,
             plan,
         )
+
+    if entry.get("telemetry_names", False):
+        src = source / TELEMETRY_NAMES_SRC
+        if not src.is_file() or src.is_symlink():
+            raise UsageError(
+                f"{repo}: telemetry_names is set but {TELEMETRY_NAMES_SRC} does not exist"
+            )
+        data = src.read_bytes()
+        guarded(
+            plan_whole_file,
+            TELEMETRY_NAMES_PATH,
+            target,
+            TELEMETRY_NAMES_PATH,
+            data,
+            stat.S_IMODE(src.stat().st_mode),
+            recorded,
+            force,
+            plan,
+        )
+        vended_text[TELEMETRY_NAMES_PATH] = data.decode("utf-8")
 
     # Files vended before and not any more: remove them only when untouched.
     keep_as_is = {CONTRIBUTING_PATH, AGENTS_PATH, DOCS_STYLE_PATH}

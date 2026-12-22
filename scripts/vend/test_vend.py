@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import stat
 import sys
 import tempfile
@@ -365,6 +366,7 @@ class TestLocalEdits(VendCase):
             ".github/privacy/sweep",
             ".github/privacy/identifier-patterns.txt",
             ".github/docs-style.md",
+            ".github/telemetry-names.md",
             "CONTRIBUTING.md",
             "AGENTS.md",
             ".github/pull_request_template.md",
@@ -685,6 +687,62 @@ class TestPythonStandard(VendCase):
         self.assertIn(".github/python/ruff.toml", summary["changed"])
         self.assertNotIn("AGENTS.md", summary["changed"])
         self.assertEqual(agents.read_text(), "# Repository-owned instructions\n")
+
+
+class TestTelemetryNames(VendCase):
+    """The names page and one AGENTS.md line land only where the entry sets telemetry_names."""
+
+    PAGE = ".github/telemetry-names.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        templates = Path(__file__).resolve().parents[2] / "vended" / "telemetry"
+        self.telemetry = self.src / "vended" / "telemetry"
+        self.telemetry.mkdir()
+        for name in ("names.md", "AGENTS-fragment.md"):
+            (self.telemetry / name).write_bytes((templates / name).read_bytes())
+        self.agents = self.tgt / "AGENTS.md"
+        self.agents.write_text("# Demo\n\nRepository-owned introduction.\n")
+
+    def test_opt_in_lands_page_and_pointer_then_opt_out_removes_both(self) -> None:
+        self.assertEqual(self.run_vend()[0], 0)
+        self.assertFalse((self.tgt / self.PAGE).exists())
+        baseline = self.agents.read_text()
+        self.assertNotIn(self.PAGE, baseline)
+
+        self.set_manifest([{"repo": "owner/demo", "telemetry_names": True}])
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        self.assertIn(self.PAGE, summary["changed"])
+        self.assertEqual(
+            (self.tgt / self.PAGE).read_bytes(), (self.telemetry / "names.md").read_bytes()
+        )
+        pointers = [line for line in self.agents.read_text().splitlines() if self.PAGE in line]
+        self.assertEqual(len(pointers), 1)
+        self.assertEqual(self.run_vend()[1]["changed"], [])
+
+        self.set_manifest([{"repo": "owner/demo"}])
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        self.assertIn(self.PAGE, summary["removed"])
+        self.assertEqual(self.agents.read_text(), baseline)
+
+    def test_missing_source_is_usage_error(self) -> None:
+        self.set_manifest([{"repo": "owner/demo", "telemetry_names": True}])
+        for name in ("names.md", "AGENTS-fragment.md"):
+            with self.subTest(name=name):
+                saved = (self.telemetry / name).read_bytes()
+                (self.telemetry / name).unlink()
+                self.assertEqual(self.run_vend()[0], 2)
+                (self.telemetry / name).write_bytes(saved)
+
+    def test_page_gives_the_names_in_the_shared_registry(self) -> None:
+        root = Path(__file__).resolve().parents[2]
+        registry = (root / "telemetry/registry/exporter.yaml").read_text()
+        defined = set(re.findall(r"(?:metric_name|- id): (io\.m7kni\.exporter\.\S+)", registry))
+        page = (self.telemetry / "names.md").read_text()
+        self.assertEqual(set(re.findall(r"`(io\.m7kni\.exporter\.\S+)`", page)), defined)
+        self.assertEqual(len(defined), 4)
 
 
 class TestSymlinks(VendCase):

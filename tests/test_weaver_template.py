@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RENOVATE_CONFIG_PATH = REPO_ROOT / "renovate.json"
 WEAVER_DIR = REPO_ROOT / "docs" / "weaver-go"
 TEMPLATE_DIR = WEAVER_DIR / "template"
+SHARED_REGISTRY_DIR = REPO_ROOT / "telemetry" / "registry"
 README_PATH = WEAVER_DIR / "README.md"
 SEMCONV_JUST_PATH = TEMPLATE_DIR / "semconv.just"
 CI_SNIPPET_PATH = TEMPLATE_DIR / "ci-semconv.yml"
@@ -270,6 +271,16 @@ class WeaverTemplateStaticTests(unittest.TestCase):
             source_label="docs/weaver-go/README.md JSON snippet",
         )
 
+    def test_shared_registry_pins_the_same_upstream_semconv_as_the_template(self) -> None:
+        def upstream(path: Path) -> list[str]:
+            return re.findall(r"\S*open-telemetry/semantic-conventions\S*", path.read_text())
+
+        shared = upstream(SHARED_REGISTRY_DIR / "manifest.yaml")
+        self.assertEqual(len(shared), 1)
+        self.assertEqual(
+            shared, upstream(TEMPLATE_DIR / "telemetry" / "registry" / "manifest.yaml")
+        )
+
 
 class WeaverTemplateEndToEndTests(unittest.TestCase):
     def _setup_fixture_repo(self, root: Path) -> None:
@@ -422,6 +433,73 @@ class WeaverTemplateEndToEndTests(unittest.TestCase):
                 0,
                 f"just semconv-check failed after restore:\n{restored_check.stdout}\n{restored_check.stderr}",
             )
+
+    def test_consumer_generates_shared_exporter_names(self) -> None:
+        """A registry that depends on OpenTelemetry's and on telemetry/registry gets both."""
+        ok, detail = _docker_available()
+        if not ok:
+            if os.environ.get("CI"):
+                self.fail(f"end-to-end Weaver test cannot run in CI: {detail}")
+            self.skipTest(detail)
+
+        with tempfile.TemporaryDirectory(prefix="weaver-shared-names-") as raw_tmp:
+            repo = Path(raw_tmp).resolve()
+            self._setup_fixture_repo(repo)
+            # The recipes mount only the consumer, so the shared registry is copied inside it.
+            shutil.copytree(SHARED_REGISTRY_DIR, repo / "shared-registry")
+            readme = README_PATH.read_text(encoding="utf-8")
+            dependency = re.search(
+                r"^  - schema_url: \S+/rknightion/\S+\n    registry_path: (\S+)$",
+                readme,
+                re.MULTILINE,
+            )
+            self.assertIsNotNone(dependency, "README must show the shared registry dependency")
+            assert dependency is not None
+            manifest = repo / "telemetry" / "registry" / "manifest.yaml"
+            manifest.write_text(
+                manifest.read_text(encoding="utf-8")
+                + dependency.group(0).replace(dependency.group(1), "/src/shared-registry")
+                + "\n",
+                encoding="utf-8",
+            )
+            imports = re.search(r"^```yaml\n(imports:\n.*?)^```$", readme, re.MULTILINE | re.DOTALL)
+            self.assertIsNotNone(imports, "README must show the imports file")
+            assert imports is not None
+            shared_yaml = repo / "telemetry" / "registry" / "shared.yaml"
+            shared_yaml.write_text(imports.group(1), encoding="utf-8")
+
+            gen = _run(["just", "semconv"], cwd=repo, timeout=180)
+            self.assertEqual(gen.returncode, 0, f"{gen.stdout}\n{gen.stderr}")
+            semconv_dir = repo / "internal" / "telemetry" / "semconv"
+            metrics = (semconv_dir / "metrics.go").read_text(encoding="utf-8")
+            for go_name, name, unit in (
+                (
+                    "IoM7kniExporterCollectorLastSuccessTimestamp",
+                    "io.m7kni.exporter.collector.last_success.timestamp",
+                    "s",
+                ),
+                ("IoM7kniExporterCollectorDuration", "io.m7kni.exporter.collector.duration", "s"),
+                ("IoM7kniExporterCollectorErrors", "io.m7kni.exporter.collector.errors", "{error}"),
+                ("OtelSdkExporterOperationDuration", "otel.sdk.exporter.operation.duration", "s"),
+                ("JobRuns", "myapp.job.runs", "{run}"),
+            ):
+                self.assertRegex(metrics, rf'\b{go_name}Name\s+= "{re.escape(name)}"')
+                self.assertRegex(metrics, rf'\b{go_name}Unit\s+= "{re.escape(unit)}"')
+            self.assertIn(
+                'IoM7kniExporterCollectorNameKey = attribute.Key("io.m7kni.exporter.collector.name")',
+                (semconv_dir / "attributes.go").read_text(encoding="utf-8"),
+            )
+            build = _run(["go", "build", "./internal/telemetry/semconv/..."], cwd=repo, timeout=60)
+            self.assertEqual(build.returncode, 0, build.stderr)
+
+            # Weaver only warns about an import that matches nothing; the drift check must catch it.
+            shared_yaml.write_text(
+                imports.group(1).replace("collector.errors", "collector.no_such_name"),
+                encoding="utf-8",
+            )
+            lost = _run(["just", "semconv-check"], cwd=repo, timeout=180)
+            self.assertNotEqual(lost.returncode, 0)
+            self.assertIn("IoM7kniExporterCollectorErrorsName", lost.stdout + lost.stderr)
 
 
 if __name__ == "__main__":

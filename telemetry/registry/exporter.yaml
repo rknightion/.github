@@ -1,0 +1,54 @@
+# These names are a public interface: dashboards and alerts query them. To change one, add the new
+# name and mark the old one `deprecated`. Never reuse a name for another meaning.
+groups:
+  - id: registry.io.m7kni.exporter
+    type: attribute_group
+    brief: Attributes an exporter records on the metrics about its own collectors.
+    attributes:
+      - id: io.m7kni.exporter.collector.name
+        type: string
+        stability: development
+        brief: Name of the collector, the unit inside the exporter that fetches one area.
+        note: A fixed, low-cardinality name from the code. Never a tenant, device or user.
+        examples: ["devices", "audit_logs"]
+
+  - id: metric.io.m7kni.exporter.collector.last_success.timestamp
+    type: metric
+    metric_name: io.m7kni.exporter.collector.last_success.timestamp
+    stability: development
+    brief: "Unix time at which the collector last finished a collection without failing."
+    note: Report nothing until the first success, so that a missing series means never. A collection that finds no new data is a success.
+    instrument: gauge
+    unit: "s"
+    attributes:
+      - ref: io.m7kni.exporter.collector.name
+        requirement_level: required
+
+  - id: metric.io.m7kni.exporter.collector.duration
+    type: metric
+    metric_name: io.m7kni.exporter.collector.duration
+    stability: development
+    brief: "Time one collection took, whether it succeeded or failed."
+    note: The count of this histogram is the number of collections. The points that carry error.type are the failed ones.
+    instrument: histogram
+    unit: "s"
+    attributes:
+      - ref: io.m7kni.exporter.collector.name
+        requirement_level: required
+      - ref: error.type
+        requirement_level:
+          conditionally_required: "when the collection failed"
+
+  - id: metric.io.m7kni.exporter.collector.errors
+    type: metric
+    metric_name: io.m7kni.exporter.collector.errors
+    stability: development
+    brief: "Errors a collector met, including those that did not fail the whole collection."
+    note: A failed collection adds at least one. An error that a retry cleared adds none. Do not read this as the number of failed collections, which the duration metric gives.
+    instrument: counter
+    unit: "{error}"
+    attributes:
+      - ref: io.m7kni.exporter.collector.name
+        requirement_level: required
+      - ref: error.type
+        requirement_level: required

@@ -1,0 +1,9 @@
+# Weaver registry of the names every exporter uses to report on itself.
+# How to import it: docs/weaver-go/README.md, "Shared exporter names".
+file_format: definition_manifest/2.0
+name: io.m7kni.exporter
+description: Metrics and attributes an exporter reports about its own collectors.
+schema_url: https://github.com/rknightion/.github/telemetry/0.1.0
+dependencies:
+  - schema_url: https://opentelemetry.io/schemas/1.43.0
+    registry_path: https://github.com/open-telemetry/semantic-conventions/archive/refs/tags/v1.43.0.zip[model]
