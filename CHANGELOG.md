@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.64.3](https://github.com/rknightion/.github/compare/v1.64.2...v1.64.3) (2026-12-23)
+
+
+### Bug Fixes
+
+* **workflow-policy:** judge a retargeted pull request again ([#776](https://github.com/rknightion/.github/issues/776)) ([83b62bd](https://github.com/rknightion/.github/commit/83b62bd43ea2a4f38af4e9b067d190c0fc1f9ae5))
+
+
+### Miscellaneous
+
+* **vended:** enrol openbao-plugin-secrets-cloudflare ([#774](https://github.com/rknightion/.github/issues/774)) ([d4405ff](https://github.com/rknightion/.github/commit/d4405ff8e4d7b638b33a41aab23919d297c4c05d))
+
 ## [1.64.2](https://github.com/rknightion/.github/compare/v1.64.1...v1.64.2) (2026-12-23)
 
 
