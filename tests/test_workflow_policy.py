@@ -56,6 +56,38 @@ def run_block(step: str) -> str:
     return textwrap.dedent("\n".join(lines[:end]))
 
 
+def run_caller(work: Path, event: dict[str, str], merge: str) -> subprocess.CompletedProcess:
+    """Run the template's `run` steps up to the collector, with the event values GitHub would give."""
+    dump = "puts JSON.generate(Psych.safe_load(File.read(ARGV[0])))"
+    command = ["ruby", "-rjson", "-rpsych", "-e", dump, str(TEMPLATE)]
+    job = json.loads(subprocess.check_output(command))["jobs"]["workflow-policy"]
+    temp = work / "temp"
+    temp.mkdir()
+    exported = work / "github_env"
+    exported.touch()
+    values = {f"${{{{ {name} }}}}": value for name, value in event.items()}
+    env = {**os.environ, "RUNNER_TEMP": str(temp), "GITHUB_ENV": str(exported), "GITHUB_SHA": merge}
+    env.update({key: values[value] for key, value in job.get("env", {}).items()})
+
+    for step in job["steps"]:
+        if "run" not in step:
+            continue
+        lines = exported.read_text(encoding="utf-8").splitlines()
+        env.update(dict(line.split("=", 1) for line in lines))
+        step_env = {key: values[value] for key, value in step.get("env", {}).items()}
+        result = subprocess.run(
+            ["bash", "-e", "-c", step["run"]],
+            cwd=work,
+            env={**env, **step_env},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode != 0 or step["name"].startswith("Collect "):
+            return result
+    raise AssertionError("the template has no collector step")
+
+
 class WorkflowPolicyTests(unittest.TestCase):
     def setUp(self) -> None:
         scratch = tempfile.TemporaryDirectory()
@@ -117,6 +149,34 @@ class WorkflowPolicyTests(unittest.TestCase):
 
         for name in names:
             self.assertEqual((temp / "workflow-policy" / name).read_text("utf-8"), f"base {name}\n")
+
+    def merged_pull_request(self) -> tuple[dict[str, str], str]:
+        """A pull request whose base branch moved after GitHub recorded its base.sha."""
+        files = {
+            f".github/workflow-policy/{name}": (ENGINE / name).read_text(encoding="utf-8")
+            for name in ("collect.rb", "self-test")
+        }
+        files[DECLARATION] = json.dumps({"audited_workflows": {}, "runners": {}})
+        files[".github/actionlint.yaml"] = "{}\n"
+        recorded = commit(self.candidate, files)
+        head = commit(self.candidate, {"proposed": "change\n"})
+        git(self.candidate, "checkout", "--quiet", "--detach", recorded)
+        moved = commit(self.candidate, {"landed": "since\n"})
+        tree = git(self.candidate, "merge-tree", "--write-tree", moved, head)
+        merge = git(self.candidate, "commit-tree", tree, "-p", moved, "-p", head, "-m", "Merge")
+        git(self.candidate, "checkout", "--quiet", "--detach", merge)
+        event = {
+            "github.event.pull_request.base.sha": recorded,
+            "github.event.pull_request.head.sha": head,
+        }
+        return event, merge
+
+    def test_caller_accepts_a_pull_request_after_its_base_has_moved(self) -> None:
+        event, merge = self.merged_pull_request()
+
+        result = run_caller(self.work, event, merge)
+
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_caller_keeps_the_required_check_name_and_runs_nothing_from_the_checkout(self) -> None:
         template = TEMPLATE.read_text(encoding="utf-8")
