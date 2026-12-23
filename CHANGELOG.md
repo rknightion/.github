@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.64.1](https://github.com/rknightion/.github/compare/v1.64.0...v1.64.1) (2026-12-23)
+
+
+### Miscellaneous
+
+* **vended:** turn on the workflow policy engine for six repositories ([#769](https://github.com/rknightion/.github/issues/769)) ([aa35443](https://github.com/rknightion/.github/commit/aa35443ef6c469ef1d4d4fc1e2883bbc0bc32f0c))
+
 ## [1.64.0](https://github.com/rknightion/.github/compare/v1.63.0...v1.64.0) (2026-12-23)
 
 
