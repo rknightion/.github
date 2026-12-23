@@ -178,6 +178,22 @@ class WorkflowPolicyTests(unittest.TestCase):
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_caller_refuses_a_checkout_that_is_not_the_events_merge_commit(self) -> None:
+        event, merge = self.merged_pull_request()
+        head = "github.event.pull_request.head.sha"
+        for label, values, commit_sha in [
+            ("another head", {**event, head: merge}, merge),
+            ("another merge commit", event, event[head]),
+        ]:
+            with self.subTest(label), tempfile.TemporaryDirectory() as scratch:
+                work = Path(scratch)
+                (work / "candidate").symlink_to(self.candidate)
+
+                result = run_caller(work, values, commit_sha)
+
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("Expected the pull request merge commit", result.stderr)
+
     def test_caller_keeps_the_required_check_name_and_runs_nothing_from_the_checkout(self) -> None:
         template = TEMPLATE.read_text(encoding="utf-8")
 

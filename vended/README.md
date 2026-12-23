@@ -38,7 +38,9 @@ The `Trusted workflow lint` check of a public repository. The repository keeps a
 [`docs/workflow-policy/workflow-policy.yml`](../docs/workflow-policy/workflow-policy.yml) as
 `.github/workflows/workflow-policy.yml`, written by hand because the sync cannot write workflows.
 That workflow reads `collect.rb` and `self-test` from the pull request's base commit, so a pull
-request that changes them is judged by the copy already on the base branch.
+request that changes them is judged by the copy already on the base branch. The base commit is the
+first parent of the merge commit GitHub built for the run. The event's `base.sha` is not used: it
+goes stale once the base branch moves.
 
 Everything the check approves is in the repository's own `.github/workflow-policy/policy.json`,
 which the sync never writes and the engine reads from the base. The check refuses a repository

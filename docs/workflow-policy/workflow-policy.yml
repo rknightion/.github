@@ -17,14 +17,27 @@ jobs:
     name: Trusted workflow lint
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    env:
-      BASE: ${{ github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           path: candidate
           fetch-depth: 2
+
+      # The base is the first parent of the merge commit GitHub built for this run. The event's
+      # base.sha is not that commit once the base branch has moved, and pushes and reruns keep the
+      # old value. HEAD must be that merge commit, of this pull request's head, or nothing is judged.
+      - name: Name the base commit
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          read -r merge base head extra < <(git -C candidate rev-list --parents -n 1 HEAD)
+          if [ "$merge" != "$GITHUB_SHA" ] || [ "$head" != "$HEAD_SHA" ] || [ -n "$extra" ]; then
+            echo 'Expected the pull request merge commit' >&2
+            exit 1
+          fi
+          echo "BASE=$base" >> "$GITHUB_ENV"
 
       # The engine and the repository's policy file come from the base commit, so a pull
       # request cannot change what judges it. Nothing from the checkout is run: the workflows are
