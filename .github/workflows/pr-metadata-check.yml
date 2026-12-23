@@ -31,10 +31,26 @@ jobs:
     with:
       enforce-all-prs: false
 
+  # Repository hygiene only: ci.yml already runs the privacy sweep, actionlint and zizmor. Remote
+  # pinned form for the same reason as above, so a fix to the checker applies after a pin bump.
+  # Check run: `hygiene / PR metadata`.
+  hygiene:
+    permissions:
+      contents: read # read the pinned checker and the pull request diff
+      issues: read # declared by the reusable's job
+      pull-requests: read # declared by the reusable's job
+    uses: rknightion/.github/.github/workflows/pr-metadata.yml@10c13a8cd215620006fdf5f9ce2cdc4a78fb5334 # v1.61.0
+    with:
+      runs-on: ubuntu-latest
+      check-repo-hygiene: true
+      check-privacy: false
+      check-actionlint: false
+      check-zizmor: false
+
   # The check a ruleset requires. A skipped or cancelled dependency fails it.
   pr-metadata-success:
     name: pr-metadata-success
-    needs: [ac-evidence]
+    needs: [ac-evidence, hygiene]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -43,8 +59,9 @@ jobs:
       - name: Require every job to succeed
         env:
           EVIDENCE: ${{ needs.ac-evidence.result }}
+          HYGIENE: ${{ needs.hygiene.result }}
         run: |
-          if [ "$EVIDENCE" != "success" ]; then
-            echo "ac-evidence: $EVIDENCE (must succeed)"
+          if [ "$EVIDENCE" != "success" ] || [ "$HYGIENE" != "success" ]; then
+            echo "ac-evidence: $EVIDENCE, hygiene: $HYGIENE (both must succeed)"
             exit 1
           fi
