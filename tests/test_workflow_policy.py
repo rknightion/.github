@@ -158,6 +158,8 @@ class WorkflowPolicyTests(unittest.TestCase):
         }
         files[DECLARATION] = json.dumps({"audited_workflows": {}, "runners": {}})
         files[".github/actionlint.yaml"] = "{}\n"
+        # A pull request that runs the check holds at least the caller itself.
+        files[".github/workflows/workflow-policy.yml"] = TEMPLATE.read_text(encoding="utf-8")
         recorded = commit(self.candidate, files)
         head = commit(self.candidate, {"proposed": "change\n"})
         git(self.candidate, "checkout", "--quiet", "--detach", recorded)
