@@ -12,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE = ROOT / "vended" / "workflow-policy"
 TEMPLATE = ROOT / "docs" / "workflow-policy" / "workflow-policy.yml"
-DECLARATION = ".github/workflow-policy/runners.json"
+DECLARATION = ".github/workflow-policy/policy.json"
 # One of each shape a repository declares: a fixed image, a matrix and a manually run workflow.
 RUNNERS = {
     ".github/workflows/ci.yml": {
@@ -66,7 +66,8 @@ class WorkflowPolicyTests(unittest.TestCase):
         git(self.candidate, "init", "--quiet", "--template=")
 
     def test_engine_cases_hold_with_every_shape_of_declaration(self) -> None:
-        base = commit(self.candidate, {DECLARATION: json.dumps(RUNNERS)})
+        policy = {"audited_workflows": {}, "runners": RUNNERS}
+        base = commit(self.candidate, {DECLARATION: json.dumps(policy)})
 
         result = subprocess.run(
             [sys.executable, "-I", ENGINE / "self-test"],
@@ -81,6 +82,22 @@ class WorkflowPolicyTests(unittest.TestCase):
         for path, jobs in RUNNERS.items():
             for job in jobs:
                 self.assertIn(f"declared runner: {path} {job}: passed", result.stdout)
+
+    def test_engine_refuses_a_repository_without_its_policy_file(self) -> None:
+        base = commit(self.candidate, {".github/workflows/ci.yml": "on: push\njobs: {}\n"})
+        commit(self.candidate, {DECLARATION: "{}"})
+
+        result = subprocess.run(
+            ["ruby", ENGINE / "collect.rb"],
+            cwd=self.work,
+            env={**os.environ, "BASE": base},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"Missing {DECLARATION} on the base branch", result.stderr)
 
     def test_caller_takes_the_engine_from_the_base_commit(self) -> None:
         names = ("collect.rb", "self-test")

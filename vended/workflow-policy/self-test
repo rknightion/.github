@@ -1,4 +1,4 @@
-"""Prove the workflow policy engine beside this file, with this repository's runner declaration.
+"""Prove the workflow policy engine beside this file, with this repository's policy file.
 
 Vended from rknightion/.github (vended/workflow-policy/). Run it as `python3 -I`, from the directory
 that holds the merge commit as candidate/, with BASE naming the pull request's base commit.
@@ -6,20 +6,21 @@ that holds the merge commit as candidate/, with BASE naming the pull request's b
 
 import json
 import os
-import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 collector = Path(__file__).resolve().parent / "collect.rb"
-declaration = ".github/workflow-policy/runners.json"
+declaration = ".github/workflow-policy/policy.json"
 found = subprocess.run(
     ["git", "-C", "candidate", "show", f"{os.environ['BASE']}:{declaration}"],
     capture_output=True,
     check=False,
     text=True,
 )
-runners = json.loads(found.stdout) if found.returncode == 0 else {}
+if found.returncode != 0:
+    raise SystemExit(f"Missing {declaration} on the base branch")
+runners = json.loads(found.stdout)["runners"]
 workflow = ".github/workflows/example.yml"
 ci = ".github/workflows/ci.yml"
 action = "fixtures/tool/action.yaml"
@@ -97,16 +98,10 @@ hub_git("tag", "v1.0.0")
 altered = hub_commit(shared, called + "# Changed\n")
 hub_git("checkout", "--quiet", "-b", "outside", released)
 outside = hub_commit("CHANGELOG.md", "Not on main\n")
-patched = Path(scratch.name) / "collector"
-patched.write_text(
-    re.sub(
-        r"('ac-evidence\.yml' => %w\[)[^\]]*",
-        lambda match: match[1] + blob,
-        collector.read_text(encoding="utf-8"),
-    ),
-    encoding="utf-8",
-)
-collector = patched
+
+
+def policy(rules, blobs=(blob,)):
+    return json.dumps({"audited_workflows": {"ac-evidence.yml": list(blobs)}, "runners": rules})
 
 
 def pinned(ref):
@@ -256,37 +251,67 @@ fixtures.append(
     )
 )
 
-# A declaration can only name approved images.
-for label, bad in [
-    ("private declaration", {ci: {"verify": "macos-pool"}}),
+# The policy file is the repository's own, and only its copy on the base branch counts.
+missing = (
+    f"Missing {declaration} on the base branch: it lists this repository's audited shared workflow "
+    "versions and runner exceptions"
+)
+invalid = f"Invalid {declaration} on the base branch"
+absent = {declaration: None, workflow: pinned(audited)}
+fixtures.append(("missing policy file", absent, {}, missing))
+fixtures.append(
+    ("policy file added by the pull request", absent, {declaration: policy({})}, missing)
+)
+for label, text in [
+    ("unreadable policy", "{"),
+    ("policy without runners", json.dumps({"audited_workflows": {}})),
+    ("policy without audits", json.dumps({"runners": {}})),
+    ("policy with another list", json.dumps({"audited_workflows": {}, "runners": {}, "x": {}})),
+    ("short audit entry", policy({}, ["abc"])),
+    ("private declaration", policy({ci: {"verify": "macos-pool"}})),
     (
         "private matrix declaration",
-        {ci: {"verify": {"matrix": {"include": [{"runner": "ci-fleet-x64-small"}]}}}},
+        policy({ci: {"verify": {"matrix": {"include": [{"runner": "ci-fleet-x64-small"}]}}}}),
     ),
     (
         "open matrix declaration",
-        {
-            ci: {
-                "verify": {
-                    "matrix": {"include": [{"runner": "ubuntu-24.04"}], "runner": ["macos-pool"]}
+        policy(
+            {
+                ci: {
+                    "verify": {
+                        "matrix": {
+                            "include": [{"runner": "ubuntu-24.04"}],
+                            "runner": ["macos-pool"],
+                        }
+                    }
                 }
             }
-        },
+        ),
     ),
 ]:
-    fixtures.append(
-        (
-            label,
-            {declaration: json.dumps(bad), workflow: legacy},
-            {},
-            "Invalid workflow runner declaration",
-        )
-    )
+    fixtures.append((label, {declaration: text, workflow: legacy}, {}, invalid))
+altered_blob = hub_git("rev-parse", f"{altered}:{shared}")
 fixtures.append(
     (
-        "declaration added by the pull request",
+        "version approved by the pull request",
+        {workflow: pinned(audited)},
+        {workflow: pinned(altered), declaration: policy({}, [blob, altered_blob])},
+        "Shared workflow ac-evidence.yml changed at the pinned commit and needs a new audit",
+    )
+)
+fixtures.append(
+    (
+        "version approved on the base branch",
+        {workflow: pinned(audited), declaration: policy({}, [blob, altered_blob])},
+        {workflow: pinned(altered)},
+        None,
+    )
+)
+fixtures.append(
+    (
+        "runner declared by the pull request",
         {workflow: caller.replace("ubuntu-24.04", "xcode-27"), action: manifest},
-        {declaration: json.dumps({workflow: {"verify": "xcode-27"}})},
+        {declaration: policy({workflow: {"verify": "xcode-27"}})},
         refused,
     )
 )
@@ -322,7 +347,7 @@ for path, jobs in runners.items():
 
         def check(label, jobs, expected, *, on="pull_request", extra=None, target=path, job=name):
             text = json.dumps({"on": on, "jobs": jobs})
-            files = {declaration: json.dumps(runners), target: text, **(extra or {})}
+            files = {declaration: policy(runners), target: text, **(extra or {})}
             fixtures.append((f"{label}: {target} {job}", files, {}, expected))
 
         check("declared runner", {name: exact}, None)
@@ -387,7 +412,8 @@ for label, files, changes, expected in fixtures:
         git("init", "--quiet", "--template=")
         git("config", "user.name", "Workflow Fixture")
         git("config", "user.email", "fixture@example.invalid")
-        write_files({**files, ".github/actionlint.yaml": "{}\n"})
+        base_files = {declaration: policy({}), ".github/actionlint.yaml": "{}\n", **files}
+        write_files({name: data for name, data in base_files.items() if data is not None})
         git("commit", "--quiet", "-m", "Fixture base")
         base = git("rev-parse", "HEAD")
         write_files(changes)

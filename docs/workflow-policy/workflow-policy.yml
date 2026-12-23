@@ -1,7 +1,8 @@
 name: Workflow policy
 
 # The same file in every repository that takes vended/workflow-policy/ from rknightion/.github. A
-# repository's runner exceptions go in .github/workflow-policy/runners.json, not here.
+# repository's audited shared workflow versions and runner exceptions go in
+# .github/workflow-policy/policy.json, not here.
 #
 # Require this file from a protected revision as an organisation ruleset workflow.
 # A status check by name alone does not stop a PR replacing its own checker.
@@ -25,7 +26,7 @@ jobs:
           path: candidate
           fetch-depth: 2
 
-      # The engine and the repository's runner declaration come from the base commit, so a pull
+      # The engine and the repository's policy file come from the base commit, so a pull
       # request cannot change what judges it. Nothing from the checkout is run: the workflows are
       # read as Git objects, with no lint configuration discovery, links or ignore files.
       - name: Read the policy engine from the base commit

@@ -67,7 +67,7 @@ GRAFANA_LEGACY_DOCKERFILE_SHA256 = (
 
 # vended/workflow-policy/ becomes .github/workflow-policy/, the engine and self-test of the trusted
 # workflow policy check, in a repository whose manifest entry sets workflow_policy. Opt-in: the
-# repository's own workflow and runners.json are never written.
+# repository's own workflow and policy.json are never written.
 WORKFLOW_POLICY_FILES = ("collect.rb", "self-test")
 WORKFLOW_POLICY_DEST = ".github/workflow-policy"
 

@@ -1045,7 +1045,7 @@ class TestWorkflowPolicy(VendCase):
         self.assertEqual(self.run_vend()[0], 0)
         self.assertFalse((self.tgt / ".github" / "workflow-policy").exists())
 
-        own = self.tgt / ".github" / "workflow-policy" / "runners.json"
+        own = self.tgt / ".github" / "workflow-policy" / "policy.json"
         own.parent.mkdir(parents=True)
         own.write_text("{}\n")
         self.set_manifest([{"repo": "owner/demo", "workflow_policy": True}])
@@ -1055,7 +1055,7 @@ class TestWorkflowPolicy(VendCase):
 
         self.set_manifest([{"repo": "owner/demo"}])
         self.assertEqual(self.run_vend()[0], 0)
-        self.assertEqual([path.name for path in own.parent.iterdir()], ["runners.json"])
+        self.assertEqual([path.name for path in own.parent.iterdir()], ["policy.json"])
 
     def test_flag_must_be_bool(self):
         self.set_manifest([{"repo": "owner/demo", "workflow_policy": "yes"}])

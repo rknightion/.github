@@ -40,31 +40,38 @@ The `Trusted workflow lint` check of a public repository. The repository keeps a
 That workflow reads `collect.rb` and `self-test` from the pull request's base commit, so a pull
 request that changes them is judged by the copy already on the base branch.
 
-A job that needs an image other than `ubuntu-24.04` is named in the repository's own
-`.github/workflow-policy/runners.json`, which the sync never writes and the engine also reads from
-the base:
+Everything the check approves is in the repository's own `.github/workflow-policy/policy.json`,
+which the sync never writes and the engine reads from the base. The check refuses a repository
+without it. Both keys are required:
 
 ```json
 {
-  ".github/workflows/ci.yml": {
-    "native-checks": "ubuntu-24.04-arm",
-    "linux": {"matrix": {"include": [{"runner": "ubuntu-24.04"}, {"runner": "ubuntu-24.04-arm"}]}}
+  "audited_workflows": {
+    "ac-evidence.yml": ["<git blob id of an audited version>"],
+    "pr-metadata.yml": ["<git blob id of an audited version>"]
+  },
+  "runners": {
+    ".github/workflows/ci.yml": {
+      "native-checks": "ubuntu-24.04-arm",
+      "linux": {"matrix": {"include": [{"runner": "ubuntu-24.04"}, {"runner": "ubuntu-24.04-arm"}]}}
+    }
   }
 }
 ```
 
-A named job must match exactly (a matrix job also runs on `${{ matrix.runner }}`), and its workflow
-is checked whatever its triggers are. Only images in `HOSTED_IMAGES` in `collect.rb` can be named. A
-new exception therefore merges before the job that uses it.
+`audited_workflows` holds the versions of the shared reusable workflows this repository has
+audited, by the blob id `git rev-parse <commit>:.github/workflows/<name>` prints. The list is per
+repository on purpose: a vend pull request merges by itself, so it must not be able to approve a
+new version of a hub workflow.
 
-`AUDITED_WORKFLOWS` in `collect.rb` holds the version of each shared reusable workflow that an
-enrolled repository pins. It is one list for all of them: an entry added here reaches every
-enrolled repository through the sync, so audit a new version of a reusable before adding it, and
-drop a version once nothing pins it. A repository's pin bump that needs a new entry waits for the
-sync to merge.
+A job that needs an image other than `ubuntu-24.04` is named in `runners` and must match exactly (a
+matrix job also runs on `${{ matrix.runner }}`), and its workflow is checked whatever its triggers
+are. Only images in `HOSTED_IMAGES` in `collect.rb` can be named.
 
-To enrol: land `runners.json` if the repository has exceptions, set the manifest flag and let the
-sync pull request merge, then replace the workflow in its own pull request.
+A new version or exception therefore merges before the pin bump or job that uses it.
+
+To enrol: land `policy.json`, set the manifest flag and let the sync pull request merge, then
+replace the workflow in its own pull request.
 
 ## Orbit design summary
 

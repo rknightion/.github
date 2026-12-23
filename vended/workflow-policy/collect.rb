@@ -10,22 +10,18 @@ require 'psych'
 LINUX = 'ubuntu-24.04'
 # Every image a repository may name. A new GitHub-hosted image is added here, not by a repository.
 HOSTED_IMAGES = [LINUX, 'ubuntu-24.04-arm', 'macos-26', 'xcode-27'].freeze
-# A repository's own runner exceptions, read from the base commit. See vended/README.md.
-DECLARATION = '.github/workflow-policy/runners.json'
+# The repository's own audited shared workflow versions and runner exceptions, read from the base
+# commit. The sync never writes it, so only a change to the repository can approve either. See
+# vended/README.md.
+POLICY = '.github/workflow-policy/policy.json'
 WORKFLOW = %r{\A\.github/workflows/[^/]+\.ya?ml\z}
 MANIFESTS = %w[action.yml action.yaml].freeze
 WAIVER = /#\s*(zizmor|actionlint)\s*:/i
-# The runs-on input is meaningful only for these audited callees. List
-# the Git blob id of each audited version, so a hub release that leaves
-# the file alone needs no change here. The list holds what each enrolled repository pins: add a
-# version when it has been audited and drop it when no repository pins it any more.
+# The runs-on input is meaningful only for the audited versions of these
+# callees, listed by Git blob id so a hub release that leaves a file alone
+# needs no new audit.
 HUB = 'https://github.com/rknightion/.github.git'
 HUB_CALL = %r{\Arknightion/\.github/(\.github/workflows/([^/@]+))@(.+)\z}
-AUDITED_WORKFLOWS = {
-  # v1.53.0, v1.58.0
-  'ac-evidence.yml' => %w[82b4a9f12ec2f2c58d470017861dd7dd0522c7ef 14dba52b2ba38ed9e4f02999ec4815e6e8a7336d],
-  'pr-metadata.yml' => %w[2f92715ca43a2476eede0abc39b891b50b40d89e 4c4a8b7a915428ef37b8714983e467e69580cf0f]
-}.freeze
 
 def git(*args, missing_ok: false)
   out, _, status = Open3.capture3('git', '-C', 'candidate', *args)
@@ -137,9 +133,9 @@ def hub_commits
   end
 end
 
-def audited?(ref)
+def audited?(ref, audits)
   _, file, name, pin = HUB_CALL.match(ref).to_a
-  return false unless blobs = AUDITED_WORKFLOWS[name]
+  return false unless blobs = audits[name]
 
   abort "Shared workflow #{name} must be pinned to a full commit" unless /\A[0-9a-f]{40}\z/.match?(pin)
   abort "Shared workflow #{name} is pinned to a commit outside the hub's main branch" unless
@@ -150,19 +146,35 @@ def audited?(ref)
   abort "Shared workflow #{name} changed at the pinned commit and needs a new audit"
 end
 
-# {workflow path => {job id => image, or {'matrix' => the exact strategy matrix}}}. A declared job
-# must match exactly, and a workflow named here is checked whatever its triggers are.
-def declared_runners(data)
-  return {} unless data
+# {"audited_workflows": {reusable file name => [blob ids]},
+#  "runners": {workflow path => {job id => image, or {'matrix' => the exact strategy matrix}}}}
+# A declared job must match exactly, and a workflow named in runners is checked whatever its
+# triggers are.
+def repository_policy(data)
+  unless data
+    abort "Missing #{POLICY} on the base branch: it lists this repository's audited shared workflow " \
+          'versions and runner exceptions'
+  end
 
-  runners = JSON.parse(data)
+  policy = JSON.parse(data)
+  invalid = "Invalid #{POLICY} on the base branch"
+  abort invalid unless policy.is_a?(Hash) && policy.keys.sort == %w[audited_workflows runners]
+
+  audits, runners = policy.values_at('audited_workflows', 'runners')
+  abort invalid unless audits.is_a?(Hash) && audits.all? { |name, blobs| audit_list?(name, blobs) }
+
   valid = runners.is_a?(Hash) && runners.all? do |path, jobs|
     WORKFLOW.match?(path) && jobs.is_a?(Hash) && !jobs.empty? && jobs.values.all? { |rule| runner_rule?(rule) }
   end
-  abort 'Invalid workflow runner declaration' unless valid
-  runners
+  abort invalid unless valid
+  policy
 rescue JSON::ParserError
-  abort 'Invalid workflow runner declaration'
+  abort "Invalid #{POLICY} on the base branch"
+end
+
+def audit_list?(name, blobs)
+  /\A[a-z0-9-]+\.yml\z/.match?(name) && blobs.is_a?(Array) &&
+    blobs.all? { |blob| blob.is_a?(String) && /\A[0-9a-f]{40}\z/.match?(blob) }
 end
 
 def runner_rule?(rule)
@@ -180,8 +192,8 @@ def declared?(job, rule)
   job['runs-on'] == '${{ matrix.runner }}' && job.dig('strategy', 'matrix') == rule['matrix']
 end
 
-def hosted?(path, id, job, workflows, runners)
-  if (rule = runners.dig(path, id))
+def hosted?(path, id, job, workflows, policy)
+  if (rule = policy['runners'].dig(path, id))
     return declared?(job, rule)
   end
 
@@ -192,14 +204,14 @@ def hosted?(path, id, job, workflows, runners)
       callee = workflows[ref.delete_prefix('./')]
       return callee && events(callee.last).include?('workflow_call')
     end
-    return job.dig('with', 'runs-on') == LINUX && audited?(ref)
+    return job.dig('with', 'runs-on') == LINUX && audited?(ref, policy['audited_workflows'])
   end
   job['runs-on'] == LINUX
 end
 
 base = ENV.fetch('BASE')
 abort 'Expected the pull request merge commit' unless git('rev-parse', 'HEAD^1').strip == base
-runners = declared_runners(git('show', "#{base}:#{DECLARATION}", missing_ok: true))
+policy = repository_policy(git('show', "#{base}:#{POLICY}", missing_ok: true))
 workflows = {}
 manifests = {}
 git('ls-tree', '-rz', 'HEAD').split("\0").each do |entry|
@@ -237,10 +249,10 @@ workflows.each do |path, (_, workflow)|
   # Only push, scheduled and manual workflows are exempt. For
   # example, issue comments and workflow_run can follow a PR too.
   triggers = events(workflow)
-  needs_hosted = runners.key?(path) || triggers.empty? || !(triggers - %w[push schedule workflow_dispatch]).empty?
+  needs_hosted = policy['runners'].key?(path) || triggers.empty? || !(triggers - %w[push schedule workflow_dispatch]).empty?
   workflow.fetch('jobs').each do |id, job|
     check_action_steps(job.fetch('steps', []), manifests, path)
-    next unless needs_hosted && !hosted?(path, id, job, workflows, runners)
+    next unless needs_hosted && !hosted?(path, id, job, workflows, policy)
 
     warn "Workflow job #{id.dump} in #{path.dump}"
     abort 'Expected an approved GitHub-hosted runner'
