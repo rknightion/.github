@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.63.0](https://github.com/rknightion/.github/compare/v1.62.0...v1.63.0) (2026-12-23)
+
+
+### Features
+
+* **container-publish:** lease the build tracing token ([#762](https://github.com/rknightion/.github/issues/762)) ([e04215f](https://github.com/rknightion/.github/commit/e04215fb0c01a5f99f6e5ea20fc2e7da2db858c2))
+
 ## [1.62.0](https://github.com/rknightion/.github/compare/v1.61.0...v1.62.0) (2026-12-22)
 
 
