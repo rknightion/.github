@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.64.0](https://github.com/rknightion/.github/compare/v1.63.0...v1.64.0) (2026-12-23)
+
+
+### Features
+
+* **vend:** vend the trusted workflow policy engine ([#768](https://github.com/rknightion/.github/issues/768)) ([bc2815b](https://github.com/rknightion/.github/commit/bc2815b7a900d651d21c785fbcc740dd2b854b61))
+
+
+### Build & CI
+
+* **pr-metadata:** turn on repository hygiene here and tidy the vend list ([#758](https://github.com/rknightion/.github/issues/758)) ([58b791f](https://github.com/rknightion/.github/commit/58b791f660de0bed4047c8a2289717a573da512f))
+
+
+### Documentation
+
+* **vended:** format the page kind table for Prettier ([#767](https://github.com/rknightion/.github/issues/767)) ([43ae150](https://github.com/rknightion/.github/commit/43ae150aec39e78042ae49111ae2dec94494efae))
+
 ## [1.63.0](https://github.com/rknightion/.github/compare/v1.62.0...v1.63.0) (2026-12-23)
 
 
