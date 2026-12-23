@@ -1029,5 +1029,38 @@ class TestFrontmatter(unittest.TestCase):
         self.assertEqual(m["allowed-tools"], ["Bash", "Read"])
 
 
+class TestWorkflowPolicy(VendCase):
+    """vended/workflow-policy/ lands at .github/workflow-policy/, only where the manifest opts in."""
+
+    FILES = (".github/workflow-policy/collect.rb", ".github/workflow-policy/self-test")
+
+    def setUp(self):
+        super().setUp()
+        (self.src / "vended" / "workflow-policy").mkdir()
+        for rel in self.FILES:
+            name = Path(rel).name
+            (self.src / "vended" / "workflow-policy" / name).write_text(f"# {name}\n")
+
+    def test_opt_in_only_and_repository_files_stay(self):
+        self.assertEqual(self.run_vend()[0], 0)
+        self.assertFalse((self.tgt / ".github" / "workflow-policy").exists())
+
+        own = self.tgt / ".github" / "workflow-policy" / "runners.json"
+        own.parent.mkdir(parents=True)
+        own.write_text("{}\n")
+        self.set_manifest([{"repo": "owner/demo", "workflow_policy": True}])
+        rc, summary, _ = self.run_vend()
+        self.assertEqual(rc, 0)
+        self.assertEqual(summary["changed"], [*self.FILES, ".vended.json"])
+
+        self.set_manifest([{"repo": "owner/demo"}])
+        self.assertEqual(self.run_vend()[0], 0)
+        self.assertEqual([path.name for path in own.parent.iterdir()], ["runners.json"])
+
+    def test_flag_must_be_bool(self):
+        self.set_manifest([{"repo": "owner/demo", "workflow_policy": "yes"}])
+        self.assertEqual(self.run_vend()[0], 2)
+
+
 if __name__ == "__main__":
     unittest.main()

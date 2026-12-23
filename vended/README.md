@@ -23,6 +23,7 @@ and `.github/workflows/vend-sync.yml` runs it on every push to `main` that chang
 | `DESIGN.md` | `DESIGN.md` | Copied byte for byte when the manifest entry sets `"design_md": true`. It is the generated summary of the Orbit design system, for repositories that use Orbit. See Orbit design summary. |
 | `telemetry/names.md` | `.github/telemetry-names.md` | Copied byte for byte when the manifest entry sets `"telemetry_names": true`, which every exporter does. The words and names exporters share; `scripts/vend/test_vend.py` fails when its names differ from `telemetry/registry/`. |
 | `telemetry/AGENTS-fragment.md` | Inside the managed `AGENTS.md` block | One line pointing at that page, only for `"telemetry_names": true` when `agents_block` is on. |
+| `workflow-policy/` | `.github/workflow-policy/` | `collect.rb` and `self-test`, copied byte for byte when the manifest entry sets `"workflow_policy": true`. See Trusted workflow policy. |
 | (none) | `.vended.json` | The record of what was vended: source, ref, commit and a SHA-256 for each managed file. |
 
 The engine never writes `.github/privacy/patterns.txt`, `.github/privacy/allow.txt` or
@@ -30,6 +31,40 @@ The engine never writes `.github/privacy/patterns.txt`, `.github/privacy/allow.t
 
 Nothing under `.github/workflows/` is vended. The sync token has no `workflows` permission, and a
 repository's callers of the reusable workflows here are written by hand when it migrates.
+
+## Trusted workflow policy
+
+The `Trusted workflow lint` check of a public repository. The repository keeps a copy of
+[`docs/workflow-policy/workflow-policy.yml`](../docs/workflow-policy/workflow-policy.yml) as
+`.github/workflows/workflow-policy.yml`, written by hand because the sync cannot write workflows.
+That workflow reads `collect.rb` and `self-test` from the pull request's base commit, so a pull
+request that changes them is judged by the copy already on the base branch.
+
+A job that needs an image other than `ubuntu-24.04` is named in the repository's own
+`.github/workflow-policy/runners.json`, which the sync never writes and the engine also reads from
+the base:
+
+```json
+{
+  ".github/workflows/ci.yml": {
+    "native-checks": "ubuntu-24.04-arm",
+    "linux": {"matrix": {"include": [{"runner": "ubuntu-24.04"}, {"runner": "ubuntu-24.04-arm"}]}}
+  }
+}
+```
+
+A named job must match exactly (a matrix job also runs on `${{ matrix.runner }}`), and its workflow
+is checked whatever its triggers are. Only images in `HOSTED_IMAGES` in `collect.rb` can be named. A
+new exception therefore merges before the job that uses it.
+
+`AUDITED_WORKFLOWS` in `collect.rb` holds the version of each shared reusable workflow that an
+enrolled repository pins. It is one list for all of them: an entry added here reaches every
+enrolled repository through the sync, so audit a new version of a reusable before adding it, and
+drop a version once nothing pins it. A repository's pin bump that needs a new entry waits for the
+sync to merge.
+
+To enrol: land `runners.json` if the repository has exceptions, set the manifest flag and let the
+sync pull request merge, then replace the workflow in its own pull request.
 
 ## Orbit design summary
 
@@ -133,7 +168,7 @@ that cannot be read is a usage error (exit 2).
    ```
 
    Leave out `skills` to get the default set, or list skill names to choose them. A flag left out
-   counts as true (this includes `docs_style`), except `grafana_sandbox`, `python_standard`, `design_md` and `telemetry_names`, which count as false. Opt in to
+   counts as true (this includes `docs_style`), except `grafana_sandbox`, `python_standard`, `design_md`, `telemetry_names` and `workflow_policy`, which count as false. Opt in to
    any of them with `true`. Do not opt in for Python before the [consumer gate](../docs/python-standard.md)
    is green.
 2. Add the repository to the `repositories` list of the OpenBao permission set for its owner,
@@ -171,14 +206,14 @@ sync, an `AGENTS.md` whose block (markers included) was removed gets the block i
 a deleted `AGENTS.md` is recreated. To stop receiving a file, opt out in the repository's entry in
 `manifest.json` here: set the relevant flag to `false`, or list only the wanted skills in `skills`.
 The next sync leaves `CONTRIBUTING.md`, `AGENTS.md`, `.github/docs-style.md` and the pull request template in place for the
-repository to own. It removes a dropped skill, the privacy files, the Grafana Dockerfile, `DESIGN.md`, the telemetry names page or the
-Ruff base when they still match the record. Remove the project's `extend` setting before opting out
+repository to own. It removes a dropped skill, the privacy files, the Grafana Dockerfile, `DESIGN.md`, the telemetry names page, the
+workflow policy engine or the Ruff base when they still match the record. Remove the project's `extend` setting before opting out
 of the Ruff base. If `agents_block` remains on, opting out of `python_standard` also removes the
 Python guidance from the managed block.
 
 The record is trusted only for paths the engine can own: files under `.agents/skills/<name>/`,
 `.github/privacy/sweep`, `.github/privacy/identifier-patterns.txt`, `.grafana/Dockerfile`,
-`.github/python/ruff.toml`, `.github/docs-style.md`, `.github/telemetry-names.md`, `DESIGN.md`, `CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`,
+`.github/python/ruff.toml`, `.github/docs-style.md`, `.github/telemetry-names.md`, `.github/workflow-policy/collect.rb`, `.github/workflow-policy/self-test`, `DESIGN.md`, `CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`,
 the root or `docs/`. A record naming any other path is a usage error (exit 2). `--force` then treats the
 record as absent; it never deletes a path outside that set.
 
