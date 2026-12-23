@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.64.2](https://github.com/rknightion/.github/compare/v1.64.1...v1.64.2) (2026-12-23)
+
+
+### Bug Fixes
+
+* **vend:** send the telemetry names page to the two exporters that lack it ([#771](https://github.com/rknightion/.github/issues/771)) ([e4ecaa9](https://github.com/rknightion/.github/commit/e4ecaa9742d6d6375d67c7ff15805aa3936d982f))
+
 ## [1.64.1](https://github.com/rknightion/.github/compare/v1.64.0...v1.64.1) (2026-12-23)
 
 
