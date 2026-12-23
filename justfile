@@ -44,14 +44,14 @@ fmt:
 [no-exit-message]
 fmt-check:
     just --fmt --check
-    uv run --locked ruff format --check .
+    uv run --locked ruff format --check . vended/workflow-policy/self-test
 
 # lint Python, workflows, composite actions and shell scripts
 [group('check')]
 [no-exit-message]
 lint:
-    uv run --locked ruff check .
-    actionlint -color
+    uv run --locked ruff check . vended/workflow-policy/self-test
+    actionlint -color docs/workflow-policy/workflow-policy.yml .github/workflows/*.yml
     zizmor --no-exit-codes .github/workflows/ .github/actions/
     shellcheck $(git ls-files '*.sh')
 

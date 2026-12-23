@@ -65,6 +65,12 @@ GRAFANA_LEGACY_DOCKERFILE_SHA256 = (
     "dd2b228027aa332f7728b6f89a478b98e3520c8dee110b10cf6f413dddc6704d"
 )
 
+# vended/workflow-policy/ becomes .github/workflow-policy/, the engine and self-test of the trusted
+# workflow policy check, in a repository whose manifest entry sets workflow_policy. Opt-in: the
+# repository's own workflow and policy.json are never written.
+WORKFLOW_POLICY_FILES = ("collect.rb", "self-test")
+WORKFLOW_POLICY_DEST = ".github/workflow-policy"
+
 # vended/DESIGN.md becomes DESIGN.md, the generated summary of the Orbit design system
 # (https://design.m7kni.io/DESIGN.md), in a repository whose manifest entry sets design_md. Opt-in:
 # elsewhere a root DESIGN.md is the repository's own document.
@@ -109,6 +115,7 @@ MANIFEST_FLAGS = (
     "docs_style",
     "design_md",
     "telemetry_names",
+    "workflow_policy",
 )
 MANIFEST_KEYS = {"repo", "skills", *MANIFEST_FLAGS}
 
@@ -544,7 +551,7 @@ def recordable(rel: str) -> bool:
     """True for a path the engine can own, so a record key outside it is never deleted.
 
     Skill files, the two privacy files, the docs style guide, the telemetry names page, the Grafana Dockerfile,
-    the Ruff base, DESIGN.md, CONTRIBUTING.md, AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
+    the workflow policy engine, the Ruff base, DESIGN.md, CONTRIBUTING.md, AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
     """
     if rel in (CONTRIBUTING_PATH, AGENTS_PATH) or rel in {
         f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES
@@ -558,6 +565,8 @@ def recordable(rel: str) -> bool:
     ) or is_pr_template_path(rel):
         return True
     if rel in {f"{GRAFANA_DEST}/{n}" for n in GRAFANA_FILES}:
+        return True
+    if rel in {f"{WORKFLOW_POLICY_DEST}/{n}" for n in WORKFLOW_POLICY_FILES}:
         return True
     parts = PurePosixPath(rel).parts
     return (
@@ -1043,6 +1052,19 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
             if not src.is_file() or src.is_symlink():
                 raise UsageError(
                     f"{repo}: grafana_sandbox is set but vended/grafana/{name} does not exist"
+                )
+            mode = stat.S_IMODE(src.stat().st_mode)
+            guarded(
+                plan_whole_file, rel, target, rel, src.read_bytes(), mode, recorded, force, plan
+            )
+
+    if entry.get("workflow_policy", False):
+        for name in WORKFLOW_POLICY_FILES:
+            src = source / "vended" / "workflow-policy" / name
+            rel = f"{WORKFLOW_POLICY_DEST}/{name}"
+            if not src.is_file() or src.is_symlink():
+                raise UsageError(
+                    f"{repo}: workflow_policy is set but vended/workflow-policy/{name} does not exist"
                 )
             mode = stat.S_IMODE(src.stat().st_mode)
             guarded(
