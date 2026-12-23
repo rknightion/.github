@@ -196,6 +196,42 @@ class WorkflowPolicyTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Expected the pull request merge commit", result.stderr)
 
+    def test_caller_runs_again_when_the_base_branch_changes(self) -> None:
+        template = TEMPLATE.read_text(encoding="utf-8")
+
+        self.assertIn("\n    types: [opened, edited, reopened, synchronize]\n", template)
+        # A skipped job counts as a passed required check, so no event may skip this one.
+        self.assertNotIn("\n    if:", template)
+
+    def test_caller_refuses_a_base_commit_that_is_not_on_the_base_branch(self) -> None:
+        script = run_block("Require the base commit to be on the base branch")
+        with tempfile.TemporaryDirectory() as temp:
+            gh = Path(temp) / "gh"
+            gh.write_text("#!/bin/sh\nprintf '%s\\n' \"$COMPARE_STATUS\"\n", encoding="utf-8")
+            gh.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{temp}{os.pathsep}{os.environ['PATH']}",
+                "GITHUB_REPOSITORY": "example/repository",
+                "BASE": "0" * 40,
+                "BASE_REF": "main",
+            }
+            for status, accepted in (
+                ("identical", True),
+                ("ahead", True),
+                ("behind", False),
+                ("diverged", False),
+            ):
+                with self.subTest(status=status):
+                    result = subprocess.run(
+                        ["bash", "-e", "-c", script],
+                        env={**env, "COMPARE_STATUS": status},
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(result.returncode == 0, accepted, result.stderr)
+
     def test_caller_keeps_the_required_check_name_and_runs_nothing_from_the_checkout(self) -> None:
         template = TEMPLATE.read_text(encoding="utf-8")
 

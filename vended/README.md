@@ -42,6 +42,11 @@ request that changes them is judged by the copy already on the base branch. The 
 first parent of the merge commit GitHub built for the run. The event's `base.sha` is not used: it
 goes stale once the base branch moves.
 
+The caller also runs on `edited`, because retargeting a pull request leaves its head, and so the old
+result, in place. It fails when the base commit is not on the pull request's base branch; push or run
+`gh pr update-branch` then. The other callers here leave `edited` out, as this one has no
+concurrency group to cancel a run with.
+
 Everything the check approves is in the repository's own `.github/workflow-policy/policy.json`,
 which the sync never writes and the engine reads from the base. The check refuses a repository
 without it. Both keys are required:
