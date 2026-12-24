@@ -3171,7 +3171,7 @@
       "files": {
         "SKILL.md": {
           "mode": "100644",
-          "sha256": "e639e48d08caa258c3aeda4b27de922a1dec31ae84ae2c662890a8154c83dd21"
+          "sha256": "d46439bc18589decfe12a8100b9af8128f07c01d7b6e58e3ac3643ba54b27d6d"
         }
       },
       "path": "skills/review/review",
@@ -3216,7 +3216,7 @@
     "dzhng/skills": {
       "license_path": "LICENSE",
       "license_sha256": "653bb41fb060605c0e01fd72e6e6be72bffef192e0ab6ae8b0cd4abf9ba8d040",
-      "sha": "74c9eaaa05c458f241808a223638adf613df5aaa",
+      "sha": "eac0baf1a947f59addcf2c25b285fbd12102e62b",
       "url": "https://github.com/dzhng/skills.git"
     },
     "mattpocock/skills": {
