@@ -21,7 +21,7 @@
   {"repo": "m7kni/brewmdm-linux-agent", "workflow_policy": true},
   {"repo": "m7kni/brewmdm-website", "design_md": true, "workflow_policy": true},
   {"repo": "m7kni/brewmdm-environments", "privacy_sweep": false},
-  {"repo": "m7kni/brewmdm-control-plane", "design_md": true},
+  {"repo": "m7kni/brewmdm-control-plane", "design_md": true, "workflow_policy": true},
   {"repo": "m7kni/brewmdm-macos-agent", "workflow_policy": true},
   {"repo": "m7kni/brewmdm-protocol", "workflow_policy": true},
   {"repo": "m7kni/brewmdm-agent-core", "skills": [], "contributing": false, "agents_block": false, "pr_template": false, "workflow_policy": true},
