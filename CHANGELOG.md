@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.64.4](https://github.com/rknightion/.github/compare/v1.64.3...v1.64.4) (2026-12-24)
+
+
+### Bug Fixes
+
+* **workflow-policy:** run each self-test only when its own setup succeeded ([#779](https://github.com/rknightion/.github/issues/779)) ([e271f86](https://github.com/rknightion/.github/commit/e271f86bed18b9cc28cbe44433ebc502a5016773))
+
 ## [1.64.3](https://github.com/rknightion/.github/compare/v1.64.2...v1.64.3) (2026-12-23)
 
 
