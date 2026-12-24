@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.65.0](https://github.com/rknightion/.github/compare/v1.64.4...v1.65.0) (2026-12-24)
+
+
+### Features
+
+* **vended:** send the workflow policy to the BrewMDM control plane ([#783](https://github.com/rknightion/.github/issues/783)) ([48bc649](https://github.com/rknightion/.github/commit/48bc64913cf67c55d2c7eb8602f09ce43cf40075))
+
 ## [1.64.4](https://github.com/rknightion/.github/compare/v1.64.3...v1.64.4) (2026-12-24)
 
 
