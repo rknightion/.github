@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.65.1](https://github.com/rknightion/.github/compare/v1.65.0...v1.65.1) (2026-12-24)
+
+
+### Miscellaneous
+
+* **vended:** pin dzhng/skills 74c9eaaa05c4 ([#786](https://github.com/rknightion/.github/issues/786)) ([ad06732](https://github.com/rknightion/.github/commit/ad06732f41422b64326001ebbcf509994173aeca))
+* **vended:** pin dzhng/skills eac0baf1a947 ([#789](https://github.com/rknightion/.github/issues/789)) ([2ef8d8b](https://github.com/rknightion/.github/commit/2ef8d8b52bc41143496471a717e63ba66eb79d72))
+
 ## [1.65.0](https://github.com/rknightion/.github/compare/v1.64.4...v1.65.0) (2026-12-24)
 
 
