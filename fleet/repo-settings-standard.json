@@ -634,13 +634,6 @@
           "bypass_mode": "always"
         }
       ],
-      "m7kni/cloud-dev-environment": [
-        {
-          "actor_type": "RepositoryRole",
-          "actor_id": 5,
-          "bypass_mode": "always"
-        }
-      ],
       "m7kni/ci-fleet": [
         {
           "actor_type": "RepositoryRole",
@@ -673,7 +666,6 @@
     "tracker_bypass_allow_admin": [
       "m7kni/brewmdm-docs",
       "m7kni/ci-fleet",
-      "m7kni/cloud-dev-environment",
       "m7kni/m7kni-com-site",
       "m7kni/m7kni-net-site",
       "m7kni/notesbackup",
