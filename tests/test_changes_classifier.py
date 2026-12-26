@@ -41,6 +41,10 @@ OLD = "3dacb3010d3967dfa9d7619c2d61dc7af14d72dc"
 NEW = "a6e7f83c8fd233841120fc14c0412124a445c306"
 BASE = "b" * 40
 HEAD = "c" * 40
+MANIFEST = ".release-please-manifest.json"
+# Test-owned contents for the two release compare fixtures.
+HUB_MANIFEST = ('{\n  ".": "1.34.1"\n}\n', '{\n  ".": "1.35.0"\n}\n')
+CHART_MANIFEST = ('{".":"0.20.1"}\n', '{".":"0.20.2"}\n')
 VENDED = """
 .agents/skills/**
 .claude/skills/**
@@ -121,8 +125,15 @@ def run(
     vended=None,
     count=True,
     read_file=None,
+    manifest=HUB_MANIFEST,
 ):
     files = counted(files) if count else files
+    read_manifest = reader({(MANIFEST, BASE): manifest[0], (MANIFEST, HEAD): manifest[1]})
+    read_extra = read_file or reader({})
+
+    def read(path, commit):
+        return (read_manifest if path == MANIFEST else read_extra)(path, commit)
+
     return c.classify(
         files,
         author=author,
@@ -130,7 +141,7 @@ def run(
         renovate_authors=[RENOVATE],
         version_files=c.VersionFiles(list(version_files)),
         vended=c.matcher(c.parse_list(vended)) if vended else None,
-        read_file=read_file,
+        read_file=read,
         base=BASE,
         head=HEAD,
     )
@@ -318,6 +329,7 @@ class ReleaseOnly(unittest.TestCase):
             load("release-please-chart.json"),
             author="rknightion-token-broker[bot]",
             version_files=self.CHART,
+            manifest=CHART_MANIFEST,
         )
         self.assertEqual(out["release_only"], "true", out["reason"])
         self.assertEqual(out["app"], "false")
@@ -347,7 +359,7 @@ class ReleaseOnly(unittest.TestCase):
                 ),
             },
         ]
-        out = run(files, version_files=[*self.CHART, "package.json"])
+        out = run(files, version_files=[*self.CHART, "package.json"], manifest=CHART_MANIFEST)
         self.assertEqual(out["release_only"], "false")
         self.assertIn(
             "package.json is a JSON version file with no version field named",
@@ -365,7 +377,8 @@ class ReleaseOnly(unittest.TestCase):
                 chart = next(f for f in files if f["filename"].endswith("Chart.yaml"))
                 self.assertIn(old, chart["patch"])
                 chart["patch"] = chart["patch"].replace(old, new)
-                self.assertEqual(run(files, version_files=self.CHART)["release_only"], "false")
+                out = run(files, version_files=self.CHART, manifest=CHART_MANIFEST)
+                self.assertEqual(out["release_only"], "false", out["reason"])
 
     def test_version_files_without_the_manifest_are_not(self):
         files = [
@@ -839,7 +852,13 @@ class EndToEnd(unittest.TestCase):
     def script(self, files=None, **kw):
         return run_script(self, files, **kw)
 
-    def serve(self, **kw):
+    def serve(self, manifest=None, **kw):
+        if manifest is not None:
+            kw["contents"] = {
+                f"{MANIFEST}?ref={BASE}": manifest[0],
+                f"{MANIFEST}?ref={HEAD}": manifest[1],
+                **kw.get("contents", {}),
+            }
         api = FakeCompareAPI(**kw)
         self.addCleanup(api.close)
         return api
@@ -1016,6 +1035,7 @@ class EndToEnd(unittest.TestCase):
             with self.subTest(dep=dep):
                 api = self.serve(
                     body={"files": files},
+                    manifest=HUB_MANIFEST,
                     contents={
                         f"package.json?ref={BASE}": body % ("1.34.1", "1.0.0"),
                         f"package.json?ref={HEAD}": body % ("1.35.0", dep),
@@ -1031,6 +1051,8 @@ class EndToEnd(unittest.TestCase):
                 self.assertEqual(
                     [p for p, _ in api.requests][1:],
                     [
+                        f"/repos/rknightion/example/contents/{MANIFEST}?ref={BASE}",
+                        f"/repos/rknightion/example/contents/{MANIFEST}?ref={HEAD}",
                         f"/repos/rknightion/example/contents/package.json?ref={BASE}",
                         f"/repos/rknightion/example/contents/package.json?ref={HEAD}",
                     ],
@@ -1051,6 +1073,7 @@ class EndToEnd(unittest.TestCase):
             with self.subTest(suffix=suffix):
                 api = self.serve(
                     body={"files": files},
+                    manifest=HUB_MANIFEST,
                     contents={
                         f"version.txt?ref={BASE}": f"1.34.1\n{suffix}",
                         f"version.txt?ref={HEAD}": f"1.35.0\n{suffix}",
@@ -1086,6 +1109,7 @@ class EndToEnd(unittest.TestCase):
                     )
                     api = self.serve(
                         body={"files": files},
+                        manifest=HUB_MANIFEST,
                         contents={
                             f"{path}?ref={BASE}": body % ("1.34.1", "1.34.1"),
                             f"{path}?ref={HEAD}": body % ("1.35.0", other),
@@ -1122,7 +1146,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_release_and_vended_inputs_reach_the_classifier(self):
         files = load("release-please-chart.json")
-        api = self.serve(body={"files": files})
+        api = self.serve(body={"files": files}, manifest=CHART_MANIFEST)
         out, _ = self.script(
             files,
             api=api.url,

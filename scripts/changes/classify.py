@@ -11,9 +11,10 @@ event's exact base and head commits (no checkout of the pull request), and write
                  place, under .github/workflows/. A composite-action pin or any other
                  change makes it false.
   release_only   only changelogs, .release-please-manifest.json and the caller's
-                 version files change; in the manifest only version numbers change, and
-                 in a version file only its designated version fields, each to a version
-                 the manifest now records. A file can also hold just the version.
+                 version files change; the manifest keeps the same entries and only
+                 their versions change. In a version file only its designated version
+                 fields change, each to a new version in the manifest. A file can also
+                 hold just the version.
   vended_only    only files matching the caller's vended-paths globs change.
   docs_only      only ordinary Markdown documentation files at the repository root or
                  under docs/ change (including both names on a rename).
@@ -388,6 +389,33 @@ def load_json(data: bytes):
     return json.loads(data.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
 
 
+def manifest_versions(manifest, read_file, base, head):
+    """Return new versions from changed entries of the same manifest at both commits."""
+    blocks = read_patch(manifest)
+    if manifest.get("status") != "modified" or blocks is None:
+        return None, f"{MANIFEST} has no complete in-place diff to read"
+    if version_only_patch(blocks) is None:
+        return None, f"{MANIFEST} changes more than version numbers"
+    if read_file is None or not base or not head:
+        return None, f"{MANIFEST} cannot be read at both commits"
+    try:
+        old, new = (load_json(read_file(MANIFEST, commit)) for commit in (base, head))
+    except (Closed, ValueError) as exc:
+        return None, f"{MANIFEST} could not be read as unambiguous JSON ({type(exc).__name__})"
+    if not all(
+        isinstance(doc, dict)
+        and all(isinstance(v, str) and WHOLE_VERSION_RE.fullmatch(v) for v in doc.values())
+        for doc in (old, new)
+    ):
+        return None, f"{MANIFEST} does not contain only version entries at both commits"
+    if old.keys() != new.keys():
+        return None, f"{MANIFEST} does not keep the same entries at both commits"
+    versions = {version for key, version in new.items() if old[key] != version}
+    if not versions:
+        return None, f"{MANIFEST} does not change any entry's version"
+    return versions, ""
+
+
 MISSING = object()
 
 
@@ -585,13 +613,9 @@ def is_release_only(files, version_files, changelogs, read_file=None, base=None,
     manifest = by_name.get(MANIFEST)
     if manifest is None:
         return False, "version files change without the release-please manifest"
-    blocks = read_patch(manifest)
-    if manifest.get("status") != "modified" or blocks is None:
-        return False, f"{MANIFEST} has no complete in-place diff to read"
-    versions = version_only_patch(blocks)
-    if versions is None:
-        return False, f"{MANIFEST} changes more than version numbers"
-    new_versions = set(versions)
+    new_versions, reason = manifest_versions(manifest, read_file, base, head)
+    if new_versions is None:
+        return False, reason
     for name in sorted(names - changelogs - {MANIFEST}):
         ok, reason = version_file_check(
             by_name[name], version_files, new_versions, read_file, base, head
@@ -652,7 +676,7 @@ def classify(
     """Outputs for a complete list of changed files (each a compare API file entry).
 
     read_file(path, commit) returns a file's bytes from the merge base and head for
-    JSON, TOML and whole-file version entries.
+    the release manifest and JSON, TOML and whole-file version entries.
     """
     if not files:
         raise Closed("the comparison lists no changed files")

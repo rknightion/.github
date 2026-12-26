@@ -23,8 +23,9 @@ name: changes (reusable)
 #
 # Caller permissions: the job declares none, so it holds exactly what the caller's job grants (a
 # called workflow cannot raise its caller's grant, and a job asking for more than the caller gave
-# fails to start). Grant contents: read (the compare API, and the contents API for JSON, TOML and
-# whole-file version entries); with tested-check also pull-requests: read and checks: read.
+# fails to start). Grant contents: read (the compare API, and the contents API for the release
+# manifest and JSON, TOML and whole-file version entries); with tested-check also pull-requests:
+# read and checks: read.
 # Grant nothing else, and no write. No secrets are used. Check run name: the caller's job name,
 # " / ", then this job's name "classify".
 

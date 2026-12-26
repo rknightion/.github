@@ -26,7 +26,7 @@ All are strings.
 | --- | --- |
 | `app` | `'true'` unless one of the four below is `'true'`. Gate application suites on this. |
 | `hub_pins_only` | `'true'` when the pull request was opened by a `renovate-authors` login from a branch of the same repository, every changed file is a modified file under `.github/workflows/`, and every changed line replaces a job-level `uses: rknightion/.github/.github/workflows/<file>@<40-hex sha>` line in place, with the same indent, quoting and reusable file; only the SHA and the trailing comment may differ. A composite action pin (`.github/actions/...`), any other action, an added or removed line, or any other change makes it `'false'`. |
-| `release_only` | `'true'` when the changed files are only changelogs, `.release-please-manifest.json` and `version-files` entries; every changed line of the manifest differs only in version numbers; and in each version file only its designated version fields change, each to a version the manifest now records (see Version files). A version file that changes without the manifest makes it `'false'`. A pull request that only adds or modifies the configured changelogs is `'true'`. |
+| `release_only` | `'true'` when the changed files are only changelogs, `.release-please-manifest.json` and `version-files` entries; the manifest keeps the same entries and changes only their version values; and in each version file only its designated versions change, each to a new version in the manifest (see Version files). A version file that changes without the manifest makes it `'false'`. A pull request that only adds or modifies the configured changelogs is `'true'`. |
 | `vended_only` | `'true'` when every changed file (and the old name of a renamed one) matches a `vended-paths` glob. Always `'false'` without the input. |
 | `docs_only` | `'true'` when every changed file (and the old name of a renamed one) is an ordinary non-hidden `.md` file at the repository root or under `docs/`, excluding `pull_request_template.md` templates and test-parsed contract docs (`docs/ac-evidence/README.md`, `docs/changes/README.md`). |
 | `hub_workflows` | JSON list of the reusable workflow file names whose pins move, such as `["binaries.yml","zizmor.yml"]`, when `hub_pins_only`; otherwise `[]`. |
@@ -67,8 +67,12 @@ that image.
 
 ## Version files
 
+A changed manifest needs a complete in-place diff. The classifier also reads the manifest through the contents API
+at the merge base and head. Both copies must map the same set of entries to version strings, with no duplicate keys.
+If either copy cannot be read or validated, `release_only` is `'false'`.
+
 Each `version-files` line is a glob, optionally followed by a field selector or `:whole`. Only the designated
-versions may change, and only to a version the manifest now records. Any other change in the file, including a
+versions may change, and only to a version from a changed manifest entry. Any other change in the file, including a
 dependency moved to exactly the version being released, makes `release_only` `'false'`.
 
 | Entry | File | What may change |
