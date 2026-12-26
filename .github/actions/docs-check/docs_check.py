@@ -5,7 +5,7 @@
 #   "markdown==3.11.4",
 #   "markdown-it-py==4.4.0",
 #   "mdit-py-plugins==0.8.0",
-#   "pygments==2.21.0",
+#   "pygments==2.21.1",
 #   "pymdown-extensions==14.0.1",
 #   "pyyaml==6.0.5",
 # ]
