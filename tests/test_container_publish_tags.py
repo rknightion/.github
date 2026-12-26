@@ -13,7 +13,7 @@ MERGE = WORKFLOW.split("\n  merge:\n", 1)[1].split("\n  helm:\n", 1)[0]
 BRANCH = {"type=ref,event=branch", "type=sha,prefix={{branch}}-"}
 
 
-def render(tag, **overrides):
+def render(tag, *, checked_out_short_sha="", **overrides):
     context = {
         f"inputs.{name}": default == "true"
         for name, default in re.findall(
@@ -23,6 +23,8 @@ def render(tag, **overrides):
         )
     }
     context["inputs.release-tag"] = tag
+    context["inputs.checkout-ref"] = ""
+    context["steps.branch-sha.outputs.short"] = checked_out_short_sha
     context.update({f"inputs.{key}": value for key, value in overrides.items()})
     policy = re.search(r"^      PUBLISH_BRANCH_TAGS: (.+)$", MERGE, re.MULTILINE)
     if policy:
@@ -37,6 +39,35 @@ def render(tag, **overrides):
 
 
 class PublishTags(unittest.TestCase):
+    def test_branch_sha_tags(self):
+        workflow_sha = "0123456789abcdef0123456789abcdef01234567"
+        tested_sha = "fedcba9876543210fedcba9876543210fedcba98"
+        length = re.search(r'DOCKER_METADATA_SHORT_SHA_LENGTH: "(\d+)"', MERGE)
+        assert length is not None
+        workflow_short_sha = workflow_sha[: int(length[1])]
+
+        for checkout_ref, expected in (
+            ("", "main-0123456789ab"),
+            ("tested-ref", "main-fedcba987654"),
+        ):
+            with self.subTest(checkout_ref=checkout_ref):
+                tags = set()
+                for line in render(
+                    "", checked_out_short_sha=tested_sha[:12], **{"checkout-ref": checkout_ref}
+                ).splitlines():
+                    rule = dict(field.split("=", 1) for field in line.strip().split(","))
+                    if rule["enable"] == "false":
+                        continue
+                    match rule["type"]:
+                        case "ref":
+                            tags.add("main")
+                        case "sha" | "raw":
+                            value = workflow_short_sha if rule["type"] == "sha" else rule["value"]
+                            tags.add(rule["prefix"].replace("{{branch}}", "main") + value)
+                        case _:
+                            self.fail(f"Unexpected edge tag rule: {rule}")
+                self.assertEqual(tags, {"main", expected}, f"checkout-ref={checkout_ref!r}")
+
     def test_metadata_tag_sets(self):
         for tag in ("v1.2.3", "v1.2.3-rc.1", ""):
             release = (
