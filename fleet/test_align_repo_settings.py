@@ -953,10 +953,11 @@ class Rulesets(unittest.TestCase):
         self.assertEqual(align.required_contexts(want), ["iac-success"])
 
     def test_default_branch_detection(self):
-        self.assertTrue(align.is_default_branch_ruleset(self.existing_portina_iac()))
+        self.assertTrue(align.is_default_branch_ruleset(self.existing_portina_iac(), "main"))
         self.assertFalse(
             align.is_default_branch_ruleset(
-                {"target": "tag", "conditions": {"ref_name": {"include": ["refs/tags/v*"]}}}
+                {"target": "tag", "conditions": {"ref_name": {"include": ["refs/heads/main"]}}},
+                "main",
             )
         )
 

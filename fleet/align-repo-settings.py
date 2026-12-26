@@ -344,13 +344,12 @@ def expand_nested(uses: set[str], nested_of) -> tuple[set[str], set[str]]:
     return seen, unreadable
 
 
-def is_default_branch_ruleset(rs: dict) -> bool:
-    if rs.get("target") != "branch":
-        return False
+def is_default_branch_ruleset(rs: dict, default_branch: str | None) -> bool:
+    """Only manage rulesets that explicitly include the default branch and do not exclude it."""
     inc = ((rs.get("conditions") or {}).get("ref_name") or {}).get("include") or []
-    return "~DEFAULT_BRANCH" in inc or any(
-        i in ("refs/heads/main", "refs/heads/master") for i in inc
-    )
+    return (
+        "~DEFAULT_BRANCH" in inc or f"refs/heads/{default_branch}" in inc
+    ) and applies_to_default_branch(rs, default_branch)
 
 
 def _fnm_bracket(p: str, i: int, c: str) -> int | None:
@@ -1878,7 +1877,7 @@ class Aligner:
         db = repo.get("default_branch")
         # A foreign ruleset with the companion's name is still an ordinary default-branch ruleset if it
         # targets the default branch: it gets the normal tracker treatment, it is just never adopted.
-        branch = [r for r in detailed if is_default_branch_ruleset(r) and r is not named]
+        branch = [r for r in detailed if r is not named and is_default_branch_ruleset(r, db)]
         main = pick_main_ruleset(branch, ctx, self.std["rulesets"]["main_name"])
         others = [r for r in branch if r is not main]
         live_others = [r for r in others if r.get("enforcement") == "active"]
@@ -2076,7 +2075,7 @@ class Aligner:
         for r in detailed:
             if (
                 r.get("enforcement") != "active"
-                or is_default_branch_ruleset(r)
+                or is_default_branch_ruleset(r, default_branch)
                 or not applies_to_default_branch(r, default_branch)
             ):
                 continue
