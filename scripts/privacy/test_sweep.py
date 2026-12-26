@@ -861,7 +861,7 @@ class ExemptTest(SweepCase):
             line.rsplit(": ", 1)[1] for line in out.splitlines() if line.startswith(F + path + ":")
         ]
 
-    def workflow_step(self, *, metadata=False, path=None):
+    def workflow_step(self, *, metadata=False, path=None, strict_addresses=False):
         """Run either pinned sweep entry point beside a throwaway checkout."""
         if metadata:
             script = (ROOT / "scripts/pr-metadata/privacy.sh").read_text()
@@ -879,7 +879,7 @@ class ExemptTest(SweepCase):
             **self.repo.env,
             "BASE_SHA": self.repo.base,
             "HEAD_SHA": self.repo.git("rev-parse", "HEAD").strip(),
-            "STRICT_ADDRESSES": "false",
+            "STRICT_ADDRESSES": "true" if strict_addresses else "false",
             "RUNNER_TEMP": runner,
         }
         if path is not None:
@@ -1063,6 +1063,98 @@ class ExemptTest(SweepCase):
         code, out, err = self.workflow_step()
         self.assertEqual(code, 1, out + err)
         self.assertIn("not a regular file", out)
+
+    def test_pr_metadata_matches_privacy_sweep_workflow(self):
+        orig_scratch, orig_repo = self.scratch, self.repo
+
+        def run_both(setup_fn, *, strict=False):
+            with tempfile.TemporaryDirectory() as tmp:
+                self.scratch = tmp
+                self.repo = Repo(tmp)
+                setup_fn()
+                return (
+                    self.workflow_step(metadata=False, strict_addresses=strict),
+                    self.workflow_step(metadata=True, strict_addresses=strict),
+                )
+
+        try:
+            with self.subTest("base exempt suppresses listed classes"):
+                expected, actual = run_both(
+                    lambda: (
+                        self.exempt_on_base("# vendored spec\n" + ALL_CLASSES + " " + SPEC + "\n"),
+                        self.add(SPEC, self.PUBLIC),
+                    )
+                )
+                self.assertEqual(actual, expected)
+                self.assertEqual(actual[0], 0, actual)
+
+            with self.subTest("base exempt keeps unlisted classes and strict addresses"):
+                expected, actual = run_both(
+                    lambda: (
+                        self.exempt_on_base("email " + SPEC + "\n"),
+                        self.add(SPEC, self.PUBLIC + "lan " + LAN_IP + "\n"),
+                    ),
+                    strict=True,
+                )
+                self.assertEqual(actual, expected)
+                self.assertEqual(
+                    self.rules(actual), ["address", PEM_RULE, PEM_RULE, "address"], actual
+                )
+
+            with self.subTest("base patterns and allow combine with exempt"):
+
+                def setup_rules():
+                    self.repo.write(".github/privacy/patterns.txt", "sec[r]et-[0-9]+\n")
+                    self.repo.write(".github/privacy/allow.txt", "allowed-" + EMAIL + "\n")
+                    self.exempt_on_base("email " + SPEC + "\n")
+                    self.add(
+                        SPEC,
+                        "ok allowed-" + EMAIL + "\nbad " + EMAIL + "\ntoken secret-42\n",
+                    )
+
+                expected, actual = run_both(setup_rules)
+                self.assertEqual(actual, expected)
+                self.assertEqual(self.rules(actual), ["pattern:patterns.txt:1"], actual)
+
+            with self.subTest("pr exempt is ignored"):
+                expected, actual = run_both(
+                    lambda: (
+                        self.add(EXEMPT, ALL_CLASSES + " " + SPEC + "\n"),
+                        self.add(SPEC, self.PUBLIC),
+                    )
+                )
+                self.assertEqual(actual, expected)
+                self.assertEqual(actual[0], 1, actual)
+
+            with self.subTest("malformed base exempt fails"):
+                expected, actual = run_both(
+                    lambda: (
+                        self.exempt_on_base("all " + SPEC + "\n"),
+                        self.add("notes.md", "plain text\n"),
+                    )
+                )
+                self.assertEqual(actual[:2], expected[:2])
+                self.assertEqual(actual[0], 2, actual)
+                self.assertIn("exempt", actual[2])
+
+            for rule_name in ("patterns.txt", "allow.txt", "exempt.txt"):
+                with self.subTest("non-regular base rule file fails", rule_name=rule_name):
+
+                    def setup_symlink(target_name=rule_name):
+                        (self.repo.path / ".github" / "privacy").mkdir(parents=True)
+                        (self.repo.path / ".github" / "privacy" / target_name).symlink_to(
+                            "../../README.md"
+                        )
+                        self.repo.commit("symlink " + target_name)
+                        self.repo.base = self.repo.git("rev-parse", "HEAD").strip()
+                        self.add("notes.md", "plain text\n")
+
+                    expected, actual = run_both(setup_symlink)
+                    self.assertEqual(actual, expected)
+                    self.assertEqual(actual[0], 1, actual)
+                    self.assertIn("not a regular file", actual[1])
+        finally:
+            self.scratch, self.repo = orig_scratch, orig_repo
 
 
 if __name__ == "__main__":
