@@ -33,6 +33,10 @@ on:
         description: "OCI licences label: empty keeps the licence the GitHub API reports for the repository at run time; an SPDX expression sets that value; 'dockerfile' drops the API value so the checked-out Dockerfile's own org.opencontainers.image.licenses LABEL stands (declare it there)"
         type: string
         default: ""
+      release-only-tags:
+        description: "Publish only release tags when release-tag is set, overriding publish-branch-tags-on-prerelease. Edge builds keep their branch tags."
+        type: boolean
+        default: false
       publish-branch-tags-on-prerelease:
         description: "Publish branch-derived tags on hyphenated release tags; set false to publish only version tags"
         type: boolean
@@ -503,6 +507,8 @@ jobs:
       packages: write
       id-token: write         # cosign keyless + provenance attestation
       attestations: write
+    env:
+      PUBLISH_BRANCH_TAGS: ${{ inputs.release-tag == '' || (!inputs.release-only-tags && (inputs.publish-branch-tags-on-prerelease || !contains(inputs.release-tag, '-'))) }}
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
       version: ${{ steps.meta.outputs.version }}
@@ -535,8 +541,8 @@ jobs:
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           tags: |
-            type=ref,event=branch,enable=${{ inputs.publish-branch-tags-on-prerelease || !contains(inputs.release-tag, '-') }}
-            type=sha,prefix={{branch}}-,enable=${{ (inputs.publish-branch-tags-on-prerelease || !contains(inputs.release-tag, '-')) && '{{is_default_branch}}' || 'false' }}
+            type=ref,event=branch,enable=${{ env.PUBLISH_BRANCH_TAGS }}
+            type=sha,prefix={{branch}}-,enable=${{ env.PUBLISH_BRANCH_TAGS == 'true' && '{{is_default_branch}}' || 'false' }}
             type=semver,pattern={{version}},value=${{ inputs.release-tag }},enable=${{ inputs.release-tag != '' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ inputs.release-tag }},enable=${{ inputs.release-tag != '' }}
             type=semver,pattern={{major}},value=${{ inputs.release-tag }},enable=${{ inputs.release-tag != '' }}
