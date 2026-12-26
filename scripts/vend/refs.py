@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from urllib.parse import unquote
 
 SKILLS_DIR = ".agents/skills"
@@ -108,6 +108,19 @@ def resolve(path: str, target: str) -> str | None:
     return posixpath.normpath(posixpath.join(posixpath.dirname(path), bare))
 
 
+def local_links(path: str, text: str) -> Iterator[tuple[int, str, str]]:
+    """Yield the line, original target and resolved local path of each Markdown link."""
+    for no, line in prose_lines(text):
+        targets = [a or b for a, b in LINK_RE.findall(line)]
+        definition = DEFINITION_RE.match(line)
+        if definition:
+            targets.append(definition.group(1) or definition.group(2))
+        for target in targets:
+            rel = resolve(path, target)
+            if rel is not None:
+                yield no, target, rel
+
+
 def skill_of(rel: str) -> str | None:
     parts = rel.split("/")
     if len(parts) >= 3 and "/".join(parts[:2]) == SKILLS_DIR:
@@ -132,23 +145,15 @@ def dead_references(
     """
     out: list[tuple[int, str]] = []
     me = skill_of(path)
-    for no, line in prose_lines(text):
-        targets = [a or b for a, b in LINK_RE.findall(line)]
-        definition = DEFINITION_RE.match(line)
-        if definition:
-            targets.append(definition.group(1) or definition.group(2))
-        for target in targets:
-            rel = resolve(path, target)
-            if rel is None:
-                continue
-            if rel == ".." or rel.startswith("../"):
-                out.append((no, f"links {target!r}, which is outside the repository"))
-                continue
-            other = skill_of(rel)
-            if not skill_links and other is not None and other != me:
-                continue
-            if not exists(rel):
-                out.append((no, f"links {target!r}, which does not exist in a consumer"))
+    for no, target, rel in local_links(path, text):
+        if rel == ".." or rel.startswith("../"):
+            out.append((no, f"links {target!r}, which is outside the repository"))
+            continue
+        other = skill_of(rel)
+        if not skill_links and other is not None and other != me:
+            continue
+        if not exists(rel):
+            out.append((no, f"links {target!r}, which does not exist in a consumer"))
     if conditional:
         for no, line in prose_lines(text, keep_inline_code=True):
             for name in CONDITIONAL_FILES:

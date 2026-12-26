@@ -154,8 +154,8 @@ in `skills`. No skill in the default set may cite or link an opt-in skill.
   `LICENSE` (`LICENSE.root` when the skill has its own). It skips the provenance, licence-frontmatter and name-mention rules.
 - Our own skills need frontmatter, a licence of MIT or Apache-2.0 whose text is in `LICENSE`, the
   `Source:` line and the "Changes" note, and may not name a skill that is not vended.
-- Every skill: no `allowed-tools`, no symlink, UTF-8 only, no banned term, and every
-  `](../<name>/...)` link, read as a consumer receives the skill, must reach a vended skill.
+- Every skill: no `allowed-tools`, no symlink, UTF-8 only, no banned term, and each inline or
+  reference-style link to another skill, read as a consumer receives it, must reach a vended skill.
   The publisher rewrites `audit-tests` links to `pre-pr-review`; the pinned source is unchanged.
 - The contributor guide, shared block and optional Python fragment are checked for repeated maintainer
   instructions. The check flags known blanket failure-first wording in these files and the testing
