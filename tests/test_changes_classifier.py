@@ -966,6 +966,40 @@ class EndToEnd(unittest.TestCase):
         self.assertEqual(out["hub_pins_only"], "false")
         self.assertEqual(out["docs_only"], "false")
 
+    def test_release_manifest_snapshot_contract(self):
+        path = ".release-please-manifest.json"
+        before = '{"packages/app": "1.0.0", "profiles/2.0.0": "2.0.0"}'
+        after = before.replace("1.0.0", "1.0.1")
+        cases = (
+            ("value update", before, after, True, "true"),
+            (
+                "duplicate entry",
+                before.replace("profiles/2.0.0", "packages/app"),
+                after.replace("profiles/2.0.0", "packages/app"),
+                True,
+                "false",
+            ),
+            (
+                "different entry",
+                before,
+                after.replace("profiles/2.0.0", "profiles/2.0.1"),
+                True,
+                "false",
+            ),
+            ("missing snapshot", before, after, False, "false"),
+        )
+        for name, old, new, readable, want in cases:
+            with self.subTest(name=name):
+                patch = f"@@ -1 +1 @@\n-{old}\n+{new}"
+                files = counted([{"filename": path, "status": "modified", "patch": patch}])
+                contents = {f"{path}?ref={BASE}": old}
+                if readable:
+                    contents[f"{path}?ref={HEAD}"] = new
+                api = self.serve(body={"files": files}, contents=contents)
+                out, _ = self.script(files, api=api.url)
+                self.assertEqual(out["release_only"], want, out["reason"])
+                self.assertEqual(out["app"], "false" if want == "true" else "true")
+
     def test_json_version_file_is_read_at_the_merge_base_and_head(self):
         files = [
             *load("release-please-hub.json"),
