@@ -27,7 +27,7 @@ jobs:
       contents: read # read the pinned checker and the tree cited by evidence
       issues: read # read issue acceptance criteria
       pull-requests: read # read the live pull request and its changed files
-    uses: rknightion/.github/.github/workflows/ac-evidence.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
+    uses: rknightion/.github/.github/workflows/ac-evidence.yml@97bf28985eafdc3d0eeddeff9c639e27c7a04ecf # v1.67.2
     with:
       enforce-all-prs: false
 
@@ -39,7 +39,7 @@ jobs:
       contents: read # read the pinned checker and the pull request diff
       issues: read # declared by the reusable's job
       pull-requests: read # declared by the reusable's job
-    uses: rknightion/.github/.github/workflows/pr-metadata.yml@28aeb18a5e015f3a2df873d98bcd2e79659a0ee4 # v1.65.3
+    uses: rknightion/.github/.github/workflows/pr-metadata.yml@97bf28985eafdc3d0eeddeff9c639e27c7a04ecf # v1.67.2
     with:
       runs-on: ubuntu-latest
       check-repo-hygiene: true
