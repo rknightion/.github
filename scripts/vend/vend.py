@@ -144,6 +144,14 @@ SKILL_REWRITES: dict[tuple[str, str], tuple[tuple[str, str], ...]] = {
             "[write-tests](../../implement/write-tests/SKILL.md).",
             "[write-tests](../write-tests/SKILL.md).",
         ),
+        (
+            "[review](../review/SKILL.md) owns",
+            "[pre-pr-review](../pre-pr-review/SKILL.md) owns",
+        ),
+        (
+            "Run [review](../review/SKILL.md),",
+            "Run [pre-pr-review](../pre-pr-review/SKILL.md),",
+        ),
     ),
     ("write-tests", "SKILL.md"): (
         (

@@ -7,7 +7,7 @@ Two kinds of reference are checked, both in text a person or agent reads:
 
 - a relative markdown link, `[text](path)`, must resolve to a path the consumer has;
 - a name from CONDITIONAL_FILES, in the contributor files only, is allowed only when the consumer
-  has that file. The name counts in prose and in inline code, as a whole word.
+  has that file. Its bare root name counts in prose and in inline code, not inside a longer path.
 
 Relative links include inline `[text](path)` and `[text](<path with spaces>)` and reference-style
 definitions `[label]: path`. Links inside fenced or inline code are examples, not references, and a
@@ -25,9 +25,6 @@ from urllib.parse import unquote
 SKILLS_DIR = ".agents/skills"
 # Files only some consumers have. The contributor files may name one only when it is there.
 CONDITIONAL_FILES = ("release-please-config.json",)
-# Skills upstream text links that are deliberately not vended: the AGENTS block says a pointer to
-# `review` or `code-review` means `pre-pr-review` here. Links to them are tolerated.
-TOLERATED_ABSENT_SKILLS = frozenset({"review", "code-review"})
 
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 INLINE_CODE_RE = re.compile(r"(`+)(.+?)\1")
@@ -130,7 +127,8 @@ def dead_references(
 
     `exists` says whether a repository-relative path is in the consumer. `skill_links=False` leaves
     links into another skill to the caller (check_skills reports those with its opt-in rules).
-    `conditional=True` also checks backticked CONDITIONAL_FILES names.
+    `conditional=True` also checks bare root names from CONDITIONAL_FILES in prose and inline
+    code, but not inside fenced code or as components of a longer name or path.
     """
     out: list[tuple[int, str]] = []
     me = skill_of(path)
@@ -147,18 +145,14 @@ def dead_references(
                 out.append((no, f"links {target!r}, which is outside the repository"))
                 continue
             other = skill_of(rel)
-            if (
-                other is not None
-                and other != me
-                and (other in TOLERATED_ABSENT_SKILLS or not skill_links)
-            ):
+            if not skill_links and other is not None and other != me:
                 continue
             if not exists(rel):
                 out.append((no, f"links {target!r}, which does not exist in a consumer"))
     if conditional:
         for no, line in prose_lines(text, keep_inline_code=True):
             for name in CONDITIONAL_FILES:
-                if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-]|\.\w)", line) and not exists(
+                if re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w/-]|\.\w)", line) and not exists(
                     name
                 ):
                     out.append((no, f"names {name!r}, which a consumer may not have"))

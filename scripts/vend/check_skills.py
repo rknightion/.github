@@ -33,7 +33,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from refs import TOLERATED_ABSENT_SKILLS, dead_references, guide_findings, path_set, prose_lines
+from refs import dead_references, guide_findings, path_set, prose_lines
 from resync import Refused, adapted_entries, base_path, root_license_name
 from vend import (
     AGENTS_PATH,
@@ -70,10 +70,6 @@ FORBIDDEN_TERMS = (
 )
 # Names a skill may still cite by mistake after a rename or a drop.
 FORMER_SKILLS = ("audit-choices", "receiving-code-review", "verification-before-completion")
-# Upstream skills link these by `../<name>/`; they are deliberately not vended, and the AGENTS
-# block says what each means here. (`find-overengineering` is not one: vend.SKILL_REWRITES drops
-# its link.)
-DELIBERATELY_ABSENT = TOLERATED_ABSENT_SKILLS
 LOCK_NAME = "upstream.lock.json"
 # Windows device names, which no vended path component may use as its stem.
 RESERVED_STEMS = frozenset(
@@ -137,7 +133,7 @@ def link_rules(path: Path, text: str, me: str, names: dict[str, bool], out: list
     my_opt_in = names.get(me, False)
     for no, line in enumerate(text.splitlines(), 1):
         for target in LINK_RE.findall(line):
-            if target in DELIBERATELY_ABSENT or target == me:
+            if target == me:
                 continue
             if target not in names:
                 out.append(f"{path}:{no}: links {target!r}, which is not a vended skill")

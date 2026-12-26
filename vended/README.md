@@ -148,8 +148,7 @@ in `skills`. No skill in the default set may cite or link an opt-in skill.
   `Source:` line and the "Changes" note, and may not name a skill that is not vended.
 - Every skill: no `allowed-tools`, no symlink, UTF-8 only, no banned term, and every
   `](../<name>/...)` link, read as a consumer receives the skill, must reach a vended skill.
-  Upstream links to `review` and `code-review` are allowed on purpose; the `AGENTS.md` block says
-  what they mean here.
+  The publisher rewrites `audit-tests` links to `pre-pr-review`; the pinned source is unchanged.
 - The contributor guide, shared block and optional Python fragment are checked for repeated maintainer
   instructions. The check flags known blanket failure-first wording in these files and the testing
   skills as published. Sync reports matching paragraphs or proof exceptions in a consumer's
@@ -158,7 +157,7 @@ in `skills`. No skill in the default set may cite or link an opt-in skill.
 - Dead references, in every skill and in the two contributor files: a relative markdown link must
   resolve to a file a consumer has (a link into another skill is left to the rule above), and
   `CONTRIBUTING.md` and the `AGENTS.md` block may not name `release-please-config.json`, which many
-  consumers lack, in prose or in inline code (as a whole word). Relative links include
+  consumers lack, by its bare root name in prose or inline code. Relative links include
   `[text](<path with spaces>)` and `[label]: path` definitions. Links inside code and any name inside
   a fenced block are examples and are not checked. The sync runs the
   same check against the repository it is syncing and refuses, writing nothing, when vended text
@@ -174,6 +173,21 @@ point `VENDED_EXTRA_TERMS_FILE` at it when running `just check-vended`. A set va
 that cannot be read is a usage error (exit 2).
 
 ## Enrolling a repository
+
+Set up the consumer's checks before enrolling it. Use the table above to identify what the sync
+will write. After the first sync, `.vended.json` lists the managed files; it does not list itself
+or the `.claude/skills/` symlinks.
+
+- **Formatters and format checks:** exclude vended files, the skill symlinks and managed regions
+  in shared documents. If a formatter cannot skip just a managed region, exclude the containing
+  file. Reformatting managed content makes the next sync refuse it as a local edit.
+- **Hygiene scans:** exclude only managed paths or regions that would trigger repo-specific
+  false positives. For example, exempt the vended privacy sweep files from a rule that flags
+  literal private address ranges: those files list ranges to detect, not addresses in use.
+  Keep scanning local files and the consumer's own text.
+- **File lists and checksum manifests:** leave vended files, the skill symlinks and `.vended.json`
+  out of release manifests that do not ship or verify the contributor kit. Leave out shared
+  documents if the checksum covers the whole file; the sync can change their managed regions.
 
 1. Add an entry to `manifest.json`:
 
