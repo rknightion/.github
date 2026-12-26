@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.67.0](https://github.com/rknightion/.github/compare/v1.66.0...v1.67.0) (2026-12-26)
+
+
+### Features
+
+* add an opt-in release tag policy to the container publisher ([#803](https://github.com/rknightion/.github/issues/803)) ([2a9955f](https://github.com/rknightion/.github/commit/2a9955f5794b385b3d4ada5e878ec24fdc16fa79))
+
 ## [1.66.0](https://github.com/rknightion/.github/compare/v1.65.3...v1.66.0) (2026-12-26)
 
 
