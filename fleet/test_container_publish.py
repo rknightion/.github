@@ -9,12 +9,16 @@ import json
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from tests.gh_expr import evaluate
+
 WORKFLOW = ROOT / ".github/workflows/container-publish.yml"
 VERSION_LABEL = "org.opencontainers.image.version"
 METADATA_ACTION = "docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302"
@@ -104,16 +108,20 @@ class ContainerPublish(unittest.TestCase):
             self.fail("missing Docker metadata tags")
         rules = tags.group(1).splitlines()
 
+        policy = re.search(r"^      PUBLISH_BRANCH_TAGS: (.+)$", self.merge, re.MULTILINE)
+        if policy is None:
+            self.fail("missing branch tag policy")
+
         def effective(tag, opt_in, default_branch):
+            context = {
+                "inputs.release-tag": tag,
+                "inputs.publish-branch-tags-on-prerelease": opt_in,
+                "inputs.release-only-tags": False,
+            }
+            context["env.PUBLISH_BRANCH_TAGS"] = str(evaluate(policy[1], context)).lower()
+
             def expression(match):
-                expr = match.group(1).strip()
-                expr = re.sub(r"contains\(inputs\.release-tag,\s*\'-\'\)", str("-" in tag), expr)
-                expr = expr.replace("inputs.release-tag", repr(tag))
-                expr = expr.replace("inputs.publish-branch-tags-on-prerelease", str(opt_in))
-                expr = expr.replace("&&", " and ").replace("||", " or ")
-                expr = re.sub(r"!(?!=)", " not ", expr)
-                self.assertRegex(expr, r"^[A-Za-z0-9_. '{}\"!=() -]+$")
-                return str(eval(expr.strip(), {"__builtins__": {}}, {})).lower()
+                return str(evaluate(match[1], context)).lower()
 
             result = set()
             for line in rules:
