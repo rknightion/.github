@@ -498,8 +498,12 @@ class ReleaseVersionFieldsOnly(unittest.TestCase):
         no_start = (
             "@@ -9,2 +9,2 @@\n-Install 1.34.1.\n+Install 1.35.0.\n <!-- x-release-please-end -->"
         )
+        tagged = inline.replace('"1.', '"v1.')
+        embedded = inline.replace('"1.', '"rev1.')
         for name, patch, want in (
             ("version.go", inline, "true"),
+            ("version.go", tagged, "true"),
+            ("version.go", embedded, "false"),
             ("README.md", block, "true"),
             ("README.md", after_end, "false"),
             ("README.md", no_start, "false"),
@@ -997,6 +1001,90 @@ class EndToEnd(unittest.TestCase):
                         f"/repos/rknightion/example/contents/package.json?ref={HEAD}",
                     ],
                 )
+
+    def test_extended_release_inputs_whole_file(self):
+        files = counted(
+            [
+                *load("release-please-hub.json"),
+                {
+                    "filename": "version.txt",
+                    "status": "modified",
+                    "patch": "@@ -1 +1 @@\n-1.34.1\n+1.35.0",
+                },
+            ]
+        )
+        for suffix, want in (("", "true"), ("extra\n", "false")):
+            with self.subTest(suffix=suffix):
+                api = self.serve(
+                    body={"files": files},
+                    contents={
+                        f"version.txt?ref={BASE}": f"1.34.1\n{suffix}",
+                        f"version.txt?ref={HEAD}": f"1.35.0\n{suffix}",
+                    },
+                )
+                out, _ = self.script(
+                    files, api=api.url, env_extra={"INPUT_VERSION_FILES": "version.txt:whole"}
+                )
+                self.assertEqual(out["release_only"], want, out["reason"])
+                self.assertEqual(out["app"], "false" if want == "true" else "true")
+
+    def test_extended_release_inputs_toml_version_fields(self):
+        lock = (
+            'version = 1\n\n[[package]]\nname = "example"\nversion = "%s"\n'
+            'source = { editable = "." }\n\n[[package]]\nname = "dependency"\nversion = "%s"\n'
+            'source = { registry = "https://example.invalid/simple" }\n'
+        )
+        project = '[project]\nname = "example"\nversion = "%s"\n\n[tool.sample]\nversion = "%s"\n'
+        for path, spec, body in (
+            ("pyproject.toml", "pyproject.toml:toml:project.version", project),
+            ("uv.lock", "uv.lock:toml:package.example.version", lock),
+        ):
+            for other, want in (("1.34.1", "true"), ("1.35.0", "false")):
+                with self.subTest(path=path, other=other):
+                    hunk = '@@ -3 +3 @@\n-version = "1.34.1"\n+version = "1.35.0"'
+                    if want == "false":
+                        hunk += '\n@@ -7 +7 @@\n-version = "1.34.1"\n+version = "1.35.0"'
+                    files = counted(
+                        [
+                            *load("release-please-hub.json"),
+                            {"filename": path, "status": "modified", "patch": hunk},
+                        ]
+                    )
+                    api = self.serve(
+                        body={"files": files},
+                        contents={
+                            f"{path}?ref={BASE}": body % ("1.34.1", "1.34.1"),
+                            f"{path}?ref={HEAD}": body % ("1.35.0", other),
+                        },
+                    )
+                    out, _ = self.script(
+                        files, api=api.url, env_extra={"INPUT_VERSION_FILES": spec}
+                    )
+                    self.assertEqual(out["release_only"], want, out["reason"])
+                    self.assertEqual(out["app"], "false" if want == "true" else "true")
+
+    def test_extended_release_inputs_changelog_paths(self):
+        for changes, extra, want in (
+            ({"status": "modified"}, [], "true"),
+            ({"status": "added"}, [], "true"),
+            ({"status": "removed"}, [], "false"),
+            ({"status": "renamed", "previous_filename": "pkg/NEWS.md"}, [], "false"),
+            (
+                {"status": "modified"},
+                [{"filename": "other/CHANGELOG.md", "status": "added"}],
+                "false",
+            ),
+        ):
+            with self.subTest(changes=changes, extra=extra):
+                files = [{"filename": "pkg/CHANGELOG.md", **changes}, *extra]
+                api = self.serve(body={"files": files})
+                out, _ = self.script(
+                    files,
+                    api=api.url,
+                    env_extra={"INPUT_CHANGELOG_PATHS": "# Release notes\npkg/CHANGELOG.md"},
+                )
+                self.assertEqual(out["release_only"], want, out["reason"])
+                self.assertEqual(out["app"], "false" if want == "true" else "true")
 
     def test_release_and_vended_inputs_reach_the_classifier(self):
         files = load("release-please-chart.json")
