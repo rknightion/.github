@@ -114,7 +114,7 @@ jobs:
         if: ${{ inputs.pre-cmd != '' }}
         env:
           PRE_CMD: ${{ inputs.pre-cmd }}
-        run: bash -c "$PRE_CMD"
+        run: bash -eo pipefail -c "$PRE_CMD"
 
       - name: Check the draft before GoReleaser uploads
         if: inputs.require-draft
