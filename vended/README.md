@@ -18,6 +18,7 @@ and `.github/workflows/vend-sync.yml` runs it on every push to `main` that chang
 | `privacy/sweep` | `.github/privacy/sweep` | Copied for local runs. CI runs the reusable `privacy-sweep.yml` instead. |
 | `privacy/identifier-patterns.txt` | `.github/privacy/identifier-patterns.txt` | Copied beside the sweep, which reads it as its default patterns. |
 | `grafana/Dockerfile` | `.grafana/Dockerfile` | Copied byte for byte, only where the manifest entry sets `"grafana_sandbox": true`. It is the Grafana Assistant sandbox image; the root `README.md` says how it is built. The rest of `.grafana/` belongs to the repository. |
+| `grafana/prune/` | `scripts/grafana-prune-rules.py` and `scripts/test_grafana_prune_rules.py` | Copies the rule prune helper and its offline test when the manifest entry sets `"grafana_prune": true`. Existing copies at these paths are adopted only if they match the known originals or the shared copy. |
 | `python/ruff.toml` | `.github/python/ruff.toml` | Copied byte for byte when the manifest entry sets `"python_standard": true`. Consumers extend it from their own Ruff configuration. See the [shared Python standard](../docs/python-standard.md). |
 | `python/AGENTS-fragment.md` | Inside the managed `AGENTS.md` block | Appended only for `"python_standard": true` when `agents_block` is on. Otherwise the shared block is unchanged. |
 | `DESIGN.md` | `DESIGN.md` | Copied byte for byte when the manifest entry sets `"design_md": true`. It is the generated summary of the Orbit design system, for repositories that use Orbit. See Orbit design summary. |
@@ -31,6 +32,13 @@ The engine never writes `.github/privacy/patterns.txt`, `.github/privacy/allow.t
 
 Nothing under `.github/workflows/` is vended. The sync token has no `workflows` permission, and a
 repository's callers of the reusable workflows here are written by hand when it migrates.
+
+## Grafana rule pruning
+
+The shared `grafana-prune-rules.py` came from graph2otel and tailscale2otel, where it was identical.
+The offline test came from tailscale2otel. Both files are licensed under Apache-2.0; see
+[`grafana/prune/LICENSE`](grafana/prune/LICENSE). Keep the consumer's workflow and arguments in
+its own repository. The `grafana_prune` flag is independent of `grafana_sandbox`.
 
 ## Trusted workflow policy
 
@@ -146,10 +154,9 @@ in `skills`. No skill in the default set may cite or link an opt-in skill.
   `LICENSE` (`LICENSE.root` when the skill has its own). It skips the provenance, licence-frontmatter and name-mention rules.
 - Our own skills need frontmatter, a licence of MIT or Apache-2.0 whose text is in `LICENSE`, the
   `Source:` line and the "Changes" note, and may not name a skill that is not vended.
-- Every skill: no `allowed-tools`, no symlink, UTF-8 only, no banned term, and every
-  `](../<name>/...)` link, read as a consumer receives the skill, must reach a vended skill.
-  Upstream links to `review` and `code-review` are allowed on purpose; the `AGENTS.md` block says
-  what they mean here.
+- Every skill: no `allowed-tools`, no symlink, UTF-8 only, no banned term, and each inline or
+  reference-style link to another skill, read as a consumer receives it, must reach a vended skill.
+  The publisher rewrites `audit-tests` links to `pre-pr-review`; the pinned source is unchanged.
 - The contributor guide, shared block and optional Python fragment are checked for repeated maintainer
   instructions. The check flags known blanket failure-first wording in these files and the testing
   skills as published. Sync reports matching paragraphs or proof exceptions in a consumer's
@@ -158,7 +165,7 @@ in `skills`. No skill in the default set may cite or link an opt-in skill.
 - Dead references, in every skill and in the two contributor files: a relative markdown link must
   resolve to a file a consumer has (a link into another skill is left to the rule above), and
   `CONTRIBUTING.md` and the `AGENTS.md` block may not name `release-please-config.json`, which many
-  consumers lack, in prose or in inline code (as a whole word). Relative links include
+  consumers lack, by its bare root name in prose or inline code. Relative links include
   `[text](<path with spaces>)` and `[label]: path` definitions. Links inside code and any name inside
   a fenced block are examples and are not checked. The sync runs the
   same check against the repository it is syncing and refuses, writing nothing, when vended text
@@ -175,6 +182,21 @@ that cannot be read is a usage error (exit 2).
 
 ## Enrolling a repository
 
+Set up the consumer's checks before enrolling it. Use the table above to identify what the sync
+will write. After the first sync, `.vended.json` lists the managed files; it does not list itself
+or the `.claude/skills/` symlinks.
+
+- **Formatters and format checks:** exclude vended files, the skill symlinks and managed regions
+  in shared documents. If a formatter cannot skip just a managed region, exclude the containing
+  file. Reformatting managed content makes the next sync refuse it as a local edit.
+- **Hygiene scans:** exclude only managed paths or regions that would trigger repo-specific
+  false positives. For example, exempt the vended privacy sweep files from a rule that flags
+  literal private address ranges: those files list ranges to detect, not addresses in use.
+  Keep scanning local files and the consumer's own text.
+- **File lists and checksum manifests:** leave vended files, the skill symlinks and `.vended.json`
+  out of release manifests that do not ship or verify the contributor kit. Leave out shared
+  documents if the checksum covers the whole file; the sync can change their managed regions.
+
 1. Add an entry to `manifest.json`:
 
    ```json
@@ -182,7 +204,7 @@ that cannot be read is a usage error (exit 2).
    ```
 
    Leave out `skills` to get the default set, or list skill names to choose them. A flag left out
-   counts as true (this includes `docs_style`), except `grafana_sandbox`, `python_standard`, `design_md`, `telemetry_names` and `workflow_policy`, which count as false. Opt in to
+   counts as true (this includes `docs_style`), except `grafana_sandbox`, `grafana_prune`, `python_standard`, `design_md`, `telemetry_names` and `workflow_policy`, which count as false. Opt in to
    any of them with `true`. Do not opt in for Python before the [consumer gate](../docs/python-standard.md)
    is green.
 2. Add the repository to the `repositories` list of the OpenBao permission set for its owner,
@@ -220,14 +242,14 @@ sync, an `AGENTS.md` whose block (markers included) was removed gets the block i
 a deleted `AGENTS.md` is recreated. To stop receiving a file, opt out in the repository's entry in
 `manifest.json` here: set the relevant flag to `false`, or list only the wanted skills in `skills`.
 The next sync leaves `CONTRIBUTING.md`, `AGENTS.md`, `.github/docs-style.md` and the pull request template in place for the
-repository to own. It removes a dropped skill, the privacy files, the Grafana Dockerfile, `DESIGN.md`, the telemetry names page, the
+repository to own. It removes a dropped skill, the privacy files, the Grafana Dockerfile, the Grafana prune helper and its test, `DESIGN.md`, the telemetry names page, the
 workflow policy engine or the Ruff base when they still match the record. Remove the project's `extend` setting before opting out
 of the Ruff base. If `agents_block` remains on, opting out of `python_standard` also removes the
 Python guidance from the managed block.
 
 The record is trusted only for paths the engine can own: files under `.agents/skills/<name>/`,
 `.github/privacy/sweep`, `.github/privacy/identifier-patterns.txt`, `.grafana/Dockerfile`,
-`.github/python/ruff.toml`, `.github/docs-style.md`, `.github/telemetry-names.md`, `.github/workflow-policy/collect.rb`, `.github/workflow-policy/self-test`, `DESIGN.md`, `CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`,
+`.github/python/ruff.toml`, `.github/docs-style.md`, `.github/telemetry-names.md`, `.github/workflow-policy/collect.rb`, `.github/workflow-policy/self-test`, `scripts/grafana-prune-rules.py`, `scripts/test_grafana_prune_rules.py`, `DESIGN.md`, `CONTRIBUTING.md`, `AGENTS.md` and a pull request template in `.github/`,
 the root or `docs/`. A record naming any other path is a usage error (exit 2). `--force` then treats the
 record as absent; it never deletes a path outside that set.
 

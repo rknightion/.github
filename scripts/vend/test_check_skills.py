@@ -455,9 +455,9 @@ class TestPortableNames(LintCase):
         (d / "notes.md").write_text("b\n")
         self.assertFinding("only by case")
 
-    def test_code_review_link_is_deliberately_absent(self) -> None:
+    def test_code_review_link_is_a_dead_link(self) -> None:
         self.add_skill("caller-skill", body="Run [cr](../code-review/SKILL.md).\n")
-        self.assertEqual(self.lint()[0], 0)
+        self.assertFinding("links 'code-review', which is not a vended skill")
 
     def test_non_object_lock_parts_are_a_finding(self) -> None:
         for lock in (
@@ -492,9 +492,21 @@ class TestLinks(LintCase):
         self.add_skill("caller-skill", body="Read [it](../write-spec/SKILL.md).\n")
         self.assertFinding("links 'write-spec', which is not a vended skill")
 
-    def test_deliberately_absent_link_passes(self) -> None:
+    def test_skill_reference_definition_to_missing_skill_is_a_finding(self) -> None:
+        self.add_skill(
+            "caller-skill", body="Read [the guide][guide].\n\n[guide]: ../missing-skill/SKILL.md\n"
+        )
+        self.assertFinding("links 'missing-skill', which is not a vended skill")
+
+    def test_skill_reference_definition_to_vended_skill_passes(self) -> None:
+        self.add_skill(
+            "caller-skill", body="Read [the guide][guide].\n\n[guide]: <../good-skill/SKILL.md>\n"
+        )
+        self.assertEqual(self.lint(), (0, ""))
+
+    def test_review_link_is_a_dead_link(self) -> None:
         self.add_skill("caller-skill", body="Run [review](../review/SKILL.md).\n")
-        self.assertEqual(self.lint()[0], 0)
+        self.assertFinding("links 'review', which is not a vended skill")
 
     def test_find_overengineering_link_is_a_dead_link(self) -> None:
         self.add_skill("caller-skill", body="Run [fo](../find-overengineering/SKILL.md).\n")
@@ -602,7 +614,7 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-UPSTREAM_SKILL = "---\nname: up-skill\ndescription: An upstream skill \u2014 unchanged.\n---\n\n# Up\n\nNo provenance lines; see [d](../review/SKILL.md).\n"
+UPSTREAM_SKILL = "---\nname: up-skill\ndescription: An upstream skill \u2014 unchanged.\n---\n\n# Up\n\nNo provenance lines; see [d](../good-skill/SKILL.md).\n"
 
 
 class TestPinned(LintCase):

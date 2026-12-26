@@ -14,9 +14,10 @@ for the dash and term rules. Prints `path:line: message` per finding. Exit 0 cle
 Skills are read only by agents, so the dash rules apply only to the two human-read files. A skill
 named in `<root>/upstream.lock.json` with `"vend": true` is a pinned upstream copy: it must match
 the lock byte for byte (plus the source's LICENSE, named LICENSE.root when the skill has its own) and skips the provenance, licence-frontmatter and
-name-mention rules, which upstream text cannot meet. Every skill's `../<name>/` links must resolve,
-as the skill reads after the edits in vend.SKILL_REWRITES. No vended text may link a file a default
-consumer lacks, and the two contributor files may not name a conditional file (refs.py).
+name-mention rules, which upstream text cannot meet. Every skill's links to other skills must
+reach a vended skill, as the skill reads after the edits in vend.SKILL_REWRITES. No vended text may
+link a file a default consumer lacks, and the two contributor files may not name a conditional file
+(refs.py).
 
 VENDED_EXTRA_TERMS_FILE, when set, names a file of further forbidden terms, one per line (# starts
 a comment line), so a maintainer can check names that must not be spelled out in this public repo.
@@ -33,7 +34,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from refs import TOLERATED_ABSENT_SKILLS, dead_references, guide_findings, path_set, prose_lines
+from refs import dead_references, guide_findings, local_links, path_set, prose_lines, skill_of
 from resync import Refused, adapted_entries, base_path, root_license_name
 from vend import (
     AGENTS_PATH,
@@ -70,10 +71,6 @@ FORBIDDEN_TERMS = (
 )
 # Names a skill may still cite by mistake after a rename or a drop.
 FORMER_SKILLS = ("audit-choices", "receiving-code-review", "verification-before-completion")
-# Upstream skills link these by `../<name>/`; they are deliberately not vended, and the AGENTS
-# block says what each means here. (`find-overengineering` is not one: vend.SKILL_REWRITES drops
-# its link.)
-DELIBERATELY_ABSENT = TOLERATED_ABSENT_SKILLS
 LOCK_NAME = "upstream.lock.json"
 # Windows device names, which no vended path component may use as its stem.
 RESERVED_STEMS = frozenset(
@@ -86,7 +83,6 @@ RESERVED_STEMS = frozenset(
         *(f"lpt{i}" for i in range(1, 10)),
     }
 )
-LINK_RE = re.compile(r"\]\(\.\./([A-Za-z0-9_.-]+)/")
 # What a LICENSE must contain for each frontmatter licence.
 LICENSE_MARKERS = {
     "MIT": ("Permission is hereby granted",),
@@ -132,17 +128,20 @@ def text_rules(
             out.append(f"{path}:{no}: double hyphen outside code; rewrite the sentence")
 
 
-def link_rules(path: Path, text: str, me: str, names: dict[str, bool], out: list[str]) -> None:
-    """Every `](../<name>/...)` link must reach a vended skill a default-set skill may cite."""
-    my_opt_in = names.get(me, False)
-    for no, line in enumerate(text.splitlines(), 1):
-        for target in LINK_RE.findall(line):
-            if target in DELIBERATELY_ABSENT or target == me:
-                continue
-            if target not in names:
-                out.append(f"{path}:{no}: links {target!r}, which is not a vended skill")
-            elif names[target] and not my_opt_in:
-                out.append(f"{path}:{no}: default-set skill links opt-in skill {target!r}")
+def link_rules(
+    path: Path, consumer_path: str, text: str, names: dict[str, bool], out: list[str]
+) -> None:
+    """Links to another skill must reach one the source skill is allowed to cite."""
+    me = skill_of(consumer_path)
+    assert me is not None
+    for no, _, rel in local_links(consumer_path, text):
+        target = skill_of(rel)
+        if target is None or target == me:
+            continue
+        if target not in names:
+            out.append(f"{path}:{no}: links {target!r}, which is not a vended skill")
+        elif names[target] and not names.get(me, False):
+            out.append(f"{path}:{no}: default-set skill links opt-in skill {target!r}")
 
 
 def ref_rules(path: Path, text: str, me: str, names: dict[str, bool], out: list[str]) -> None:
@@ -268,12 +267,13 @@ def check_skill(
                 "diagnosing-bugs",
             }:
                 out.extend(guide_findings({str(f): text}))
-            link_rules(f, text, d.name, names, out)
+            consumer_path = f"{SKILLS_DIR}/{d.name}/{rel}"
+            link_rules(f, consumer_path, text, names, out)
             if pinned is None:
                 ref_rules(f, text, d.name, names, out)
             if consumer is not None:
                 for no, message in dead_references(
-                    f"{SKILLS_DIR}/{d.name}/{rel}", text, consumer, skill_links=False
+                    consumer_path, text, consumer, skill_links=False
                 ):
                     out.append(f"{f}:{no}: {message}")
     if pinned is not None:
