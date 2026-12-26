@@ -1,8 +1,7 @@
-"""auto-rc's guard: skip a candidate that ships nothing new, and space out chore-only ones.
+"""Exercise auto-rc's guard and tag steps with a scratch git repository and a fake gh.
 
-Runs the real 'Decide whether to cut an RC' shell from auto-rc.yml against a scratch git
-repository and a fake gh that serves one open release PR whose manifest names the pending
-version. Each case reads should_release from the step's GITHUB_OUTPUT.
+The guard sees one open release PR with a pending version. The tag step pushes to a
+local bare repository. Each case reads the real shell step's GITHUB_OUTPUT.
 """
 
 import base64
@@ -20,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/auto-rc.yml"
 
 FAKE_GH = r"""#!/bin/bash
-# Serves "gh pr list" and the manifest read; applies --jq with the real jq.
+# Serves the release PR and its manifest; records prerelease creation on stdout.
 set -euo pipefail
 jq_filter=""
 args=("$@")
@@ -30,6 +29,8 @@ done
 case "$1 $2" in
   "pr list") printf '%s' "$FAKE_PRS" | jq -c "$jq_filter" ;;
   "api repos/"*) printf '%s' "$FAKE_MANIFEST_B64" ;;
+  "release view") exit 1 ;;
+  "release create") echo "Created prerelease $3" ;;
   *) echo "unexpected gh $*" >&2; exit 3 ;;
 esac
 """
@@ -44,6 +45,16 @@ case "$1 $2" in
   "push "*) exit 9 ;;
   *) exec "$REAL_GIT" "$@" ;;
 esac
+"""
+
+
+# Route the workflow's authenticated push to the scratch remote, never GitHub.
+LOCAL_PUSH_GIT = r"""#!/bin/bash
+if [ "$1" = "push" ]; then
+  shift 2
+  exec "$REAL_GIT" push origin "$@"
+fi
+exec "$REAL_GIT" "$@"
 """
 
 
@@ -152,8 +163,8 @@ class AutoRcGuard(unittest.TestCase):
             REPO="owner/product",
             PR_PREFIX="release-please--branches--main",
             EVENT_NAME=event,
-            WR_EVENT="",
-            WR_HEAD_REPO="",
+            WR_EVENT="push" if event == "workflow_run" else "",
+            WR_HEAD_REPO="owner/product" if event == "workflow_run" else "",
             DEFAULT_BRANCH="main",
             MIN_INTERVAL=interval,
             GITHUB_OUTPUT=str(output),
@@ -189,14 +200,16 @@ class AutoRcGuard(unittest.TestCase):
 
     # the commit already carries a stable release tag
 
-    def slow_git(self):
+    def fake_git(self, script):
         real = shutil.which("git")
-        (self.bin / "git").write_text(SLOW_GIT)
+        (self.bin / "git").write_text(script)
         (self.bin / "git").chmod(0o755)
         return {"REAL_GIT": real}
 
     def recheck(self, extra=()):
-        """Run the step that re-checks for a stable tag just before it creates the RC."""
+        """Run the tag and prerelease step against the checked-out commit."""
+        output = self.root / "github-output"
+        output.write_text("")
         return subprocess.run(
             ["bash", "-e", "-c", step_shell("        id: create")],
             check=False,
@@ -211,9 +224,11 @@ class AutoRcGuard(unittest.TestCase):
                 PR="7",
                 SHA=self.repo.git("rev-parse", "HEAD"),
                 REPO="owner/product",
+                DEFAULT_BRANCH="main",
                 IMAGE_REF="",
+                GIT_ALLOW_PROTOCOL="file",
                 RUNNER_TEMP=str(self.root),
-                GITHUB_OUTPUT=str(self.root / "github-output"),
+                GITHUB_OUTPUT=str(output),
                 **dict(extra),
             ),
             capture_output=True,
@@ -228,14 +243,56 @@ class AutoRcGuard(unittest.TestCase):
 
     def test_stable_tag_is_seen_when_the_tag_list_outlives_the_match(self):
         self.repo.commit("fix: real change")
-        with mock.patch.dict(os.environ, self.slow_git()):
+        with mock.patch.dict(os.environ, self.fake_git(SLOW_GIT)):
             self.assertSkipped("HEAD is already a stable release tag")
 
     def test_recheck_sees_a_stable_tag_when_the_tag_list_outlives_the_match(self):
         self.repo.commit("fix: real change")
-        result = self.recheck(self.slow_git())
+        result = self.recheck(self.fake_git(SLOW_GIT))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("HEAD became a stable release tag", result.stdout)
+
+    def advance_default_branch(self, path):
+        """Leave a tag job on the older commit while the remote main advances."""
+        self.repo.commit("fix: real change", "src/app.py", ".github/workflows/ci.yml")
+        older = self.repo.git("rev-parse", "HEAD")
+        self.repo.commit("ci: update configuration", path)
+        newer = self.repo.git("rev-parse", "HEAD")
+        origin = self.root / "origin.git"
+        self.repo.git("clone", "--bare", ".", str(origin))
+        self.repo.git("remote", "add", "origin", str(origin))
+        self.repo.git("update-ref", "refs/remotes/origin/main", older)
+        self.repo.git("checkout", "--detach", older)
+        return older, newer
+
+    def assertTagPushed(self, sha):
+        result = self.recheck(self.fake_git(LOCAL_PUSH_GIT))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "github-output").read_text(), "tag=v1.1.0-rc.1\n")
+        self.assertIn("Created prerelease v1.1.0-rc.1", result.stdout)
+        self.assertEqual(
+            self.repo.git("ls-remote", "origin", "refs/tags/v1.1.0-rc.1^{}"),
+            f"{sha}\trefs/tags/v1.1.0-rc.1^{{}}",
+        )
+
+    def test_tag_step_defers_to_newer_workflows(self):
+        _, newer = self.advance_default_branch(".github/workflows/ci.yml")
+
+        result = self.recheck(self.fake_git(LOCAL_PUSH_GIT))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.root / "github-output").read_text(), "")
+        self.assertIn("::notice::", result.stdout)
+        self.assertEqual(self.repo.git("ls-remote", "--tags", "origin", "v1.1.0-rc.1"), "")
+
+        # The green workflow_run for the CI-only successor still ships the untagged fix.
+        (self.bin / "git").unlink()
+        self.repo.git("checkout", "--detach", newer)
+        self.assertCut(event="workflow_run")
+        self.assertTagPushed(newer)
+
+    def test_tag_step_pushes_when_workflows_match(self):
+        older, _ = self.advance_default_branch(".github/renovate.json5")
+        self.assertTagPushed(older)
 
     # release-skip-deps
 
