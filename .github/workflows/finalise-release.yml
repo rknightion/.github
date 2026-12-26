@@ -1,0 +1,53 @@
+name: finalise release (reusable)
+
+on:
+  workflow_call:
+    inputs:
+      release-tag:
+        description: "Tag of the draft created before publication."
+        type: string
+        required: true
+      publisher-results:
+        description: "Comma-separated needs.<job>.result values for all required publishers."
+        type: string
+        required: true
+      registry-paths:
+        description: "One image or chart path per line, tagged with the version without v."
+        type: string
+        default: ""
+
+permissions: {}
+
+jobs:
+  publish:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    permissions:
+      contents: write # publish the caller's completed draft
+    steps:
+      - name: Publish the draft with its artefact list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.release-tag }}
+          RESULTS: ${{ inputs.publisher-results }}
+          REGISTRY_PATHS: ${{ inputs.registry-paths }}
+        run: |
+          set -euo pipefail
+          if [[ ! $RESULTS =~ ^success(,success)*$ ]]; then
+            echo '::error::Not every publisher succeeded'
+            exit 1
+          fi
+          release=$(gh release view "$TAG" --json databaseId,tagName,isDraft,isPrerelease,body,assets)
+          id=$(jq -er --arg tag "$TAG" '
+            select(.tagName == $tag and .isDraft == true and
+                   .isPrerelease == ($tag | contains("-")) and
+                   all(.assets[]; .state == "uploaded")) | .databaseId | numbers
+          ' <<< "$release")
+          payload=$(jq -ce --arg paths "$REGISTRY_PATHS" --arg version "${TAG#v}" '
+            ([.assets[].name] + ($paths | split("\n") | map(select(length > 0) + ":" + $version)))
+            | sort | select(length > 0) | map("- `" + . + "`") | join("\n")
+          ' <<< "$release")
+          jq --argjson inventory "$payload" '
+            {draft: false, prerelease: .isPrerelease, body: (.body + "\n\n## Artefacts\n\n" + $inventory)}
+          ' <<< "$release" | gh api --method PATCH "repos/$GH_REPO/releases/$id" --input - --silent
