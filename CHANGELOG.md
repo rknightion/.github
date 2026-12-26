@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.67.1](https://github.com/rknightion/.github/compare/v1.67.0...v1.67.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* classify configured release updates consistently ([#809](https://github.com/rknightion/.github/issues/809)) ([d98ccf9](https://github.com/rknightion/.github/commit/d98ccf9856e0fb8afc35888338e8e4ed6d22da25))
+
 ## [1.67.0](https://github.com/rknightion/.github/compare/v1.66.0...v1.67.0) (2026-12-26)
 
 
