@@ -57,6 +57,11 @@ on:
         description: "Path to a Helm chart dir to publish (empty = skip)"
         type: string
         default: ""
+      helm-version:
+        description: "Helm release tag, including the leading v."
+        type: string
+        # renovate: datasource=github-releases depName=helm/helm
+        default: "v4.3.3"
       charts-repo:
         description: "OCI repo for Helm charts (default ghcr.io/<owner>/charts)"
         type: string
@@ -681,6 +686,11 @@ jobs:
 
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: ${{ inputs.helm-version }}
+
+      - name: Show Helm version
+        run: helm version --short
 
       - name: Install cosign
         if: inputs.sign
