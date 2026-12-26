@@ -282,6 +282,81 @@ class WeaverTemplateStaticTests(unittest.TestCase):
         )
 
 
+class WeaverTemplateRetryTests(unittest.TestCase):
+    def test_semconv_retries_registry_transport_only(self) -> None:
+        with tempfile.TemporaryDirectory(prefix="weaver-retry-") as temp:
+            root = Path(temp)
+            shutil.copy2(SEMCONV_JUST_PATH, root / "semconv.just")
+            (root / "justfile").write_text("import 'semconv.just'\n")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            fake_docker = r"""#!/usr/bin/env bash
+set -euo pipefail
+while [[ "$1" != registry ]]; do shift; done
+command=$2
+if [[ "$command" == generate ]]; then command="$command $7"; fi
+already_called=$(grep -Fxc "$command" calls || true)
+echo "$command" >> calls
+case "$MODE" in
+    wrong_tag)
+        echo 'Git error occurred while cloning `https://example.test/registry.git`: ref v0.0.0 does not exist' >&2
+        exit 17 ;;
+    transient|persistent)
+        if [[ "$already_called" == 0 || "$MODE" == persistent ]]; then
+            echo '  x Git error occurred while cloning `https://example.test/' >&2
+            echo '  │ registry.git`: An IO error occurred when talking to the server' >&2
+            exit 17
+        fi ;;
+esac
+if [[ "$2" == generate ]]; then
+    output=".${8#/src}"
+    mkdir -p "$output"
+    case "$7" in
+        go) echo 'package semconv' > "$output/attributes.go" ;;
+        markdown) echo '# Telemetry' > "$output/telemetry.md" ;;
+        *) exit 3 ;;
+    esac
+fi
+"""
+            for tool, source in (
+                ("docker", fake_docker),
+                ("gofmt", "#!/bin/sh\nexit 0\n"),
+                ("sleep", "#!/bin/sh\nexit 0\n"),
+            ):
+                path = bin_dir / tool
+                path.write_text(source)
+                path.chmod(0o755)
+
+            for recipe, mode, status, expected_calls in (
+                ("semconv", "transient", 0, ["check", "generate go", "generate markdown"]),
+                ("semconv-check", "transient", 0, ["check", "generate go", "generate markdown"]),
+                ("semconv-check", "wrong_tag", 17, ["check"]),
+                ("semconv-check", "persistent", 17, ["check", "check", "check"]),
+            ):
+                with self.subTest(recipe=recipe, mode=mode):
+                    (root / "calls").write_text("")
+                    result = _run(
+                        [
+                            "env",
+                            f"PATH={bin_dir}{os.pathsep}{os.environ['PATH']}",
+                            f"MODE={mode}",
+                            "just",
+                            recipe,
+                        ],
+                        cwd=root,
+                        timeout=15,
+                    )
+                    self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+                    calls = [
+                        call
+                        for call in expected_calls
+                        for _ in range(2 if mode == "transient" else 1)
+                    ]
+                    self.assertEqual((root / "calls").read_text().splitlines(), calls)
+                    if mode == "wrong_tag":
+                        self.assertIn("ref v0.0.0 does not exist", result.stderr)
+
+
 class WeaverTemplateEndToEndTests(unittest.TestCase):
     def _setup_fixture_repo(self, root: Path) -> None:
         shutil.copytree(TEMPLATE_DIR / "telemetry", root / "telemetry")
