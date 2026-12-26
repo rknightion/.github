@@ -117,6 +117,8 @@ class ContainerPublish(unittest.TestCase):
                 "inputs.release-tag": tag,
                 "inputs.publish-branch-tags-on-prerelease": opt_in,
                 "inputs.release-only-tags": False,
+                "inputs.checkout-ref": "",
+                "steps.branch-sha.outputs.short": "",
             }
             context["env.PUBLISH_BRANCH_TAGS"] = str(evaluate(policy[1], context)).lower()
 
@@ -136,7 +138,7 @@ class ContainerPublish(unittest.TestCase):
                 if kind == "ref":
                     result.add("main")
                 elif kind == "sha":
-                    result.add("main-abcdef0")
+                    result.add("main-abcdef012345")
                 elif kind == "raw":
                     result.add(fields["value"])
                 elif kind == "semver" and tag:
@@ -157,13 +159,18 @@ class ContainerPublish(unittest.TestCase):
 
         for opt_in in (True, False):
             for tag, expected in (
-                ("", {"main", "main-abcdef0"}),
-                ("v2.3.4", {"main", "main-abcdef0", "2.3.4", "2.3", "2", "latest"}),
-                ("v2.3.4-rc.1", {"2.3.4-rc.1"} | ({"main", "main-abcdef0"} if opt_in else set())),
+                ("", {"main", "main-abcdef012345"}),
+                ("v2.3.4", {"main", "main-abcdef012345", "2.3.4", "2.3", "2", "latest"}),
+                (
+                    "v2.3.4-rc.1",
+                    {"2.3.4-rc.1"} | ({"main", "main-abcdef012345"} if opt_in else set()),
+                ),
             ):
                 with self.subTest(opt_in=opt_in, tag=tag):
                     self.assertEqual(effective(tag, opt_in, True), expected)
-                    self.assertEqual(effective(tag, opt_in, False), expected - {"main-abcdef0"})
+                    self.assertEqual(
+                        effective(tag, opt_in, False), expected - {"main-abcdef012345"}
+                    )
 
     def test_image_sha_tag_matches_snapshot_chart_app_version(self):
         # The snapshot chart's appVersion is main-<first 12 hex of the commit>; the
@@ -178,6 +185,17 @@ class ContainerPublish(unittest.TestCase):
             self.fail("snapshot chart short sha not found")
         self.assertRegex(self.workflow, r'appversion="main-\$\{short\}"')
         self.assertEqual(length.group(1), chart.group(1))
+        self.assertIn("branch-sha: ${{ steps.branch-sha.outputs.short }}", self.merge)
+        helm = job(self.workflow, "helm")
+        short_sha = mapping(step(helm, "Package and push chart"), "env")["SHORT_SHA"]
+        for checkout_ref, expected in (("", "0" * 40), ("tested-ref", "a" * 12)):
+            with self.subTest(checkout_ref=checkout_ref):
+                context = {
+                    "inputs.checkout-ref": checkout_ref,
+                    "github.sha": "0" * 40,
+                    "needs.merge.outputs.branch-sha": "a" * 12 if checkout_ref else "",
+                }
+                self.assertEqual(evaluate(short_sha, context), expected)
 
     def test_stable_release_uses_exact_semver_label(self):
         for tag in ("v0.0.0", "v2.14.7", "v10.200.300", "3.2.1"):
@@ -740,6 +758,7 @@ class ContainerPublish(unittest.TestCase):
                     layout, digest = self.oci_layout(
                         image, labels, shape.get("index", False), shape.get("manifests", 1)
                     )
+                    output = Path(image) / "github-output"
                     result = self.run_step(
                         self.build,
                         "Verify source labels",
@@ -747,14 +766,39 @@ class ContainerPublish(unittest.TestCase):
                             "LAYOUT": str(layout),
                             "BUILD_DIGEST": shape.get("digest", digest),
                             "IMAGE_LICENSES": mode,
+                            "GITHUB_OUTPUT": str(output),
                         },
                         cwd=repo,
                     )
                     self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                     if expected:
                         self.assertIn("::error::", result.stderr)
+                        self.assertFalse(output.exists())
                     else:
                         self.assertIn(f"OCI revision {checked_out}", result.stdout)
+                        self.assertEqual(output.read_text(), f"revision={checked_out}\n")
+
+    def test_branch_sha_suffix_uses_matching_platform_revisions(self):
+        revision = "abcdef0123456789abcdef0123456789abcdef01"
+        for arm64 in (revision, "f" * 40):
+            with self.subTest(arm64=arm64), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "github-output"
+                result = self.run_step(
+                    self.merge,
+                    "Resolve the branch SHA suffix",
+                    {
+                        "AMD64_REVISION": revision,
+                        "ARM64_REVISION": arm64,
+                        "GITHUB_OUTPUT": str(output),
+                    },
+                )
+                if arm64 == revision:
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(output.read_text(), "short=abcdef012345\n")
+                else:
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("same verified revision", result.stderr)
+                    self.assertFalse(output.exists())
 
 
 if __name__ == "__main__":

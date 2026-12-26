@@ -163,6 +163,10 @@ jobs:
             runner: ubuntu-24.04
           - platform: linux/arm64
             runner: ubuntu-24.04-arm
+    # Separate matrix outputs so merge can detect a caller-selected ref moving between checkouts.
+    outputs:
+      revision-amd64: ${{ matrix.platform == 'linux/amd64' && steps.verify-source.outputs.revision || '' }}
+      revision-arm64: ${{ matrix.platform == 'linux/arm64' && steps.verify-source.outputs.revision || '' }}
     env:
       # Not TRIVY_*: Trivy reads every TRIVY_ variable as a flag.
       # full: a stable or other non-RC release tag, or a pull request or merge-queue gate.
@@ -325,6 +329,7 @@ jobs:
       # Read the labels back from the built image config before anything reaches GHCR, so a
       # revision that is not the checked-out commit stops the publish on each platform.
       - name: Verify source labels
+        id: verify-source
         env:
           LAYOUT: ${{ runner.temp }}/image-${{ env.PLATFORM_PAIR }}
           BUILD_DIGEST: ${{ steps.build.outputs.digest }}
@@ -353,6 +358,7 @@ jobs:
             *) [ "${licenses}" = "${IMAGE_LICENSES}" ] || fail "image licences '${licenses}' is not '${IMAGE_LICENSES}'" ;;
           esac
           echo "OCI revision ${revision}; licences ${licenses:-<none>}"
+          echo "revision=${revision}" >> "$GITHUB_OUTPUT"
 
       - name: Install verified Trivy release
         if: inputs.trivy && (env.IMAGE_SCAN_SCOPE == 'full' || inputs.trivy-scan-all-platforms || matrix.platform == 'linux/amd64')
@@ -517,6 +523,7 @@ jobs:
     outputs:
       digest: ${{ steps.digest.outputs.digest }}
       version: ${{ steps.meta.outputs.version }}
+      branch-sha: ${{ steps.branch-sha.outputs.short }}
     steps:
       - name: Download digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -536,6 +543,19 @@ jobs:
         if: inputs.sbom
         uses: anchore/sbom-action/download-syft@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
 
+      - name: Resolve the branch SHA suffix
+        id: branch-sha
+        if: inputs.checkout-ref != '' && env.PUBLISH_BRANCH_TAGS == 'true'
+        env:
+          AMD64_REVISION: ${{ needs.build.outputs.revision-amd64 }}
+          ARM64_REVISION: ${{ needs.build.outputs.revision-arm64 }}
+        run: |
+          if [[ ! "$AMD64_REVISION" =~ ^[0-9a-f]{40}$ || "$AMD64_REVISION" != "$ARM64_REVISION" ]]; then
+            echo '::error::Expected both platform images to have the same verified revision' >&2
+            exit 1
+          fi
+          echo "short=${AMD64_REVISION:0:12}" >> "$GITHUB_OUTPUT"
+
       - name: Extract Docker metadata (tags)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
@@ -545,9 +565,12 @@ jobs:
           DOCKER_METADATA_SHORT_SHA_LENGTH: "12"
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # Keep workflow context for the branch name and version. The raw suffix tag has the
+          # same priority as type=sha so it cannot change which tag supplies the version.
           tags: |
             type=ref,event=branch,enable=${{ env.PUBLISH_BRANCH_TAGS }}
-            type=sha,prefix={{branch}}-,enable=${{ env.PUBLISH_BRANCH_TAGS == 'true' && '{{is_default_branch}}' || 'false' }}
+            type=sha,prefix={{branch}}-,enable=${{ inputs.checkout-ref == '' && env.PUBLISH_BRANCH_TAGS == 'true' && '{{is_default_branch}}' || 'false' }}
+            type=raw,priority=100,prefix={{branch}}-,value=${{ steps.branch-sha.outputs.short }},enable=${{ inputs.checkout-ref != '' && env.PUBLISH_BRANCH_TAGS == 'true' && '{{is_default_branch}}' || 'false' }}
             type=semver,pattern={{version}},value=${{ inputs.release-tag }},enable=${{ inputs.release-tag != '' }}
             type=semver,pattern={{major}}.{{minor}},value=${{ inputs.release-tag }},enable=${{ inputs.release-tag != '' }}
             type=semver,pattern={{major}},value=${{ inputs.release-tag }},enable=${{ inputs.release-tag != '' }}
@@ -725,7 +748,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.release-tag }}
           CHARTS_REPO: ${{ inputs.charts-repo }}
           IMAGE_DIGEST: ${{ needs.merge.outputs.digest }}
-          SHORT_SHA: ${{ github.sha }}
+          SHORT_SHA: ${{ inputs.checkout-ref == '' && github.sha || needs.merge.outputs.branch-sha }}
         run: |
           repo="${CHARTS_REPO:-ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts}"
           if [ -n "${RELEASE_TAG}" ]; then
