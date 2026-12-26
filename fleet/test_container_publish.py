@@ -45,9 +45,10 @@ def step(text, name):
     return match.group(1)
 
 
-def mapping(text, name):
-    """Read the flat step mappings used by this contract, without a YAML dependency."""
-    match = re.search(rf"^        {re.escape(name)}:\n((?:^          .*\n)+)", text, re.MULTILINE)
+def mapping(text, name, *, indent=8):
+    """Read the flat mappings used by this contract, without a YAML dependency."""
+    prefix = " " * indent
+    match = re.search(rf"^{prefix}{re.escape(name)}:\n((?:^{prefix}  .*\n)+)", text, re.MULTILINE)
     if not match:
         raise AssertionError(f"Missing step mapping {name}")
     result = {}
@@ -185,17 +186,21 @@ class ContainerPublish(unittest.TestCase):
             self.fail("snapshot chart short sha not found")
         self.assertRegex(self.workflow, r'appversion="main-\$\{short\}"')
         self.assertEqual(length.group(1), chart.group(1))
-        self.assertIn("branch-sha: ${{ steps.branch-sha.outputs.short }}", self.merge)
+        branch_sha = mapping(self.merge, "outputs", indent=4)["branch-sha"]
         helm = job(self.workflow, "helm")
         short_sha = mapping(step(helm, "Package and push chart"), "env")["SHORT_SHA"]
-        for checkout_ref, expected in (("", "0" * 40), ("tested-ref", "a" * 12)):
-            with self.subTest(checkout_ref=checkout_ref):
+        workflow_sha = "0" * 40
+        for resolved_sha in ("", "a" * 12, "b" * 12):
+            with self.subTest(resolved_sha=resolved_sha):
                 context = {
-                    "inputs.checkout-ref": checkout_ref,
-                    "github.sha": "0" * 40,
-                    "needs.merge.outputs.branch-sha": "a" * 12 if checkout_ref else "",
+                    "inputs.checkout-ref": "tested-ref" if resolved_sha else "",
+                    "github.sha": workflow_sha,
+                    "steps.branch-sha.outputs.short": resolved_sha,
                 }
-                self.assertEqual(evaluate(short_sha, context), expected)
+                merged_sha = evaluate(branch_sha, context)
+                self.assertEqual(merged_sha, resolved_sha)
+                context["needs.merge.outputs.branch-sha"] = merged_sha
+                self.assertEqual(evaluate(short_sha, context), resolved_sha or workflow_sha)
 
     def test_stable_release_uses_exact_semver_label(self):
         for tag in ("v0.0.0", "v2.14.7", "v10.200.300", "3.2.1"):
