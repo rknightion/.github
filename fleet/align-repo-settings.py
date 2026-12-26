@@ -879,7 +879,8 @@ def reconcile_main_ruleset(
     history rules (deletion, non_fast_forward) are dropped here: a bypass would exempt the allowed
     actors from them, so they live on the no-bypass history ruleset (history_ruleset_body) instead.
     add_bypass=False: the target is a second ruleset the aligner does not own; leave its bypass
-    list exactly as it is. pr (tracker_pr_actors) is ensured on a tracker ruleset a merge can hit.
+    list as it is and do not add a pull request rule on a non-tracker repo without admin bypass.
+    pr (tracker_pr_actors) is ensured on a tracker ruleset a merge can hit.
     metadata: add required_check.metadata's context to a gated ruleset (the caller has seen it report);
     an entry already there is kept and bound to the Actions app whether or not it was asked for."""
     rcfg, check = std["rulesets"], std["required_check"]
@@ -915,7 +916,13 @@ def reconcile_main_ruleset(
     for t in () if split else HISTORY_RULES:
         if t not in rules:
             body["rules"].append({"type": t})
-    if gated and "pull_request" not in rules:
+    if (
+        gated
+        and "pull_request" not in rules
+        and (
+            tracker or add_bypass or any(is_standard_bypass(a, std) for a in body["bypass_actors"])
+        )
+    ):
         body["rules"].append(
             {
                 "type": "pull_request",
@@ -1938,6 +1945,13 @@ class Aligner:
             pr=pr,
             metadata=add_meta,
         )
+        if add_ci and "pull_request" not in rule_types(want):
+            self.finding(
+                full,
+                "ruleset-pr-held",
+                f"ruleset '{want['name']}' is not owned by the aligner and has no admin bypass; "
+                "pull request rule not added",
+            )
         added_check = meta if add_meta else None
         if main is None:
             self.gh.write("POST", f"/repos/{full}/rulesets", want)
