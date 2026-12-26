@@ -78,6 +78,51 @@ class DraftRelease(unittest.TestCase):
                     f"- `registry/product:{tag[1:]}`",
                 )
 
+    def test_stable_release(self):
+        self.publish("v1.0.0")
+        self.publish("v1.0.0", fail=True)
+
+    def test_uploads_require_a_draft_only_when_requested(self):
+        for workflow, step in (
+            ("binaries", "Attach provenance to the Release"),
+            ("container-publish", "Attach SBOMs to the release"),
+            ("container-publish", "Attach chart to the release"),
+        ):
+            script = (WORKFLOWS / f"{workflow}.yml").read_text().split(f"- name: {step}\n")[1]
+            script = script.split("        run: |\n")[1].split("\n\n")[0]
+            for require, draft in (("true", "true"), ("true", "false"), ("false", "false")):
+                with (
+                    self.subTest(step=step, require=require, draft=draft),
+                    tempfile.TemporaryDirectory() as folder,
+                ):
+                    root = Path(folder)
+                    (root / "bundle").touch()
+                    (root / "gh").write_text(
+                        '#!/bin/bash\ncase "$2" in\n'
+                        ' view) echo "$DRAFT" ;;\n upload) touch uploaded ;;\n *) exit 2 ;;\nesac\n'
+                    )
+                    (root / "gh").chmod(0o755)
+                    run = subprocess.run(
+                        ["bash", "-c", textwrap.dedent(script)],
+                        cwd=root,
+                        env={
+                            "PATH": f"{root}:{os.environ['PATH']}",
+                            "RELEASE_TAG": "v1.0.0",
+                            "GITHUB_REPOSITORY": "owner/product",
+                            "PKG": "chart.tgz",
+                            "IMAGE": "registry/product",
+                            "BUNDLE_PATH": "bundle",
+                            "CHECKSUMS_PATH": "sums",
+                            "DRAFT": draft,
+                            "REQUIRE_DRAFT": require,
+                        },
+                        check=False,
+                        timeout=10,
+                    )
+                    allowed = require == "false" or draft == "true"
+                    self.assertEqual(run.returncode == 0, allowed)
+                    self.assertEqual((root / "uploaded").exists(), allowed)
+
     def test_complete_rc(self):
         self.publish("v1.0.0-rc.1")
 
