@@ -1411,6 +1411,24 @@ class TrackerRulesets(WithoutTrackerPrBypass):
             )  # the base ruleset is left alone
             self.assertEqual(b["bypass_actors"], [], p)
 
+    def test_unowned_gate_without_admin_bypass_does_not_gain_a_pr_rule(self):
+        full = "example/widget"
+        for other_name, other_enforcement in (("integrity", "active"), ("main", "disabled")):
+            with self.subTest(other_name=other_name):
+                other = dict(base_main(), name=other_name, enforcement=other_enforcement)
+                target = tracker_gate()
+                target["rules"] = [r for r in target["rules"] if r["type"] != "pull_request"]
+                gh = FakeGH([other, target])  # no LOOP.md
+                al, gate = self.run_rulesets(gh, full)
+                self.assertEqual(gate, "ci")
+                [(method, path, body)] = gh.writes
+                self.assertEqual((method, path), ("PUT", f"/repos/{full}/rulesets/20"))
+                self.assertNotIn("pull_request", rule_types(body))
+                self.assertEqual(body["bypass_actors"], [])
+                (finding,) = al.findings
+                self.assertEqual((finding["scope"], finding["kind"]), (full, "ruleset-pr-held"))
+                self.assertIn(target["name"], finding["detail"])
+
     def test_single_ruleset_keeps_todays_floor(self):  # AC5: a repo's only ruleset gets the bypass
         rs = tracker_gate()
         rs["name"] = "main delivery gate"
