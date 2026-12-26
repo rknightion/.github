@@ -231,6 +231,24 @@ class Cadence(unittest.TestCase):
         self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", text)
         self.assertRegex(text, r"(?m)^      actions: write ")
 
+    def test_reusable_arm_automerge_uses_opt_in_app_token(self):
+        workflow = (ROOT / ".github/workflows/arm-automerge.yml").read_text()
+        mint, found, merge = workflow.partition("      - name: Enable auto-merge\n")
+        self.assertTrue(found, "The reusable must still enable auto-merge")
+        self.assertRegex(
+            mint,
+            r"uses: rknightion/\.github/\.github/actions/broker-token@[0-9a-f]{40}",
+            "Release auto-merge has no opt-in installation token to start release-please",
+        )
+        self.assertIn("if: inputs.broker-permission-set != ''", mint)
+        self.assertIn("permission-set: ${{ inputs.broker-permission-set }}", mint)
+        self.assertIn(
+            "GH_TOKEN: ${{ inputs.broker-permission-set == '' && github.token || steps.broker.outputs.token }}",
+            merge,
+        )
+        # A static extra grant would make an old caller fail validation, even if minting is skipped.
+        self.assertNotRegex(workflow, r"(?m)^\s*permissions:")
+
 
 TAG_STEP = "      - name: Wait for the auto-merge, then dispatch release-please"
 TAG_GH = r"""#!/bin/bash
