@@ -79,18 +79,18 @@ class TestConsumerWithoutReleasePlease(RealKitCase):
             for t in COMMIT_TYPES:
                 self.assertIn(f"`{t}`", text, f"{name} does not name type {t}")
 
-    def test_ac2_refactor_clean_links_nothing_that_is_not_vended(self) -> None:
+    def test_consumer_skill_links_reach_only_vended_skills(self) -> None:
         rc, err = self.vend()
         self.assertEqual(rc, 0, err)
         skills = self.tgt / ".agents" / "skills"
         text = (skills / "refactor-change" / "SKILL.md").read_text()
         self.assertNotIn("find-overengineering", text)
         vended = {d.name for d in skills.iterdir()}
-        for f in skills.rglob("*.md"):
+        for f in sorted(skills.rglob("*.md")):
             for target in LINK.findall(f.read_text()):
-                if target in ("review", "code-review"):
-                    continue  # the AGENTS block says these mean pre-pr-review here
-                self.assertIn(target, vended, f"{f} links {target}")
+                self.assertIn(target, vended, f"{f.name} in {f.parent.name} links {target}")
+        audit_tests = (skills / "audit-tests" / "SKILL.md").read_text()
+        self.assertEqual(audit_tests.count("[pre-pr-review](../pre-pr-review/SKILL.md)"), 2)
 
     def test_the_source_skill_stays_pinned(self) -> None:
         raw = (REAL_VENDED / "skills" / "refactor-change" / "SKILL.md").read_text()
@@ -254,6 +254,15 @@ class TestVendTimeDeadLinks(VendCase):
             )
         )
         self.assertEqual(self.run_vend()[0], 0)
+
+    def test_a_nested_or_dotted_conditional_name_is_not_the_root_file(self) -> None:
+        for name in ("docs/release-please-config.json", ".release-please-config.json"):
+            with self.subTest(name=name):
+                (self.src / "vended/CONTRIBUTING.md").write_text(
+                    TEMPLATE.replace("Intro.", f"See `{name}`.")
+                )
+                rc, summary, _ = self.run_vend()
+                self.assertEqual(rc, 0, summary)
 
     def test_m2_a_reference_style_definition_is_checked(self) -> None:
         self.append("skills/alpha-skill/SKILL.md", "\nSee [x][d].\n\n[d]: references/missing.md\n")
