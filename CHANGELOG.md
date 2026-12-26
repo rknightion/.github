@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.67.2](https://github.com/rknightion/.github/compare/v1.67.1...v1.67.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* tag published images with the tested commit ([#810](https://github.com/rknightion/.github/issues/810)) ([8dea437](https://github.com/rknightion/.github/commit/8dea4374554645af63c092748bd6db6105f16c78))
+
 ## [1.67.1](https://github.com/rknightion/.github/compare/v1.67.0...v1.67.1) (2026-12-26)
 
 
