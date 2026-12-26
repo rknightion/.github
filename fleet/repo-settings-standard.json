@@ -289,6 +289,12 @@
       "context": "pr-metadata-success"
     }
   },
+  "repository_action_pins": {
+    "rknightion/opnsense-plugin-alloy": [
+      "shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a",
+      "vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915"
+    ]
+  },
   "actions_allowlist": {
     "github_owned_allowed": true,
     "verified_allowed": false,
