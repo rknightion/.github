@@ -758,6 +758,7 @@ jobs:
           CHARTS_REPO: ${{ inputs.charts-repo }}
           IMAGE_DIGEST: ${{ needs.merge.outputs.digest }}
           SHORT_SHA: ${{ inputs.checkout-ref == '' && github.sha || needs.merge.outputs.branch-sha }}
+          SIGN: ${{ inputs.sign }}
         run: |
           repo="${CHARTS_REPO:-ghcr.io/${GITHUB_REPOSITORY_OWNER}/charts}"
           if [ -n "${RELEASE_TAG}" ]; then
@@ -802,17 +803,30 @@ jobs:
             attempt=$((attempt + 1))
           done
           echo "${push_out}"
-          digest=$(echo "${push_out}" | awk '/Digest:/ {print $2}')
+          digest=$(printf '%s\n' "${push_out}" | awk '/^[[:space:]]*Digest:/ { if (NF == 2) print $2; else print "invalid" }')
+          if [[ ! "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            if [ "${SIGN:-false}" = true ]; then
+              echo '::error::Missing or malformed Helm chart digest'
+              exit 1
+            fi
+            digest=""
+          fi
           echo "chart_digest=${digest}" >> "$GITHUB_OUTPUT"
           chart_name=$(helm show chart "${CHART_PATH}" | awk '/^name:/ {print $2}')
           echo "oci_ref=${repo}/${chart_name}" >> "$GITHUB_OUTPUT"
 
       - name: Sign the chart
-        if: inputs.sign && steps.chart.outputs.chart_digest != ''
+        if: inputs.sign
         env:
           OCI_REF: ${{ steps.chart.outputs.oci_ref }}
           CHART_DIGEST: ${{ steps.chart.outputs.chart_digest }}
-        run: cosign sign --yes "${OCI_REF}@${CHART_DIGEST}"
+        run: |
+          set -euo pipefail
+          if [[ ! "$CHART_DIGEST" =~ ^sha256:[0-9a-f]{64}$ || -z "$OCI_REF" ]]; then
+            echo '::error::Missing or malformed Helm chart digest'
+            exit 1
+          fi
+          cosign sign --yes "${OCI_REF}@${CHART_DIGEST}"
 
       - name: Attach chart to the release
         if: inputs.release-tag != ''
