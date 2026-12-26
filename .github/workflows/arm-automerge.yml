@@ -11,6 +11,11 @@
 # Uses `pull_request`, NOT `pull_request_target`: release-please branches are in
 # the base repo, so the token is already write-capable, and this avoids the
 # pull_request_target injection surface entirely. PR code is never checked out.
+#
+# Opt in with the same broker permission set as the caller's release-please job.
+# A merge by the GitHub App can start the push workflow that tags the release;
+# a merge by GITHUB_TOKEN cannot. The caller grants contents: write and
+# pull-requests: write as before, plus id-token: write only for the broker path.
 name: arm-automerge (reusable)
 
 on:
@@ -52,33 +57,59 @@ on:
         required: false
         type: boolean
         default: true
-
-permissions:
-  contents: read
+      broker-permission-set:
+        description: "Release-please permission set. Leave empty to keep using GITHUB_TOKEN."
+        type: string
+        default: ""
+      broker-role:
+        description: "Broker JWT role, if different from the permission set."
+        type: string
+        default: ""
+      broker-join-tailnet:
+        description: "Set false only on runners that already have access to the broker."
+        type: boolean
+        default: true
+    secrets:
+      TS_WIF_CLIENT_ID:
+        description: "Tailscale federated identity client ID (broker with tailnet join only)."
+      TS_WIF_AUDIENCE:
+        description: "Tailscale federated identity audience (broker with tailnet join only)."
 
 jobs:
-  arm:
+  # Inherit the caller's job permissions: a static id-token grant would reject
+  # legacy callers at startup before the optional broker step could be skipped.
+  arm: # zizmor: ignore[excessive-permissions]
     name: arm auto-merge
     # Belt and braces: the caller filters on the label, and so do we. The branch
     # prefix guard means a stray label on an ordinary PR cannot arm anything.
     if: >-
+      github.event_name == 'pull_request' &&
       startsWith(github.event.pull_request.head.ref, inputs.release-pr-branch-prefix) &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (!inputs.require-label || github.event.label.name == inputs.label)
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 5
-    permissions:
-      contents: write      # enabling auto-merge is a write on the merge ref
-      pull-requests: write # gh pr merge --auto operates on the PR resource
     steps:
+      - name: Mint a scoped release token
+        if: inputs.broker-permission-set != ''
+        id: broker
+        uses: rknightion/.github/.github/actions/broker-token@257cc4ef4873e83d71b3f6b764a94ced14d95bc9 # v1.65.1
+        with:
+          permission-set: ${{ inputs.broker-permission-set }}
+          role: ${{ inputs.broker-role }}
+          join-tailnet: ${{ inputs.broker-join-tailnet && 'true' || 'false' }}
+          tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
+          tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
+
       - name: Enable auto-merge
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ inputs.broker-permission-set == '' && github.token || steps.broker.outputs.token }}
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           METHOD: ${{ inputs.merge-method }}
         run: |
           set -euo pipefail
+          : "${GH_TOKEN:?auto-merge requires a GitHub token}"
           # METHOD is interpolated into a CLI flag, so constrain it to the three
           # merge methods rather than letting a caller pass e.g. --admin.
           case "${METHOD}" in
