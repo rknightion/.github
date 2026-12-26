@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.65.2](https://github.com/rknightion/.github/compare/v1.65.1...v1.65.2) (2026-12-26)
+
+
+### Bug Fixes
+
+* **auto-rc:** defer tagging when newer workflows have landed ([#795](https://github.com/rknightion/.github/issues/795)) ([1f814aa](https://github.com/rknightion/.github/commit/1f814aae9903a604768430a822b12799a36d4692))
+
 ## [1.65.1](https://github.com/rknightion/.github/compare/v1.65.0...v1.65.1) (2026-12-24)
 
 
