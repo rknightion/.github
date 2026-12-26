@@ -738,6 +738,29 @@ class Classify(unittest.TestCase):
 class Allowlist(unittest.TestCase):
     allow = STD["actions_allowlist"]
 
+    def test_repository_pins_are_exact_and_do_not_mutate_the_fleet(self):
+        before = copy.deepcopy(STD)
+        name = "example/widget"
+        pin = f"example/action@{SHA}"
+        standard = dict(STD, repository_action_pins={name: [pin]})
+        allowed = align.repository_allowlist(standard, name)
+        self.assertTrue(align.action_allowed(pin, allowed))
+        self.assertTrue(align.action_allowed(f"actions/checkout@{SHA}", allowed))
+        self.assertFalse(align.action_allowed("example/action@main", allowed))
+        self.assertFalse(
+            align.action_allowed(pin, align.repository_allowlist(standard, "other/widget"))
+        )
+        self.assertEqual(STD, before)
+        for invalid in [
+            "example/action@*",
+            "example/action@v1",  # hygiene-allow: test-pin Reject mutable version tags.
+            f"*/action@{SHA}",
+        ]:
+            with self.assertRaises(ValueError):
+                align.repository_allowlist(
+                    dict(STD, repository_action_pins={name: [invalid]}), name
+                )
+
     def test_allowed(self):
         for uses in (
             f"actions/checkout@{SHA}",

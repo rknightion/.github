@@ -303,6 +303,10 @@ under immutability.
   job using the parent fails at "Set up job".
   `tj-actions/changed-files` is deliberately absent (compromised March 2025); ha-addons replaces
   it under HAB-0021.
+- Use `repository_action_pins` for a specialised action needed by just one repository with its
+  own Actions policy. Each entry names the exact repository and a list of action commits.
+  Review a replacement SHA here before changing the caller. Remove the old pin once the caller
+  has switched. Organisation policies still take precedence.
 - Fork PRs from anyone outside the repo need approval before workflows run
   (`all_external_contributors`). The weaker first-time setting is bypassed by landing one typo fix.
 - Private repos never run fork PR workflows.

@@ -228,6 +228,19 @@ def classify(repo: dict, std: dict, owner_plans: dict) -> str | None:
 GITHUB_OWNED = ("actions/", "github/")
 
 
+def repository_allowlist(standard: dict, full: str) -> dict:
+    """Add reviewed action commits to a single repository without changing the shared list."""
+    shared = standard["actions_allowlist"]
+    pins = standard.get("repository_action_pins", {}).get(full, [])
+    if not pins:
+        return shared
+    if not isinstance(pins, list) or not all(
+        isinstance(pin, str) and re.fullmatch(r"[\w.-]+/[\w.-]+@[a-f0-9]{40}", pin) for pin in pins
+    ):
+        raise ValueError(f"repository_action_pins requires explicit action commits for {full}")
+    return dict(shared, patterns_allowed=shared["patterns_allowed"] + pins)
+
+
 def action_allowed(uses: str, allow: dict) -> bool:
     """Would `uses:` run under the selected-actions policy?"""
     if uses.startswith(("./", "$/")):  # the caller's own checkout or own repository
@@ -1640,7 +1653,7 @@ class Aligner:
 
     def align_actions(self, repo: dict, profile: dict):
         full, a = repo["full_name"], profile["actions"]
-        allow = self.std["actions_allowlist"]
+        allow = repository_allowlist(self.std, full)
         _, perms = self.gh.get(f"/repos/{full}/actions/permissions")
         want = dict(a["permissions"])
         uses = self.workflow_uses(full)
