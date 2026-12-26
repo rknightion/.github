@@ -65,6 +65,10 @@ GRAFANA_LEGACY_DOCKERFILE_SHA256 = (
     "dd2b228027aa332f7728b6f89a478b98e3520c8dee110b10cf6f413dddc6704d"
 )
 
+# These two files replace local copies in exporters that opt in with grafana_prune.
+GRAFANA_PRUNE_SRC = "vended/grafana/prune"
+GRAFANA_PRUNE_PATHS = ("scripts/grafana-prune-rules.py", "scripts/test_grafana_prune_rules.py")
+
 # vended/workflow-policy/ becomes .github/workflow-policy/, the engine and self-test of the trusted
 # workflow policy check, in a repository whose manifest entry sets workflow_policy. Opt-in: the
 # repository's own workflow and policy.json are never written.
@@ -83,6 +87,9 @@ DESIGN_MD_LEGACY_SHA256 = "24e7e6e42513a5d7816e53d21654cb33d1b3a23d4f5bdc9026711
 ADOPTABLE = {
     f"{GRAFANA_DEST}/Dockerfile": GRAFANA_LEGACY_DOCKERFILE_SHA256,
     DESIGN_MD_PATH: DESIGN_MD_LEGACY_SHA256,
+    # The original copies from graph2otel and tailscale2otel, before shared lint and type checks.
+    "scripts/grafana-prune-rules.py": "7dda60337bd3e4b9a4238da62f46af87953a27fbc265176d72d63a4ed1802cf1",
+    "scripts/test_grafana_prune_rules.py": "3dbc71fbc15f31b234074b71963228371fa55ae6d303bb21d88842728f4dd43c",
 }
 
 # vended/telemetry/names.md becomes .github/telemetry-names.md, the names exporters share, in a repository
@@ -110,6 +117,7 @@ MANIFEST_FLAGS = (
     "agents_block",
     "privacy_sweep",
     "grafana_sandbox",
+    "grafana_prune",
     "pr_template",
     "python_standard",
     "docs_style",
@@ -558,8 +566,10 @@ class UnsafePath(Exception):
 def recordable(rel: str) -> bool:
     """True for a path the engine can own, so a record key outside it is never deleted.
 
-    Skill files, the two privacy files, the docs style guide, the telemetry names page, the Grafana Dockerfile,
-    the workflow policy engine, the Ruff base, DESIGN.md, CONTRIBUTING.md, AGENTS.md and a pull request template. The .claude/skills/ links are found from the skill names.
+    Skill files, the two privacy files, the docs style guide, the telemetry names page, the Grafana
+    Dockerfile and prune helpers, the workflow policy engine, the Ruff base, DESIGN.md,
+    CONTRIBUTING.md, AGENTS.md and a pull request template. The .claude/skills/ links are found from
+    the skill names.
     """
     if rel in (CONTRIBUTING_PATH, AGENTS_PATH) or rel in {
         f"{PRIVACY_DEST}/{n}" for n in PRIVACY_FILES
@@ -572,7 +582,7 @@ def recordable(rel: str) -> bool:
         TELEMETRY_NAMES_PATH,
     ) or is_pr_template_path(rel):
         return True
-    if rel in {f"{GRAFANA_DEST}/{n}" for n in GRAFANA_FILES}:
+    if rel in GRAFANA_PRUNE_PATHS or rel in {f"{GRAFANA_DEST}/{n}" for n in GRAFANA_FILES}:
         return True
     if rel in {f"{WORKFLOW_POLICY_DEST}/{n}" for n in WORKFLOW_POLICY_FILES}:
         return True
@@ -1060,6 +1070,18 @@ def build_plan(source: Path, target: Path, repo: str, force: bool) -> Plan:
             if not src.is_file() or src.is_symlink():
                 raise UsageError(
                     f"{repo}: grafana_sandbox is set but vended/grafana/{name} does not exist"
+                )
+            mode = stat.S_IMODE(src.stat().st_mode)
+            guarded(
+                plan_whole_file, rel, target, rel, src.read_bytes(), mode, recorded, force, plan
+            )
+
+    if entry.get("grafana_prune", False):
+        for rel in GRAFANA_PRUNE_PATHS:
+            src = source / GRAFANA_PRUNE_SRC / PurePosixPath(rel).name
+            if not src.is_file() or src.is_symlink():
+                raise UsageError(
+                    f"{repo}: grafana_prune is set but {src.relative_to(source)} does not exist"
                 )
             mode = stat.S_IMODE(src.stat().st_mode)
             guarded(

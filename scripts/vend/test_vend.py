@@ -636,6 +636,52 @@ class TestGrafanaSandbox(VendCase):
             self.assertFalse(vend.recordable(bad), bad)
 
 
+class TestGrafanaPrune(VendCase):
+    PRUNE = "scripts/grafana-prune-rules.py"
+    TEST = "scripts/test_grafana_prune_rules.py"
+
+    def setUp(self) -> None:
+        super().setUp()
+        payload = self.src / "vended/grafana/prune"
+        payload.mkdir(parents=True)
+        (payload / Path(self.PRUNE).name).write_bytes(b"# Shared prune helper\n")
+        (payload / Path(self.TEST).name).write_bytes(b"# Shared offline test\n")
+        (self.tgt / "scripts").mkdir()
+        (self.tgt / self.PRUNE).write_bytes(b"# Original prune helper\n")
+        (self.tgt / "scripts/local.py").write_bytes(b"# Consumer-owned file\n")
+
+    def test_grafana_prune_opt_in_takes_over_only_the_pair(self) -> None:
+        rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn(self.PRUNE, summary["changed"])
+        self.assertFalse((self.tgt / self.TEST).exists())
+
+        self.set_manifest([{"repo": "owner/demo", "grafana_prune": True}])
+        legacy = hashlib.sha256(b"# Original prune helper\n").hexdigest()
+        with mock.patch.dict(vend.ADOPTABLE, {self.PRUNE: legacy}):
+            rc, summary, err = self.run_vend()
+        self.assertEqual(rc, 0, err)
+        record = json.loads((self.tgt / ".vended.json").read_text())["files"]
+        for path, data in (
+            (self.PRUNE, b"# Shared prune helper\n"),
+            (self.TEST, b"# Shared offline test\n"),
+        ):
+            self.assertIn(path, summary["changed"])
+            self.assertEqual((self.tgt / path).read_bytes(), data)
+            self.assertEqual(record[path], hashlib.sha256(data).hexdigest())
+        self.assertEqual((self.tgt / "scripts/local.py").read_bytes(), b"# Consumer-owned file\n")
+        rc, summary, _ = self.run_vend()
+        self.assertEqual((rc, summary["changed"]), (0, []))
+
+    def test_grafana_prune_refuses_a_different_unrecorded_copy(self) -> None:
+        self.set_manifest([{"repo": "owner/demo", "grafana_prune": True}])
+        before = self.snapshot()
+        rc, summary, _ = self.run_vend()
+        self.assertEqual(rc, 1)
+        self.assertEqual(summary["refused"][0]["path"], self.PRUNE)
+        self.assertEqual(self.snapshot(), before)
+
+
 class TestPythonStandard(VendCase):
     def setUp(self) -> None:
         super().setUp()

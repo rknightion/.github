@@ -74,6 +74,7 @@ test:
     uv run --locked python -m unittest discover -s tests -p 'test_*.py'
     node --test scripts/ac-evidence/ac-evidence-check.test.mjs
     just vend-test
+    uv run --locked python -m unittest discover -s vended/grafana/prune -p 'test_*.py'
     uv run --locked python -m unittest discover -s scripts/privacy -p 'test_*.py'
     uv run --locked python -I vended/privacy/sweep --self-test
 
