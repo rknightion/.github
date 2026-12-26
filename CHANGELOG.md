@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.68.1](https://github.com/rknightion/.github/compare/v1.68.0...v1.68.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **binaries:** run pre-cmd with bash -eo pipefail so intermediate failures abort the step ([#824](https://github.com/rknightion/.github/issues/824)) ([5231d08](https://github.com/rknightion/.github/commit/5231d0809b4213983916684a1e3fab52760e1782))
+* **container-publish:** fail closed when Helm chart digest is missing or malformed with signing enabled ([#827](https://github.com/rknightion/.github/issues/827)) ([2907409](https://github.com/rknightion/.github/commit/29074091131480bab41115c94495632ee0fbb4d2))
+* **vend:** force-stage planned vended paths even when gitignored ([#822](https://github.com/rknightion/.github/issues/822)) ([6f41e33](https://github.com/rknightion/.github/commit/6f41e3387567d83c5770984aa6de29263682395f))
+
 ## [1.68.0](https://github.com/rknightion/.github/compare/v1.67.2...v1.68.0) (2026-12-26)
 
 
