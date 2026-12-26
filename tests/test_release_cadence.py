@@ -235,17 +235,30 @@ class Cadence(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/arm-automerge.yml").read_text()
         mint, found, merge = workflow.partition("      - name: Enable auto-merge\n")
         self.assertTrue(found, "The reusable must still enable auto-merge")
-        self.assertRegex(
-            mint,
-            r"uses: rknightion/\.github/\.github/actions/broker-token@[0-9a-f]{40}",
-            "Release auto-merge has no opt-in installation token to start release-please",
+        broker_action = re.compile(
+            r"(?m)^ {8}uses: rknightion/\.github/\.github/actions/broker-token@[0-9a-f]{40}"
+            r"(?: +#.*)?$"
         )
-        self.assertIn("if: inputs.broker-permission-set != ''", mint)
-        self.assertIn("permission-set: ${{ inputs.broker-permission-set }}", mint)
-        self.assertIn(
-            "GH_TOKEN: ${{ inputs.broker-permission-set == '' && github.token || steps.broker.outputs.token }}",
-            merge,
+        broker = next(
+            (step for step in re.split(r"(?m)^ {6}- ", mint)[1:] if broker_action.search(step)),
+            "",
         )
+        self.assertTrue(
+            broker, "Release auto-merge has no opt-in installation token to start release-please"
+        )
+        fields = dict(re.findall(r"(?m)^ {8,10}([a-z-]+): (.+)$", broker))
+        scope = re.fullmatch(r"\$\{\{\s*(\S+)\s*\}\}", fields["permission-set"])
+        assert scope is not None
+        self.assertEqual(scope[1], "inputs.broker-permission-set")
+        self.assertEqual(fields["if"].split(), [scope[1], "!=", "''"])
+
+        token = re.search(r"(?m)^ {10}GH_TOKEN: \$\{\{ *([^}\n]+)\}\}$", merge)
+        assert token is not None
+        when_unset, selection = token[1].split("&&")
+        legacy_token, opted_in_token = selection.split("||")
+        self.assertEqual(when_unset.split(), [scope[1], "==", "''"])
+        self.assertEqual(legacy_token.strip(), "github.token")
+        self.assertEqual(opted_in_token.strip(), f"steps.{fields['id']}.outputs.token")
         # A static extra grant would make an old caller fail validation, even if minting is skipped.
         self.assertNotRegex(workflow, r"(?m)^\s*permissions:")
 
