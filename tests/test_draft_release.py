@@ -84,9 +84,9 @@ class DraftRelease(unittest.TestCase):
 
     def test_uploads_require_a_draft_only_when_requested(self):
         for workflow, step in (
-            ("binaries", "Attach provenance to the Release"),
-            ("container-publish", "Attach SBOMs to the release"),
-            ("container-publish", "Attach chart to the release"),
+            ("binaries", "Attach provenance to the Release"),  # hygiene-allow: copied-wording selects the workflow step whose shell script this test executes
+            ("container-publish", "Attach SBOMs to the release"),  # hygiene-allow: copied-wording selects the workflow step whose shell script this test executes
+            ("container-publish", "Attach chart to the release"),  # hygiene-allow: copied-wording selects the workflow step whose shell script this test executes
         ):
             script = (WORKFLOWS / f"{workflow}.yml").read_text().split(f"- name: {step}\n")[1]
             script = script.split("        run: |\n")[1].split("\n\n")[0]
