@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.68.0](https://github.com/rknightion/.github/compare/v1.67.2...v1.68.0) (2026-12-26)
+
+
+### Features
+
+* support draft releases and finalisation across reusable release workflows ([#817](https://github.com/rknightion/.github/issues/817)) ([34b3d4d](https://github.com/rknightion/.github/commit/34b3d4dfa30353d9b119cacc1be69de27927909b))
+
 ## [1.67.2](https://github.com/rknightion/.github/compare/v1.67.1...v1.67.2) (2026-12-26)
 
 
