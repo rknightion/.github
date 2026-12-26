@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.65.3](https://github.com/rknightion/.github/compare/v1.65.2...v1.65.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* support release app auto-merge and retry transient Weaver imports ([#796](https://github.com/rknightion/.github/issues/796)) ([a26ee70](https://github.com/rknightion/.github/commit/a26ee7010807b3c4a8a34b7d71a6ebba966f9c9b))
+
 ## [1.65.2](https://github.com/rknightion/.github/compare/v1.65.1...v1.65.2) (2026-12-26)
 
 
