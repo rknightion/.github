@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.66.0](https://github.com/rknightion/.github/compare/v1.65.3...v1.66.0) (2026-12-26)
+
+
+### Features
+
+* pin Helm for chart validation and publication ([#805](https://github.com/rknightion/.github/issues/805)) ([4a33768](https://github.com/rknightion/.github/commit/4a33768e24e4c7c26c9fa1ca9c1db04d20148107))
+
+
+### Bug Fixes
+
+* align vend reference checks and share dashboard verification ([#804](https://github.com/rknightion/.github/issues/804)) ([72f0d75](https://github.com/rknightion/.github/commit/72f0d75f6b9487b51ac391922f3288a73c966082))
+
 ## [1.65.3](https://github.com/rknightion/.github/compare/v1.65.2...v1.65.3) (2026-12-26)
 
 
