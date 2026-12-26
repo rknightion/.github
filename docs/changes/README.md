@@ -26,7 +26,7 @@ All are strings.
 | --- | --- |
 | `app` | `'true'` unless one of the four below is `'true'`. Gate application suites on this. |
 | `hub_pins_only` | `'true'` when the pull request was opened by a `renovate-authors` login from a branch of the same repository, every changed file is a modified file under `.github/workflows/`, and every changed line replaces a job-level `uses: rknightion/.github/.github/workflows/<file>@<40-hex sha>` line in place, with the same indent, quoting and reusable file; only the SHA and the trailing comment may differ. A composite action pin (`.github/actions/...`), any other action, an added or removed line, or any other change makes it `'false'`. |
-| `release_only` | `'true'` when the changed files are only `CHANGELOG.md`, `.release-please-manifest.json` and `version-files` entries; every changed line of the manifest differs only in version numbers; and in each version file only its designated version fields change, each to a version the manifest now records (see Version files). A version file that changes without the manifest makes it `'false'`. A pull request that changes only the root `CHANGELOG.md` is `'true'`. |
+| `release_only` | `'true'` when the changed files are only changelogs, `.release-please-manifest.json` and `version-files` entries; every changed line of the manifest differs only in version numbers; and in each version file only its designated version fields change, each to a version the manifest now records (see Version files). A version file that changes without the manifest makes it `'false'`. A pull request that only adds or modifies the configured changelogs is `'true'`. |
 | `vended_only` | `'true'` when every changed file (and the old name of a renamed one) matches a `vended-paths` glob. Always `'false'` without the input. |
 | `docs_only` | `'true'` when every changed file (and the old name of a renamed one) is an ordinary non-hidden `.md` file at the repository root or under `docs/`, excluding `pull_request_template.md` templates and test-parsed contract docs (`docs/ac-evidence/README.md`, `docs/changes/README.md`). |
 | `hub_workflows` | JSON list of the reusable workflow file names whose pins move, such as `["binaries.yml","zizmor.yml"]`, when `hub_pins_only`; otherwise `[]`. |
@@ -37,9 +37,10 @@ All are strings.
 
 | Input | Default | Meaning |
 | --- | --- | --- |
-| `runs-on` | `ubuntu-latest` | Runner label. The runner needs `python3` 3.8 or newer. A caller that cannot use hosted runners passes its self-hosted label. |
+| `runs-on` | `ubuntu-latest` | Runner label. The runner needs `python3` 3.10 or newer (3.11 or newer for TOML version files). A caller that cannot use hosted runners passes its self-hosted label. |
 | `renovate-authors` | `rknightion-renovate[bot]` | Pull request author logins, comma or newline separated, whose pull requests can be `hub_pins_only`. |
-| `version-files` | empty | One entry a line: the files release-please bumps besides the changelog and manifest, each with the field it bumps. See Version files. |
+| `version-files` | empty | One entry a line: the files release-please bumps besides the changelogs and manifest, each with the field or whole-file version it bumps. See Version files. |
+| `changelog-paths` | `CHANGELOG.md` | One exact repository-relative path per line, not globs. If set, this replaces the default. Include `CHANGELOG.md` if both it and a non-root changelog should count. Adds and in-place edits count; renames and removals do not. |
 | `vended-paths` | empty | Newline-separated globs of the files the vend-sync manifest owns in the repository. |
 | `tested-check` | empty | Check run names, one a line, that the merged pull request must have passed on its head for `tested_tree` to be `'true'`. Empty turns `tested_tree` off: it is `'false'` and no extra API call is made. |
 
@@ -66,19 +67,21 @@ that image.
 
 ## Version files
 
-Each `version-files` line is a glob, alone or followed by `:` and a JSON path to the version field, the same shape as
-release-please's `extra-files` (`path` plus `jsonpath`). Only the named fields may change, and only to a version the
-manifest now records. Any other change in the file, a dependency moved to exactly the version being released
-included, makes `release_only` `'false'`.
+Each `version-files` line is a glob, optionally followed by a field selector or `:whole`. Only the designated
+versions may change, and only to a version the manifest now records. Any other change in the file, including a
+dependency moved to exactly the version being released, makes `release_only` `'false'`.
 
 | Entry | File | What may change |
 | --- | --- | --- |
 | `README.md`, `version.go` | any non-JSON file | Only lines release-please's generic updater owns: a line carrying `x-release-please-version`, or a line between `x-release-please-start-version` and `x-release-please-end` with the start marker inside the same diff hunk. |
 | `charts/app/Chart.yaml:$.version` | `.yaml` or `.yml` | Only the top-level `version: <version>` line (unindented, optionally quoted or commented). Repeat the glob for a second key, such as `:$.appVersion`. A nested path is not supported in YAML. |
-| `package.json:$.version`, `package-lock.json:$.packages[""].version` | `.json` | The file is read through the contents API at the merge base and at the head. The head file must equal the merge-base file with only the named fields set, each a version string. Duplicate keys, a missing field or a read failure make it `'false'`. A JSON file needs a field: a bare JSON glob never passes. |
+| `package.json:$.version`, `package-lock.json:$.packages[""].version` | `.json` | The file is read through the contents API at the merge base and at the head. The head file must equal the merge-base file with only the named fields set, each a version string. Duplicate keys, a missing field or a read failure make it `'false'`. A bare JSON glob never passes. |
+| `version.txt:whole` | plain version text | Both files contain only the version, with at most one trailing newline. The newline must stay the same. |
+| `pyproject.toml:toml:project.version`, `uv.lock:toml:package.app.version` | TOML | Only the named single-line quoted version values may change. The file is parsed at both commits to check the keys, and no other text may change. For `uv.lock`, `package.<name>.version` selects the unique `[[package]]` with that name, whose source must be editable or virtual at `.`. |
 
-JSON paths are `$` followed by `.key` or `["key"]` segments: objects only, no array indexes or wildcards. An entry
-the classifier cannot parse fails closed.
+JSON paths are `$` followed by `.key` or `["key"]` segments: objects only, no array indexes or wildcards. TOML selectors
+use bare dotted keys, with no array indexes or wildcards. Repeat the glob to name another field of the same kind.
+Do not combine a TOML selector or `:whole` with another entry kind for the same file. An unparseable entry fails closed.
 
 ```yaml
       version-files: |

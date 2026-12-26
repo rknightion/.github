@@ -10,11 +10,10 @@ event's exact base and head commits (no checkout of the pull request), and write
                  "uses: rknightion/.github/.github/workflows/<file>@<sha>" pin, in
                  place, under .github/workflows/. A composite-action pin or any other
                  change makes it false.
-  release_only   only CHANGELOG.md, .release-please-manifest.json and the caller's
+  release_only   only changelogs, .release-please-manifest.json and the caller's
                  version files change; in the manifest only version numbers change, and
-                 in a version file only its designated version fields (a release-please
-                 marker line, a top-level YAML key or a JSON path), each to a version
-                 the manifest now records.
+                 in a version file only its designated version fields, each to a version
+                 the manifest now records. A file can also hold just the version.
   vended_only    only files matching the caller's vended-paths globs change.
   docs_only      only ordinary Markdown documentation files at the repository root or
                  under docs/ change (including both names on a rename).
@@ -53,7 +52,7 @@ COMPARE_FILE_LIMIT = 300
 # The pull request files API lists at most 3000; a larger pull request is never read.
 PR_FILE_LIMIT = 3000
 TIMEOUT_SECONDS = 20
-# A JSON version file larger than this is not read.
+# An API answer larger than this is not read.
 MAX_FILE_BYTES = 16 * 1024 * 1024
 # tested_tree reads at most this many check runs of one name, and this many pages of a
 # pull request's events; more is never trusted.
@@ -80,6 +79,8 @@ PIN_RE = re.compile(
 )
 VERSION = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z][0-9A-Za-z.-]*)?(?:\+[0-9A-Za-z][0-9A-Za-z.-]*)?"
 VERSION_RE = re.compile(r"(?<![0-9A-Za-z.])" + VERSION)
+# Release markers also cover standalone tag examples like `v1.2.3`. Keep the v unmasked.
+MARKER_VERSION_RE = re.compile(r"(?:(?<![0-9A-Za-z.])|(?<=(?<![0-9A-Za-z.])v))" + VERSION)
 WHOLE_VERSION_RE = re.compile("^" + VERSION + "$")
 # release-please's generic updater: a line carrying the inline marker, or the lines
 # between the start and end markers.
@@ -87,6 +88,13 @@ INLINE_MARKER = "x-release-please-version"
 START_MARKER = "x-release-please-start-version"
 END_MARKER = "x-release-please-end"
 JSON_PATH_RE = re.compile(r"""\.([A-Za-z0-9_-]+)|\[(?:"([^"\\]*)"|'([^'\\]*)')\]""")
+TOML_KEY = r"[A-Za-z0-9_-]+"
+TOML_PATH = rf"{TOML_KEY}(?:\.{TOML_KEY})*"
+TOML_VERSION_LINE = re.compile(
+    rf"([ \t]*{TOML_KEY}(?:[ \t]*\.[ \t]*{TOML_KEY})*[ \t]*=[ \t]*)([\"'])"
+    rf"{VERSION}\2([ \t]*(?:#[^\r\n]*)?\r?)"
+)
+WHOLE_VERSION_FILE = re.compile(rf"({VERSION})(\r?\n)?")
 CHANGELOG = "CHANGELOG.md"
 MANIFEST = ".release-please-manifest.json"
 DEFAULT_RENOVATE_AUTHORS = "rknightion-renovate[bot]"
@@ -186,29 +194,49 @@ def parse_json_path(selector: str) -> tuple[str, ...]:
     return tuple(keys)
 
 
-class VersionFiles:
-    """The version-files input: one entry a line, 'glob' or 'glob:$.json.path'.
+def parse_changelog_paths(raw: str) -> frozenset[str]:
+    """Exact repository-relative paths, or the root changelog by default."""
+    paths = parse_lines(raw)
+    for path in paths:
+        if (
+            path == MANIFEST
+            or re.search(r"[\x00-\x1f\\*?]", path)
+            or any(part in ("", ".", "..") for part in path.split("/"))
+        ):
+            raise Closed(f"unusable changelog path {path!r}")
+    return frozenset(paths or [CHANGELOG])
 
-    A bare glob lets only release-please marker lines change in the files it matches.
-    A glob with a JSON path names a version field: in a .json file the field is read
-    from the file at both commits; in a .yaml or .yml file only a one-key path, a
-    top-level key, is supported. Repeat the glob for a second field.
-    """
+
+class VersionFiles:
+    """Entries are glob (markers), glob:$.json.path, glob:toml:dotted.key or glob:whole."""
 
     def __init__(self, entries: list[str]):
-        self.entries = []
+        self.entries: list[tuple[re.Pattern, str, tuple[str, ...]]] = []
         for entry in entries:
             path, sep, selector = entry.partition(":")
-            field = parse_json_path(selector) if sep else None
-            self.entries.append((glob_to_regex(path), field))
+            if not sep:
+                kind, keys = "markers", ()
+            elif selector == "whole":
+                kind, keys = "whole", ()
+            elif selector.startswith("toml:"):
+                _, _, key = selector.partition(":")
+                if not re.fullmatch(TOML_PATH, key):
+                    raise Closed(f"version field {key!r} is not a TOML dotted key")
+                kind, keys = "toml", tuple(key.split("."))
+            else:
+                kind, keys = "json_path", parse_json_path(selector)
+            self.entries.append((glob_to_regex(path), kind, keys))
 
     def __call__(self, name: str) -> bool:
-        return any(r.match(name) for r, _ in self.entries)
+        return any(r.match(name) for r, _, _ in self.entries)
 
-    def fields(self, name: str) -> tuple[bool, list[tuple[str, ...]]]:
-        """(markers allowed, version fields) for a file name."""
-        matched = [field for r, field in self.entries if r.match(name)]
-        return None in matched, sorted({f for f in matched if f is not None})
+    def fields(self, name: str) -> dict[str, set[tuple[str, ...]]]:
+        """Version fields for a file, grouped by entry kind."""
+        matched: dict[str, set[tuple[str, ...]]] = {}
+        for glob, kind, keys in self.entries:
+            if glob.match(name):
+                matched.setdefault(kind, set()).add(keys)
+        return matched
 
 
 # -------------------------------------------------------------------------------------
@@ -319,24 +347,21 @@ def pin_only_patch(
     return moved
 
 
-def mask_versions(line: str) -> str:
-    return VERSION_RE.sub("\x00", line)
-
-
 def version_only_patch(
     blocks: list[tuple[list[str], list[str], list[bool]]], designated=None
 ) -> list[str] | None:
-    """The versions on added lines, when every change replaces a line with one that
-    differs only in its version numbers and, given designated, is a version field."""
+    """The versions on added lines, when only versions differ. If supplied, designated
+    returns the version pattern for a version line and None for other lines."""
     versions = []
     for removed, added, inside in blocks:
         if not removed or len(removed) != len(added):
             return None
         for old, new, between in zip(removed, added, inside, strict=True):
-            found = VERSION_RE.findall(new)
-            if not found or mask_versions(old) != mask_versions(new):
+            version_re = VERSION_RE if designated is None else designated(new, between)
+            if version_re is None:
                 return None
-            if designated is not None and not designated(new, between):
+            found = version_re.findall(new)
+            if not found or version_re.sub("\x00", old) != version_re.sub("\x00", new):
                 return None
             versions.extend(found)
     return versions
@@ -349,7 +374,7 @@ def yaml_key_line(keys: list[str]):
 
 
 # -------------------------------------------------------------------------------------
-# JSON version files
+# Version files read at both commits
 
 
 def _no_duplicate_keys(pairs):
@@ -403,6 +428,86 @@ def json_release_check(name, fields, read_file, base, head, new_versions):
     return True, ""
 
 
+def toml_parent(name, doc, keys):
+    """The table owning a key. uv.lock selects a unique local root package by name."""
+    if name.rsplit("/", 1)[-1] == "uv.lock" and len(keys) == 3 and keys[0] == "package":
+        packages = doc.get("package")
+        if not isinstance(packages, list) or keys[-1] != "version":
+            return MISSING
+        matches = [p for p in packages if isinstance(p, dict) and p.get("name") == keys[1]]
+        if len(matches) == 1 and matches[0].get("source") in ({"editable": "."}, {"virtual": "."}):
+            return matches[0]
+        return MISSING
+    return get_field(doc, keys[:-1])
+
+
+def toml_version_changes(old_text, new_text):
+    """Count literal version assignments that changed, or None for any other edit."""
+    old_lines, new_lines = old_text.split("\n"), new_text.split("\n")
+    if len(old_lines) != len(new_lines):
+        return None
+    changes = 0
+    for old, new in zip(old_lines, new_lines, strict=True):
+        if old == new:
+            continue
+        before, after = TOML_VERSION_LINE.fullmatch(old), TOML_VERSION_LINE.fullmatch(new)
+        if not before or not after or before.groups() != after.groups():
+            return None
+        changes += 1
+    return changes
+
+
+def toml_release_check(name, fields, old_text, new_text, new_versions):
+    """Check both the exact text changes and the parsed identities of the version keys."""
+    try:
+        import tomllib
+    except ModuleNotFoundError:
+        return False, f"{name}: TOML version fields need Python 3.11 or newer"
+    try:
+        old, new = tomllib.loads(old_text), tomllib.loads(new_text)
+    except ValueError:
+        return False, f"{name} could not be parsed as TOML at both commits"
+    changed_fields = 0
+    for keys in fields:
+        old_table, new_table = toml_parent(name, old, keys), toml_parent(name, new, keys)
+        key, shown = keys[-1], ".".join(keys)
+        before, after = get_field(old_table, (key,)), get_field(new_table, (key,))
+        if not all(isinstance(v, str) and WHOLE_VERSION_RE.fullmatch(v) for v in (before, after)):
+            return False, f"{name} {shown} is not an unambiguous version at both commits"
+        if before != after:
+            if after not in new_versions:
+                return False, f"{name} {shown} moves to a version the manifest lacks"
+            old_table[key] = after
+            changed_fields += 1
+    if (
+        not changed_fields
+        or old != new
+        or toml_version_changes(old_text, new_text) != changed_fields
+    ):
+        return False, f"{name} changes more than its designated TOML version fields"
+    return True, ""
+
+
+def text_version_file_check(f, kind, fields, read_file, base, head, new_versions):
+    name = f["filename"]
+    if read_patch(f) is None:
+        return False, f"{name} has no complete diff to read"
+    if read_file is None or not base or not head:
+        return False, f"{name} cannot be read at both commits"
+    try:
+        old, new = (read_file(name, commit).decode("utf-8") for commit in (base, head))
+    except (Closed, UnicodeError) as exc:
+        return False, f"{name} could not be read as text at both commits ({type(exc).__name__})"
+    if kind == "toml":
+        return toml_release_check(name, fields, old, new, new_versions)
+    before, after = WHOLE_VERSION_FILE.fullmatch(old), WHOLE_VERSION_FILE.fullmatch(new)
+    if not before or not after or before[2] != after[2] or old == new:
+        return False, f"{name} does not change just its whole-file version"
+    if after[1] not in new_versions:
+        return False, f"{name} moves to a version the manifest lacks"
+    return True, ""
+
+
 # -------------------------------------------------------------------------------------
 # Classification
 
@@ -431,7 +536,16 @@ def version_file_check(f, version_files, new_versions, read_file, base, head):
     name = f["filename"]
     if f.get("status") != "modified":
         return False, f"{name} is {f.get('status')}, not modified in place"
-    markers, fields = version_files.fields(name)
+    matched = version_files.fields(name)
+    for kind in ("whole", "toml"):
+        if kind in matched:
+            if len(matched) != 1:
+                return False, f"{name} matches incompatible version-files entries"
+            return text_version_file_check(
+                f, kind, sorted(matched[kind]), read_file, base, head, new_versions
+            )
+    markers = "markers" in matched
+    fields = sorted(matched.get("json_path", ()))
     if name.endswith(".json"):
         if not fields:
             return False, f"{name} is a JSON version file with no version field named"
@@ -442,8 +556,8 @@ def version_file_check(f, version_files, new_versions, read_file, base, head):
 
     def designated(line, between):
         if markers and (between or INLINE_MARKER in line):
-            return True
-        return bool(key_line and key_line.match(line))
+            return MARKER_VERSION_RE
+        return VERSION_RE if key_line and key_line.match(line) else None
 
     blocks = read_patch(f)
     if blocks is None:
@@ -456,18 +570,18 @@ def version_file_check(f, version_files, new_versions, read_file, base, head):
     return True, ""
 
 
-def is_release_only(files, version_files, read_file=None, base=None, head=None):
-    names = {f["filename"] for f in files}
-    for name in sorted(names):
-        if name not in (CHANGELOG, MANIFEST) and not version_files(name):
-            return False, f"{name} is not a changelog, manifest or version file"
+def is_release_only(files, version_files, changelogs, read_file=None, base=None, head=None):
     by_name = {f["filename"]: f for f in files}
-    if CHANGELOG in by_name:
-        status = by_name[CHANGELOG].get("status")
-        if status not in ("modified", "added"):
-            return False, f"{CHANGELOG} is {status}"
-    if names == {CHANGELOG}:
-        return True, "only the changelog changes"
+    names = set(by_name)
+    for name in sorted(names):
+        if name in changelogs:
+            status = by_name[name].get("status")
+            if status not in ("modified", "added"):
+                return False, f"{name} is {status}"
+        elif name != MANIFEST and not version_files(name):
+            return False, f"{name} is not a changelog, manifest or version file"
+    if names <= changelogs:
+        return True, "only the changelog changes" if len(names) == 1 else "only changelogs change"
     manifest = by_name.get(MANIFEST)
     if manifest is None:
         return False, "version files change without the release-please manifest"
@@ -478,7 +592,7 @@ def is_release_only(files, version_files, read_file=None, base=None, head=None):
     if versions is None:
         return False, f"{MANIFEST} changes more than version numbers"
     new_versions = set(versions)
-    for name in sorted(names - {CHANGELOG, MANIFEST}):
+    for name in sorted(names - changelogs - {MANIFEST}):
         ok, reason = version_file_check(
             by_name[name], version_files, new_versions, read_file, base, head
         )
@@ -530,19 +644,22 @@ def classify(
     renovate_authors,
     version_files,
     vended,
+    changelogs=frozenset({CHANGELOG}),
     read_file=None,
     base=None,
     head=None,
 ):
     """Outputs for a complete list of changed files (each a compare API file entry).
 
-    read_file(path, commit) returns a file's bytes; base is the merge base and head the
-    head commit, both needed only for a JSON version file.
+    read_file(path, commit) returns a file's bytes from the merge base and head for
+    JSON, TOML and whole-file version entries.
     """
     if not files:
         raise Closed("the comparison lists no changed files")
     moved, pins_reason = is_hub_pins_only(files, author, renovate_authors, same_repo)
-    release, release_reason = is_release_only(files, version_files, read_file, base, head)
+    release, release_reason = is_release_only(
+        files, version_files, changelogs, read_file, base, head
+    )
     vended_flag, vended_reason = is_vended_only(files, vended)
     docs_flag, docs_reason = is_docs_only(files)
     hub = moved is not None
@@ -667,6 +784,7 @@ def outputs_for(env: dict) -> dict:
         same_repo=head_repo == base_repo,
         renovate_authors=renovate,
         version_files=VersionFiles(version_entries),
+        changelogs=parse_changelog_paths(env.get("INPUT_CHANGELOG_PATHS", "")),
         vended=matcher(vended_globs) if vended_globs else None,
         read_file=file_reader(api_url, token, repo),
         base=merge_base,
