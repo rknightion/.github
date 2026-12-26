@@ -261,7 +261,10 @@ chosen in this order: an active one already requiring `ci-success` (the one name
 the active one named `main`, the first active one, else (none active) the first. The admin bypass is
 only added to the aligner's own ruleset (named `main`, or one it creates) or a repo's only
 default-branch ruleset, never to a second ruleset someone made without it, such as a migration's
-no-bypass pull-request ruleset before `LOOP.md` declares `tracker: github`.
+no-bypass pull-request ruleset before `LOOP.md` declares `tracker: github`. On a non-tracker repo,
+if the aligner does not own the target and it has neither admin bypass nor a pull request rule,
+the aligner reports `ruleset-pr-held` instead of adding the pull request rule. Required checks
+and the history rules are still reconciled.
 
 `ungated_repos` in the JSON stay on base deliberately (no pull_request CI): rkps-awsinfra,
 portina-site, agent-docs.
@@ -357,7 +360,8 @@ trustheader are on the Free plan: no org rulesets and no org cache settings.
 One JSON object on stdout: `changes` (what was changed, or would be under `--dry-run`),
 `findings` (things for a human: `needs-aggregator`, `actions-not-allowlisted`, `actions-not-pinned`,
 `org-actions-held`, `tracker-bypass`, `tracker-bypass-allow-conflict`, `tracker-bypass-allow-unreached`,
-`tracker-history-ruleset`, `label-archived`, `label-deletion-held`, `label-migration-held`, `kept`),
+`tracker-history-ruleset`, `ruleset-pr-held`, `label-archived`, `label-deletion-held`,
+`label-migration-held`, `kept`),
 `new_findings` (findings absent from the previous full, non-dry run;
 state in `--state-dir`),
 `cache_reclaimed` and `errors`. Exit 0 on a completed run, 2 if any API call failed.

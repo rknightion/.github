@@ -953,10 +953,11 @@ class Rulesets(unittest.TestCase):
         self.assertEqual(align.required_contexts(want), ["iac-success"])
 
     def test_default_branch_detection(self):
-        self.assertTrue(align.is_default_branch_ruleset(self.existing_portina_iac()))
+        self.assertTrue(align.is_default_branch_ruleset(self.existing_portina_iac(), "main"))
         self.assertFalse(
             align.is_default_branch_ruleset(
-                {"target": "tag", "conditions": {"ref_name": {"include": ["refs/tags/v*"]}}}
+                {"target": "tag", "conditions": {"ref_name": {"include": ["refs/heads/main"]}}},
+                "main",
             )
         )
 
@@ -1411,6 +1412,24 @@ class TrackerRulesets(WithoutTrackerPrBypass):
             )  # the base ruleset is left alone
             self.assertEqual(b["bypass_actors"], [], p)
 
+    def test_unowned_gate_without_admin_bypass_does_not_gain_a_pr_rule(self):
+        full = "example/widget"
+        for other_name, other_enforcement in (("integrity", "active"), ("main", "disabled")):
+            with self.subTest(other_name=other_name):
+                other = dict(base_main(), name=other_name, enforcement=other_enforcement)
+                target = tracker_gate()
+                target["rules"] = [r for r in target["rules"] if r["type"] != "pull_request"]
+                gh = FakeGH([other, target])  # no LOOP.md
+                al, gate = self.run_rulesets(gh, full)
+                self.assertEqual(gate, "ci")
+                [(method, path, body)] = gh.writes
+                self.assertEqual((method, path), ("PUT", f"/repos/{full}/rulesets/20"))
+                self.assertNotIn("pull_request", rule_types(body))
+                self.assertEqual(body["bypass_actors"], [])
+                (finding,) = al.findings
+                self.assertEqual((finding["scope"], finding["kind"]), (full, "ruleset-pr-held"))
+                self.assertIn(target["name"], finding["detail"])
+
     def test_single_ruleset_keeps_todays_floor(self):  # AC5: a repo's only ruleset gets the bypass
         rs = tracker_gate()
         rs["name"] = "main delivery gate"
@@ -1418,6 +1437,25 @@ class TrackerRulesets(WithoutTrackerPrBypass):
         self.run_rulesets(gh)
         (put,) = [b for m, _p, b in gh.writes if m == "PUT"]
         self.assertEqual(put["bypass_actors"], [ADMIN])
+
+    def test_reconcile_only_default_branch_rulesets(self):
+        full = "example/widget"
+        rulesets_path = f"/repos/{full}/rulesets"
+        for include, exclude, expected_write, expected_gate in (
+            (["refs/heads/trunk"], [], ("PUT", f"{rulesets_path}/20"), "ci"),
+            (["~DEFAULT_BRANCH"], ["refs/heads/tr*"], ("POST", rulesets_path), "none"),
+        ):
+            with self.subTest(include=include, exclude=exclude):
+                target = tracker_gate()
+                target["conditions"]["ref_name"] = {"include": include, "exclude": exclude}
+                gh = FakeGH([target])
+                al = align.Aligner(gh, STD, sweep=False)
+                gate = al.align_rulesets(repo(full, default_branch="trunk"), STD["profiles"]["oss"])
+                [(method, path, body)] = gh.writes
+                self.assertEqual((method, path), expected_write)
+                self.assertEqual(gate, expected_gate)
+                if method == "PUT":
+                    self.assertEqual(body["conditions"], target["conditions"])
 
     def test_loopmd_without_a_tracker_key_is_a_tracker_repo(self):
         gh = FakeGH([tracker_gate()], loopmd="# Loop: x\nlanding: pr\n")
@@ -1623,12 +1661,8 @@ class TrackerBypassAllow(TrackerBypassFixture, WithoutTrackerPrBypass):
         main["rules"] += [{"type": "deletion"}, {"type": "non_fast_forward"}]
         gh = FakeGH([main, history_ruleset()], loopmd=LOOPMD)
         al, _ = self.run_rulesets(gh, LISTED, default_branch="trunk")
-        put = self.puts_by_id(gh).get("10")
-        self.assertTrue(put is None or rule_types(put) >= HISTORY_RULES)
-        self.assertTrue(
-            put is None or not any(align.same_actor(a, BROKER) for a in put["bypass_actors"])
-        )
-        self.assertEqual(self.kinds(al), ["tracker-bypass-allow-conflict"])
+        self.assertNotIn("10", self.puts_by_id(gh))  # a rule for a different branch
+        self.assertEqual(self.kinds(al), [])
         self.assert_writers_never_exempt_from_history(gh)
 
     def test_foreign_history_named_ruleset_is_reported_and_untouched(self):
@@ -1650,7 +1684,7 @@ class TrackerBypassAllow(TrackerBypassFixture, WithoutTrackerPrBypass):
             gh = FakeGH([gate, hist], loopmd=LOOPMD)
             al, _ = self.run_rulesets(gh, LISTED)
             hput = self.puts_by_id(gh).get("40")
-            if "target" in foreign:
+            if "target" in foreign or "exclude" in foreign:
                 self.assertIsNone(hput, foreign)  # not a default-branch ruleset: never touched
             else:  # still a default-branch ruleset: the ordinary tracker treatment, never adopted
                 self.assertEqual(hput["bypass_actors"], [], foreign)
