@@ -80,6 +80,13 @@ backoff and a warning per retry: GHCR can answer 404 for a manifest it has just 
 `oras cp` reads the pushed manifest back. Both pushes are content-addressed, so a repeat is
 idempotent. `tests/test_registry_retry.py` runs both step shells against failing fakes.
 
+Before writing a moving branch tag, the publisher's `merge` job inspects the currently published
+branch tag's `org.opencontainers.image.revision` and compares it against the build's verified
+revision via the GitHub Compare API. If the published image is already newer, the moving branch tag
+(and any edge snapshot Helm chart) is skipped while commit SHA tags, independent version tags,
+normal retries and input-equivalent drift continue to publish. `tests/test_branch_tag_freshness.py`
+runs the embedded publish shell against a stateful fake registry and real Git history.
+
 ## Releases
 
 The hub releases itself: release-please keeps the release PR and `self-arm-automerge.yml` arms it for
