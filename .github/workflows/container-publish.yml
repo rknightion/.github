@@ -25,6 +25,10 @@ on:
         description: "Release tag (vX.Y.Z) when invoked by release-please; empty for edge builds"
         type: string
         default: ""
+      require-draft:
+        description: "Attach release assets only to a draft. No effect on edge builds."
+        type: boolean
+        default: false
       checkout-ref:
         description: "Trusted caller-selected ref for checkout; use a commit SHA to pin the tree. Empty uses the release tag or event ref."
         type: string
@@ -684,7 +688,12 @@ jobs:
           GH_REPO: ${{ github.repository }} # this job has no checkout; gh would else try git and fail
           RELEASE_TAG: ${{ inputs.release-tag }}
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          REQUIRE_DRAFT: ${{ inputs.require-draft }}
         run: |
+          set -euo pipefail
+          if [ "$REQUIRE_DRAFT" = true ]; then
+            test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          fi
           name="${IMAGE##*/}"
           gh release upload "${RELEASE_TAG}" "${name}.spdx.json" "${name}.cdx.json" --clobber
 
@@ -812,4 +821,10 @@ jobs:
           GH_REPO: ${{ github.repository }} # explicit repo: no git context to infer from
           RELEASE_TAG: ${{ inputs.release-tag }}
           PKG: ${{ steps.chart.outputs.pkg }}
-        run: gh release upload "${RELEASE_TAG}" "${PKG}" --clobber
+          REQUIRE_DRAFT: ${{ inputs.require-draft }}
+        run: |
+          set -euo pipefail
+          if [ "$REQUIRE_DRAFT" = true ]; then
+            test "$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft)" = true
+          fi
+          gh release upload "${RELEASE_TAG}" "${PKG}" --clobber

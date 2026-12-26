@@ -19,6 +19,10 @@ on:
         description: "The vX.Y.Z tag to build and attach assets to (release-please tag_name)."
         required: true
         type: string
+      require-draft:
+        description: "Require an existing draft and a draft-aware GoReleaser configuration."
+        type: boolean
+        default: false
       qualify-release-tag:
         description: "Check out release-tag as a qualified tag ref."
         required: false
@@ -112,6 +116,26 @@ jobs:
           PRE_CMD: ${{ inputs.pre-cmd }}
         run: bash -c "$PRE_CMD"
 
+      - name: Check the draft before GoReleaser uploads
+        if: inputs.require-draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release-tag }}
+        run: |
+          set -euo pipefail
+          # GoReleaser finds a draft by title, not tag. Use its default tag title.
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,name |
+            jq -e --arg tag "$RELEASE_TAG" '.isDraft and .name == $tag' >/dev/null
+          shopt -s nullglob
+          configs=(.goreleaser.y*ml)
+          if [ "${#configs[@]}" != 1 ] || ! yq -e '
+            .release.draft == true and .release.use_existing_draft == true and
+            .release.replace_existing_draft != true and .release.name_template == null
+          ' "${configs[0]}" >/dev/null; then
+            echo '::error::Expected one GoReleaser config that keeps the existing draft and default title'
+            exit 1
+          fi
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
@@ -158,6 +182,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.release-tag }}
+          REQUIRE_DRAFT: ${{ inputs.require-draft }}
           BUNDLE_PATH: ${{ steps.attest.outputs.bundle-path }}
           CHECKSUMS_PATH: ${{ steps.checksums.outputs.path }}
         run: |
@@ -166,4 +191,7 @@ jobs:
           # identifies a DSSE-wrapped in-toto provenance statement.
           asset="$(basename "$CHECKSUMS_PATH").intoto.jsonl"
           cp "$BUNDLE_PATH" "$asset"
+          if [ "$REQUIRE_DRAFT" = true ]; then
+            test "$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft)" = true
+          fi
           gh release upload "$RELEASE_TAG" "$asset" --clobber --repo "$GITHUB_REPOSITORY"

@@ -30,7 +30,7 @@ case "$1 $2" in
   "pr list") printf '%s' "$FAKE_PRS" | jq -c "$jq_filter" ;;
   "api repos/"*) printf '%s' "$FAKE_MANIFEST_B64" ;;
   "release view") exit 1 ;;
-  "release create") echo "Created prerelease $3" ;;
+  "release create") echo "Created prerelease $3: $*" ;;
   *) echo "unexpected gh $*" >&2; exit 3 ;;
 esac
 """
@@ -270,6 +270,7 @@ class AutoRcGuard(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual((self.root / "github-output").read_text(), "tag=v1.1.0-rc.1\n")
         self.assertIn("Created prerelease v1.1.0-rc.1", result.stdout)
+        self.assertNotIn("--draft", result.stdout)
         self.assertEqual(
             self.repo.git("ls-remote", "origin", "refs/tags/v1.1.0-rc.1^{}"),
             f"{sha}\trefs/tags/v1.1.0-rc.1^{{}}",
@@ -293,6 +294,14 @@ class AutoRcGuard(unittest.TestCase):
     def test_tag_step_pushes_when_workflows_match(self):
         older, _ = self.advance_default_branch(".github/renovate.json5")
         self.assertTagPushed(older)
+
+    def test_draft_rc_pushes_tag_without_publishing(self):
+        self.advance_default_branch(".github/renovate.json5")
+        result = self.recheck(dict(self.fake_git(LOCAL_PUSH_GIT), DRAFT="true"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("--draft", result.stdout)
+        self.assertIn("--prerelease", result.stdout)
+        self.assertEqual((self.root / "github-output").read_text(), "tag=v1.1.0-rc.1\n")
 
     # release-skip-deps
 
