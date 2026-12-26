@@ -751,7 +751,11 @@ class Allowlist(unittest.TestCase):
             align.action_allowed(pin, align.repository_allowlist(standard, "other/widget"))
         )
         self.assertEqual(STD, before)
-        for invalid in ["example/action@*", "example/action@v1", f"*/action@{SHA}"]:
+        for invalid in [
+            "example/action@*",
+            "example/action@v1",  # hygiene-allow: test-pin Reject mutable version tags.
+            f"*/action@{SHA}",
+        ]:
             with self.assertRaises(ValueError):
                 align.repository_allowlist(
                     dict(STD, repository_action_pins={name: [invalid]}), name
