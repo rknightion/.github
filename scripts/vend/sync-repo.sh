@@ -38,16 +38,22 @@ enable_auto_merge() {
 
 # Stage the sync's changes in the current repository.
 stage_changes() {
-  local summary="${1:-}" opt_in_path planned
+  local summary="${1:-}" path
+  local -a changed=()
   if [ -n "${summary}" ]; then
-    for opt_in_path in .github/python/ruff.toml DESIGN.md; do
-      planned="$(jq -r --arg path "${opt_in_path}" '(.changed | index($path)) != null' "${summary}")"
-      if [ "${planned}" = true ]; then
-        # A repository may ignore the file, which hides it from git status and from git add -A.
-        git add -f -- "${opt_in_path}"
-      fi
-    done
+    jq -e '(.changed // []) | type == "array"' "${summary}" > /dev/null
+    while IFS= read -r -d '' path; do
+      changed+=("${path}")
+    done < <(jq -j '(.changed // [])[] | . + "\u0000"' "${summary}")
+    if [ "${#changed[@]}" -gt 0 ]; then
+      # A repository may ignore a managed path, which hides it from git status and from git add -A.
+      git add -f -- "${changed[@]}"
+    fi
+    if [ -z "$(git status --porcelain)" ]; then return 0; fi
+    git add -A
+    return 0
   fi
+
   if [ -z "$(git status --porcelain)" ]; then return 0; fi
 
   # -f: a repository that gitignores .claude/, .vended.json or .github/privacy/ must still

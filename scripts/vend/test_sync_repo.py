@@ -282,6 +282,155 @@ class SyncRepoTest(unittest.TestCase):
         ).stdout.split()
         self.assertEqual(sorted(staged), [".gitignore", ".vended.json", "DESIGN.md"])
 
+    def test_staging_adds_all_planned_ignored_paths_under_allow_list_gitignore(self) -> None:
+        """Every path in summary.changed is staged even when git status is empty and ignored."""
+        repo = Path(self.tmp.name) / "target"
+        repo.mkdir()
+        git = [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=export",
+            "-c",
+            "user.email=export@example.com",
+        ]
+        subprocess.run([*git, "init", "-q"], check=True, timeout=60)
+        (repo / ".gitignore").write_text("*\n!.gitignore\n")
+        subprocess.run([*git, "add", ".gitignore"], check=True, timeout=60)
+        subprocess.run([*git, "commit", "-q", "-m", "init"], check=True, timeout=60)
+
+        planned = [
+            ".agents/skills/demo/SKILL.md",
+            ".github/docs-style.md",
+            ".github/telemetry-names.md",
+            ".grafana/Dockerfile",
+            ".vended.json",
+        ]
+        for rel in planned:
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text("managed\n")
+        (repo / ".claude" / "skills").mkdir(parents=True)
+        (repo / ".claude" / "skills" / "demo").symlink_to("../../.agents/skills/demo")
+        planned.append(".claude/skills/demo")
+
+        # Unrelated ignored files must not be swept in.
+        (repo / "local.txt").write_text("unrelated\n")
+        (repo / ".claude" / "local.md").write_text("unrelated\n")
+
+        status = subprocess.run(
+            [*git, "status", "--porcelain"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout
+        self.assertEqual(status, "")
+
+        summary = Path(self.tmp.name) / "summary.json"
+        summary.write_text(json.dumps({"changed": sorted(planned), "removed": []}))
+        done = subprocess.run(
+            [
+                "bash",
+                "-c",
+                'source "$1"; cd "$2"; stage_changes "$3"',
+                "bash",
+                str(SCRIPT),
+                str(repo),
+                str(summary),
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        staged = subprocess.run(
+            [*git, "diff", "--cached", "--name-only"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout.split()
+        self.assertEqual(sorted(staged), sorted(planned))
+
+    def test_staging_stages_tracked_edits_and_removals_alongside_planned_ignored_paths(
+        self,
+    ) -> None:
+        """Tracked edits/removals and planned ignored files stage without sweeping unrelated files."""
+        repo = Path(self.tmp.name) / "target"
+        repo.mkdir()
+        git = [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "user.name=export",
+            "-c",
+            "user.email=export@example.com",
+        ]
+        subprocess.run([*git, "init", "-q"], check=True, timeout=60)
+        (repo / ".gitignore").write_text(".github/docs-style.md\n.grafana/\n.claude/\n")
+        (repo / "README.md").write_text("before\n")
+        (repo / "obsolete.txt").write_text("old\n")
+        subprocess.run(
+            [*git, "add", ".gitignore", "README.md", "obsolete.txt"], check=True, timeout=60
+        )
+        subprocess.run([*git, "commit", "-q", "-m", "init"], check=True, timeout=60)
+
+        (repo / "README.md").write_text("after\n")
+        (repo / "obsolete.txt").unlink()
+        for rel in (".github/docs-style.md", ".grafana/Dockerfile"):
+            (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+            (repo / rel).write_text("managed\n")
+        (repo / ".claude").mkdir()
+        (repo / ".claude" / "local.md").write_text("unrelated\n")
+        (repo / ".grafana" / "local.tmp").write_text("unrelated\n")
+
+        summary = Path(self.tmp.name) / "summary.json"
+        summary.write_text(
+            json.dumps(
+                {
+                    "changed": [".github/docs-style.md", ".grafana/Dockerfile", "README.md"],
+                    "removed": ["obsolete.txt"],
+                }
+            )
+        )
+        done = subprocess.run(
+            [
+                "bash",
+                "-c",
+                'source "$1"; cd "$2"; stage_changes "$3"',
+                "bash",
+                str(SCRIPT),
+                str(repo),
+                str(summary),
+            ],
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        staged = subprocess.run(
+            [*git, "diff", "--cached", "--name-status"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=60,
+        ).stdout.splitlines()
+        self.assertEqual(
+            sorted(staged),
+            [
+                "A\t.github/docs-style.md",
+                "A\t.grafana/Dockerfile",
+                "D\tobsolete.txt",
+                "M\tREADME.md",
+            ],
+        )
+
     def run_main(self, repository: dict) -> tuple[subprocess.CompletedProcess, list[str]]:
         """Run the script's main for owner/demo; a fake git logs its argv and fails, so nothing is cloned."""
         self.json.write_text(json.dumps(repository))
