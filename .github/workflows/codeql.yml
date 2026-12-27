@@ -204,32 +204,271 @@ jobs:
         run: |
           python3 - <<'PY'
           import json
+          import math
           import os
           from pathlib import Path
 
           thresholds = {"high": 7.0, "critical": 9.0}
-          threshold_name = os.environ["THRESHOLD"]
+          threshold_name = os.environ.get("THRESHOLD", "")
           if threshold_name not in thresholds:
               raise SystemExit(f"invalid CodeQL security threshold: {threshold_name}")
 
+          sarif_dir_raw = os.environ.get("SARIF_DIR", "").strip()
+          if not sarif_dir_raw:
+              raise SystemExit("SARIF_DIR is empty or unset")
+          sarif_dir = Path(sarif_dir_raw)
+          if not sarif_dir.is_dir():
+              raise SystemExit(f"SARIF directory does not exist: {sarif_dir}")
+
+          sarif_paths = [p for p in sorted(sarif_dir.glob("*.sarif")) if p.is_file()]
+          if not sarif_paths:
+              raise SystemExit(f"no .sarif files found in {sarif_dir}")
+
+
+          def is_nonneg_int(value):
+              return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+          def index_component(component, label, filename):
+              if not isinstance(component, dict):
+                  raise SystemExit(f"malformed SARIF in {filename}: {label} is not an object")
+              raw_rules = component.get("rules")
+              if raw_rules is None:
+                  raw_rules = []
+              if not isinstance(raw_rules, list):
+                  raise SystemExit(f"malformed SARIF in {filename}: {label}.rules is not a list")
+              rules = []
+              by_id = {}
+              by_guid = {}
+              for rule in raw_rules:
+                  if not isinstance(rule, dict):
+                      raise SystemExit(
+                          f"malformed SARIF in {filename}: {label}.rules entry is not an object"
+                      )
+                  rules.append(rule)
+                  rule_id = rule.get("id")
+                  if isinstance(rule_id, str) and rule_id:
+                      by_id.setdefault(rule_id, rule)
+                  rule_guid = rule.get("guid")
+                  if isinstance(rule_guid, str) and rule_guid:
+                      by_guid.setdefault(rule_guid.lower(), rule)
+              guid = component.get("guid")
+              name = component.get("name")
+              return {
+                  "rules": rules,
+                  "by_id": by_id,
+                  "by_guid": by_guid,
+                  "guid": guid.lower() if isinstance(guid, str) and guid else None,
+                  "name": name if isinstance(name, str) and name else None,
+              }
+
+
+          def indexed_rule(comp, idx, candidate_ids):
+              rules = comp["rules"]
+              if not is_nonneg_int(idx) or idx >= len(rules):
+                  return None
+              candidate = rules[idx]
+              cand_id = candidate.get("id")
+              if (
+                  candidate_ids
+                  and isinstance(cand_id, str)
+                  and cand_id
+                  and cand_id not in candidate_ids
+              ):
+                  return None
+              return candidate
+
+
+          def lookup_in_component(
+              comp, rule_ref_index, rule_guid, candidate_ids, top_rule_index, allow_top_index
+          ):
+              match = indexed_rule(comp, rule_ref_index, candidate_ids)
+              if match is not None:
+                  return match
+              if allow_top_index:
+                  match = indexed_rule(comp, top_rule_index, candidate_ids)
+                  if match is not None:
+                      return match
+              if rule_guid and rule_guid in comp["by_guid"]:
+                  return comp["by_guid"][rule_guid]
+              for cid in candidate_ids:
+                  if cid in comp["by_id"]:
+                      return comp["by_id"][cid]
+              if not allow_top_index:
+                  match = indexed_rule(comp, top_rule_index, candidate_ids)
+                  if match is not None:
+                      return match
+              return None
+
+
+          def resolve_rule(result, driver, extensions, by_comp_guid, by_comp_name, filename):
+              raw_rule_ref = result.get("rule")
+              if raw_rule_ref is not None and not isinstance(raw_rule_ref, dict):
+                  raise SystemExit(f"malformed SARIF in {filename}: result.rule is not an object")
+              rule_ref = raw_rule_ref or {}
+
+              raw_tc = rule_ref.get("toolComponent")
+              if raw_tc is not None and not isinstance(raw_tc, dict):
+                  raise SystemExit(
+                      f"malformed SARIF in {filename}: result.rule.toolComponent is not an object"
+                  )
+
+              candidate_ids = [
+                  cid
+                  for cid in (rule_ref.get("id"), result.get("ruleId"))
+                  if isinstance(cid, str) and cid
+              ]
+              raw_guid = rule_ref.get("guid")
+              rule_guid = raw_guid.lower() if isinstance(raw_guid, str) and raw_guid else None
+              rule_ref_index = rule_ref.get("index")
+              top_rule_index = result.get("ruleIndex")
+
+              tc_targets = []
+              tc_explicit = False
+              if isinstance(raw_tc, dict):
+                  tc_index = raw_tc.get("index")
+                  if is_nonneg_int(tc_index):
+                      tc_explicit = True
+                      if tc_index < len(extensions):
+                          tc_targets.append(extensions[tc_index])
+                  tc_guid = raw_tc.get("guid")
+                  if isinstance(tc_guid, str) and tc_guid:
+                      tc_explicit = True
+                      for comp in by_comp_guid.get(tc_guid.lower(), []):
+                          if all(comp is not existing for existing in tc_targets):
+                              tc_targets.append(comp)
+                  tc_name = raw_tc.get("name")
+                  if isinstance(tc_name, str) and tc_name:
+                      tc_explicit = True
+                      for comp in by_comp_name.get(tc_name, []):
+                          if all(comp is not existing for existing in tc_targets):
+                              tc_targets.append(comp)
+
+              if tc_explicit:
+                  for comp in tc_targets:
+                      match = lookup_in_component(
+                          comp,
+                          rule_ref_index,
+                          rule_guid,
+                          candidate_ids,
+                          top_rule_index,
+                          comp is driver,
+                      )
+                      if match is not None:
+                          return match
+                  fallback_components = [driver, *extensions]
+              else:
+                  match = lookup_in_component(
+                      driver,
+                      rule_ref_index,
+                      rule_guid,
+                      candidate_ids,
+                      top_rule_index,
+                      True,
+                  )
+                  if match is not None:
+                      return match
+                  fallback_components = extensions
+
+              for comp in fallback_components:
+                  if rule_guid and rule_guid in comp["by_guid"]:
+                      return comp["by_guid"][rule_guid]
+              for comp in fallback_components:
+                  for cid in candidate_ids:
+                      if cid in comp["by_id"]:
+                          return comp["by_id"][cid]
+              return None
+
+
           findings = []
-          for path in sorted(Path(os.environ["SARIF_DIR"]).glob("*.sarif")):
-              payload = json.loads(path.read_text(encoding="utf-8"))
-              for run in payload.get("runs", []):
-                  rules = run.get("tool", {}).get("driver", {}).get("rules", [])
-                  by_id = {rule.get("id"): rule for rule in rules}
-                  for result in run.get("results", []):
-                      rule = by_id.get(result.get("ruleId"), {})
-                      index = result.get("ruleIndex")
-                      if isinstance(index, int) and 0 <= index < len(rules):
-                          rule = rules[index]
-                      score = rule.get("properties", {}).get("security-severity")
+          for path in sarif_paths:
+              try:
+                  payload = json.loads(path.read_text(encoding="utf-8"))
+              except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+                  raise SystemExit(f"failed to read SARIF file {path}: {exc}") from exc
+
+              if not isinstance(payload, dict) or not isinstance(payload.get("runs"), list):
+                  raise SystemExit(
+                      f"malformed SARIF in {path.name}: expected object with 'runs' list"
+                  )
+
+              for run in payload["runs"]:
+                  if not isinstance(run, dict):
+                      raise SystemExit(f"malformed SARIF in {path.name}: run entry is not an object")
+                  tool = run.get("tool")
+                  if not isinstance(tool, dict):
+                      raise SystemExit(f"malformed SARIF in {path.name}: run.tool is not an object")
+                  raw_driver = tool.get("driver")
+                  driver = index_component(
+                      {} if raw_driver is None else raw_driver, "run.tool.driver", path.name
+                  )
+                  raw_extensions = tool.get("extensions")
+                  if raw_extensions is None:
+                      raw_extensions = []
+                  if not isinstance(raw_extensions, list):
+                      raise SystemExit(
+                          f"malformed SARIF in {path.name}: run.tool.extensions is not a list"
+                      )
+                  extensions = [
+                      index_component(ext, f"run.tool.extensions[{idx}]", path.name)
+                      for idx, ext in enumerate(raw_extensions)
+                  ]
+
+                  by_comp_guid = {}
+                  by_comp_name = {}
+                  for comp in [driver, *extensions]:
+                      if comp["guid"]:
+                          by_comp_guid.setdefault(comp["guid"], []).append(comp)
+                      if comp["name"]:
+                          by_comp_name.setdefault(comp["name"], []).append(comp)
+
+                  results = run.get("results")
+                  if results is None:
+                      results = []
+                  if not isinstance(results, list):
+                      raise SystemExit(f"malformed SARIF in {path.name}: run.results is not a list")
+
+                  for result in results:
+                      if not isinstance(result, dict):
+                          raise SystemExit(
+                              f"malformed SARIF in {path.name}: result entry is not an object"
+                          )
+                      rule = resolve_rule(
+                          result, driver, extensions, by_comp_guid, by_comp_name, path.name
+                      )
+                      if rule is None:
+                          rule_ref = result.get("rule") or {}
+                          unresolved = result.get("ruleId") or rule_ref.get("id") or "unknown"
+                          raise SystemExit(
+                              f"unresolved CodeQL rule metadata in {path.name}: {unresolved}"
+                          )
+                      rule_props = rule.get("properties")
+                      score = (
+                          rule_props.get("security-severity")
+                          if isinstance(rule_props, dict)
+                          else None
+                      )
+                      if score is None:
+                          result_props = result.get("properties")
+                          if isinstance(result_props, dict):
+                              score = result_props.get("security-severity")
+                      if isinstance(score, bool):
+                          continue
                       try:
                           numeric_score = float(score)
                       except (TypeError, ValueError):
                           continue
+                      if not math.isfinite(numeric_score):
+                          continue
                       if numeric_score >= thresholds[threshold_name]:
-                          findings.append((result.get("ruleId", "unknown"), numeric_score))
+                          rule_ref = result.get("rule") or {}
+                          display_id = (
+                              result.get("ruleId")
+                              or rule_ref.get("id")
+                              or rule.get("id")
+                              or "unknown"
+                          )
+                          findings.append((display_id, numeric_score))
 
           if findings:
               for rule_id, score in findings:
