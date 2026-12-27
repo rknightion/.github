@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.0](https://github.com/rknightion/.github/compare/v1.68.2...v1.69.0) (2026-12-27)
+
+
+### Features
+
+* **codeql:** support extra-paths-ignore input ([#842](https://github.com/rknightion/.github/issues/842)) ([a431ec2](https://github.com/rknightion/.github/commit/a431ec205742906b78d1c09a3ada75c456da58f4))
+
 ## [1.68.2](https://github.com/rknightion/.github/compare/v1.68.1...v1.68.2) (2026-12-27)
 
 
