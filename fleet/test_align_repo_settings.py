@@ -2559,13 +2559,17 @@ class ReleaseTags(unittest.TestCase):
         self.assertEqual(body["rules"], [*self.TAG_BODY_RULES, {"type": "non_fast_forward"}])
         self.assertEqual(body["bypass_actors"], [])
 
-    def test_shipped_standard_lists_mq_exporter_dist(self):
-        self.assertEqual(STD["rulesets"]["release_tags"]["repos"], ["rknightion/mq-exporter-dist"])
-        writes, _ = self.run_repo("rknightion/mq-exporter-dist")
-        self.assertEqual(
-            [(m, p) for m, p, _ in writes],
-            [("POST", "/repos/rknightion/mq-exporter-dist/rulesets")],
-        )
+    def test_shipped_standard_protects_manual_release_tags(self):
+        repos = ["rknightion/mq-exporter-dist", "rknightion/opnsense-plugin-alloy"]
+        self.assertEqual(STD["rulesets"]["release_tags"]["repos"], repos)
+        for full in repos:
+            with self.subTest(full=full):
+                writes, _ = self.run_repo(full)
+                self.assertEqual(
+                    [(m, p) for m, p, _ in writes], [("POST", f"/repos/{full}/rulesets")]
+                )
+                self.assertEqual(writes[0][2]["rules"], self.TAG_BODY_RULES)
+                self.assertIn("refs/tags/v*", writes[0][2]["conditions"]["ref_name"]["include"])
 
     def test_validation_of_the_repos_key(self):
         def check(value, ok):

@@ -693,7 +693,8 @@
         "update"
       ],
       "repos": [
-        "rknightion/mq-exporter-dist"
+        "rknightion/mq-exporter-dist",
+        "rknightion/opnsense-plugin-alloy"
       ]
     }
   },
