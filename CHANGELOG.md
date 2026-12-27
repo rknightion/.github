@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.5](https://github.com/rknightion/.github/compare/v1.69.4...v1.69.5) (2026-12-27)
+
+
+### Bug Fixes
+
+* **arm-automerge:** dispatch release-please after GITHUB_TOKEN auto-merge ([#859](https://github.com/rknightion/.github/issues/859)) ([a52d67d](https://github.com/rknightion/.github/commit/a52d67dd1ccbea3dc13e3c3f8085f75a0e0c0695))
+
 ## [1.69.4](https://github.com/rknightion/.github/compare/v1.69.3...v1.69.4) (2026-12-27)
 
 
