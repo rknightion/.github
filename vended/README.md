@@ -197,7 +197,11 @@ or the `.claude/skills/` symlinks.
   out of release manifests that do not ship or verify the contributor kit. Leave out shared
   documents if the checksum covers the whole file; the sync can change their managed regions.
 
-1. Add an entry to `manifest.json`:
+1. Grant OpenBao permission set access first: add the repository to the `repositories` list of
+   the OpenBao permission set for its owner (`vend-sync-<owner>`, lowercased: `vend-sync-rknightion`,
+   `vend-sync-m7kni`, `vend-sync-brotek-solutions` or `vend-sync-trustheader`). Without this grant,
+   the brokered token cannot reach the repository and receives HTTP 403 or 404.
+2. Add an entry to `vended/manifest.json` and merge the pull request:
 
    ```json
    {"repo": "rknightion/example", "contributing": true, "agents_block": true, "privacy_sweep": true, "pr_template": true}
@@ -207,9 +211,12 @@ or the `.claude/skills/` symlinks.
    counts as true (this includes `docs_style`), except `grafana_sandbox`, `grafana_prune`, `python_standard`, `design_md`, `telemetry_names` and `workflow_policy`, which count as false. Opt in to
    any of them with `true`. Do not opt in for Python before the [consumer gate](../docs/python-standard.md)
    is green.
-2. Add the repository to the `repositories` list of the OpenBao permission set for its owner,
-   `vend-sync-rknightion`, `vend-sync-m7kni`, `vend-sync-brotek-solutions` or `vend-sync-trustheader` (the owner, lowercased). Without it the token cannot reach the repository.
-3. Run the `vend-sync` workflow by hand (`workflow_dispatch`), giving the repository as `repo`.
+
+   Merging `vended/manifest.json` immediately triggers `.github/workflows/vend-sync.yml` on `push`
+   to `main`, which fails with HTTP 403 or 404 if the repository is not already in the OpenBao
+   permission set from step 1.
+3. Wait for that `push` run of `vend-sync` to sync the repository, or run `vend-sync` by hand
+   (`workflow_dispatch`) giving the repository as `repo` if you need to re-run it alone.
    It opens one pull request from the branch `vend/rknightion-github` and turns on auto-merge
    when the repository allows it. If auto-merge is disabled, the sync succeeds with a warning
    and leaves the pull request open for a maintainer to merge.
@@ -233,9 +240,11 @@ the rest.
 covers everything outside the repo-facts region, and for `AGENTS.md` and the pull request template only the managed block. When
 a managed file in the target still exists but no longer matches its recorded hash, the sync
 refuses, names the file and writes nothing, so an edit to a managed file is never overwritten
-without `--force`. Upstream the fix here, or pass `--force` when the local change should be thrown
-away. A skill dropped from a repository's set is removed only when its files still match the
-record.
+without `--force`. `vend-sync` deliberately refuses local edits on `workflow_dispatch` as well as
+`push`, and offers no `force` workflow input. To recover from drift, fix or revert the drift in
+the target repository, upstream the fix here, or run `scripts/vend/vend.py apply --force` locally
+when the local change should be thrown away. A skill dropped from a repository's set is removed
+only when its files still match the record.
 
 Deleting is not an edit and not an opt-out. A deleted managed file is written again by the next
 sync, an `AGENTS.md` whose block (markers included) was removed gets the block inserted again, and
