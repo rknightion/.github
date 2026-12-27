@@ -271,7 +271,7 @@ portina-site, agent-docs.
 
 **`release-tags`**, on every repo with `release-please-config.json` or `.release-please-config.json`
 at the repo root, and on every repo listed in `rulesets.release_tags.repos` (currently
-`rknightion/mq-exporter-dist`):
+`rknightion/mq-exporter-dist` and `rknightion/opnsense-plugin-alloy`):
 `refs/tags/v*` and `refs/tags/*-v*` cannot be deleted or moved, no bypass. Including `*-v*` covers
 component-prefixed release tags in multi-package repositories (such as `<app>-v*` in
 `BroTEK-Solutions/ha-addons` and `ui-v*` in monorepos using dotfile configs) alongside single-package
