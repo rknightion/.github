@@ -132,7 +132,7 @@ class HelmValidateRetryTests(unittest.TestCase):
 
             calls = root / "calls"
             calls.touch()
-            script = step_script("Helm template + kubeconform validate")
+            script = step_script("Helm template + kubeconform validate")  # hygiene-allow: copied-wording selects the workflow step under test
             env = dict(
                 os.environ,
                 PATH=str(fake) + ":" + os.environ["PATH"],
