@@ -73,14 +73,19 @@ SHA-pinned and kept current by Renovate (`helpers:pinGitHubActionDigests`).
 | `dependency-review.yml` | PR dependency review; fails on newly introduced high-severity vulns. |
 | `docker-security.yml` | hadolint (Dockerfile lint) + Trivy fs scan (vuln/misconfig/secret), both SARIF, non-gating. |
 | `secret-scan.yml` | Two-job secret scan (`Betterleaks` PR-diff credential scan including merge patches and commit messages, and `TruffleHog` full-history scan with live verification and `--fail-on-scan-errors`). Both binaries are pinned by SHA-256; on pull requests `Betterleaks` reads `config_path` (default `.betterleaks.toml`) and `.betterleaksignore` from the base commit only (using an empty trusted ignore file when absent on base) and syntax-checks the head TOML copy with `betterleaks config check`, so a PR cannot loosen its own scan. |
+| `privacy-sweep.yml` | Pull request check scanning added lines from the pinned hub commit (with base-commit repo rules) for identifiers, email addresses, public IPv4 addresses and credential shapes. Rules and local use: [`docs/privacy-sweep/README.md`](docs/privacy-sweep/README.md). |
 | `scorecard.yml` | OpenSSF Scorecard supply-chain analysis (SARIF → Security tab) + publishes to the OpenSSF API for the [scorecard.dev](https://scorecard.dev) badge. No PAT needed — the fleet uses Repository Rulesets, readable with the default token. |
 | `auto-rc.yml` | Cuts an automatic `vX.Y.Z-rc.N` prerelease off `main` once the aggregate CI check is green, versioned from the pending release-please version. Outputs `tag`; the caller feeds it into its own `publish.yml` and `binaries.yml`. |
 | `arm-automerge.yml` | Applying the `release: ready` label to a release PR arms GitHub auto-merge, so it merges itself when checks pass instead of sitting red unnoticed. |
 | `ghcr-cleanup.yml` | Multi-arch-safe GHCR retention: keeps every stable release, the newest 10 RCs, and 7 days of edge images and dev charts. Matches each `charts/<name>` chart to `<name>` first, falling back to an unambiguous basename match (or the sole listed image when one chart and one image differ in name), and runs conflicting chart groups in isolated matrix batches while unmatched images keep independent per-package `keep-n-rc` and `edge-older-than` rules. Dry-run by default. |
+| `changes.yml` | Classifies pull request diffs (`hub_pins_only`, `release_only`, `vended_only`, `docs_only`) so callers can skip unaffected application suites without dropping required checks, and optionally checks `tested_tree` on pushes. Caller pattern and spec: [`docs/changes/README.md`](docs/changes/README.md). |
 | `red-proof.yml` | Runs a focused test on a pushed `ref` with read-only checkout. Pass `runtime: go`, a relative `package` and a `run_pattern` for `-run`, or `runtime: pytest`, a test path in `package` and a `-k` expression. Python uses the locked uv project and the `dev` group unless `python-group` names another. Use `pytest-no-cov: true` for projects with a suite coverage threshold. Use `runs-on` to choose a Linux runner. |
 | `just-check.yml` | Checks out the caller, installs a pinned `just`, and runs one recipe (default `check`). For repos whose whole gate is one recipe on one runner; anything needing a matrix or toolchain caching should use the `setup-just` composite action inside its own job instead. |
+| `helm-validate.yml` | Lints a Helm chart, renders configured value permutations and fixture files, and schema-validates the manifests with kubeconform against target Kubernetes versions. |
 | `fleet-release-sweep.yml` | Not reusable — runs here daily and reports every public repo's release PR state into the `Release train status` issue. |
 | `container-publish.yml` | Builds native OCI archives, blocks on HIGH/CRITICAL Trivy findings before any GHCR write, copies the exact scanned digests, then merges, signs, attests, generates SBOMs, and optionally publishes Helm. `trivy-ignore-file` points to a caller-owned reviewed exception file. `trivy-ignore-unfixed` defaults to `false`; opt in with `true` to ignore only vulnerabilities without a fix available for the scanned distribution. Filtered findings are also omitted from SARIF. Release candidates and edge builds scan linux/amd64 only and gate on fixable findings; `trivy-scan-all-platforms: true` (default `false`) runs that scan, its SARIF upload and gate on every platform. The first build of each UTC day reruns every `RUN` step instead of replaying it from the registry cache, so OS package fixes arrive within a day; later builds that day use the cache. The `org.opencontainers.image.revision` label is the checked-out commit, read back from each platform's built image before any push. `image-licenses` sets the licences label: empty keeps the licence the repository API reports at run time, an SPDX expression sets it, and `dockerfile` leaves the checked-out Dockerfile's own `LABEL` in place. |
+| `binaries.yml` | Builds and attaches cross-compiled release binaries, checksums, archive SBOMs and optional cosign signatures to a GitHub Release via GoReleaser (companion to `container-publish.yml`). |
+| `finalise-release.yml` | Publishes a completed release draft once all required publishers succeed, appending the sorted asset and registry-artefact inventory to the release notes. |
 
 ### Example caller
 
@@ -116,7 +121,7 @@ jobs:
     permissions:
       security-events: write
       id-token: write
-    uses: rknightion/.github/.github/workflows/scorecard.yml@main
+    uses: rknightion/.github/.github/workflows/scorecard.yml@<release-sha> # vX.Y.Z
 ```
 
 ### Example caller — just check
