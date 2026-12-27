@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.4](https://github.com/rknightion/.github/compare/v1.69.3...v1.69.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pygments to v2.21.1 ([#757](https://github.com/rknightion/.github/issues/757)) ([5d86e95](https://github.com/rknightion/.github/commit/5d86e95ba0c528eed8921938329b655b01ab1358))
+
 ## [1.69.3](https://github.com/rknightion/.github/compare/v1.69.2...v1.69.3) (2026-12-27)
 
 
