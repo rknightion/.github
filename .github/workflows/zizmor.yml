@@ -146,7 +146,7 @@ jobs:
           # Use the same hash-locked wheels and diagnostic format as the composite action.
           # Update this lock digest with the action pin and version above.
           lock="$scratch/requirements.txt"
-          curl --fail --silent --show-error --proto '=https' --output "$lock" \
+          curl --fail --silent --show-error --retry 3 --proto '=https' --output "$lock" \
             "https://raw.githubusercontent.com/zizmorcore/zizmor-action/53290badfa369cb0bf7ad16342cb62c2fa47ac7b/support/locks/zizmor-$ZIZMOR_VERSION.txt"
           printf '%s  %s\n' 'beaab5d8a31b9f9005986244d8bf944ff2b12c330569ed169f947bae83f35bd1' "$lock" | sha256sum --check
           python3 -m venv "$scratch/venv"
