@@ -1370,6 +1370,104 @@ class PngTest(SweepCase):
                 with self.subTest(label=label, mode=mode):
                     self.assert_email_finding(result, "bad.png")
 
+    def test_png_diff_modification_without_nul_in_added_row_parses_whole_png(self):
+        # Base PNG has an IDAT chunk; second commit adds email bytes on a \n-separated row inside IDAT
+        # with no NUL bytes in that row, so only whole-blob PNG parsing avoids a false positive.
+        clean = self.make_png(1, 1, zlib.compress(b"\x00\x01\x02\x03", level=9))
+        self.repo.write("img.png", clean)
+        self.repo.commit("base png")
+        base = self.repo.git("rev-parse", "HEAD").strip()
+
+        scanline = b"\x00\n " + EMAIL.encode() + b" \n   "
+        self.assertEqual(len(scanline), 1 + 9 * 3)
+        modified = self.make_png(9, 1, zlib.compress(scanline, level=0))
+        self.repo.write("img.png", modified)
+        self.repo.commit("update idat")
+        code, out, err = self.repo.sweep("--base", base)
+        self.assertEqual(code, 0, out + err)
+
+        # Updating zTXt on the same PNG still catches the compressed metadata in branch diff mode.
+        with_ztxt = self.make_png(
+            9,
+            1,
+            zlib.compress(scanline, level=0),
+            extra_chunks=[(b"zTXt", b"Note\x00\x00" + zlib.compress(b"reach " + EMAIL.encode()))],
+        )
+        self.repo.write("img.png", with_ztxt)
+        self.repo.commit("add ztxt")
+        self.assert_email_finding(self.repo.sweep("--base", base), "img.png")
+
+    def test_png_ztxt_and_itxt_zip_bomb_and_corrupt_zlib_cannot_sweep(self):
+        module = load_sweep("sweep_png_caps")
+        clean_idat = zlib.compress(b"\x00\x01\x02\x03", level=9)
+        self.enterContext(mock.patch.object(module, "PNG_TEXT_CAP", 100))
+
+        fits_ztxt = self.make_png(
+            1,
+            1,
+            clean_idat,
+            extra_chunks=[(b"zTXt", b"k\x00\x00" + zlib.compress(b"x" * 100))],
+        )
+        module.png_views(fits_ztxt, "fits.png")
+
+        bomb_ztxt = self.make_png(
+            1,
+            1,
+            clean_idat,
+            extra_chunks=[(b"zTXt", b"k\x00\x00" + zlib.compress(b"x" * 101))],
+        )
+        bomb_itxt = self.make_png(
+            1,
+            1,
+            clean_idat,
+            extra_chunks=[(b"iTXt", b"k\x00\x01\x00en\x00\x00" + zlib.compress(b"x" * 101))],
+        )
+        for label, blob in (("zTXt bomb", bomb_ztxt), ("iTXt bomb", bomb_itxt)):
+            with self.subTest(label=label), self.assertRaises(module.CannotSweep):
+                module.line_views(blob, label + ".png")
+
+        bad_chunks = (
+            ("corrupt zTXt zlib", (b"zTXt", b"k\x00\x00not-zlib")),
+            ("bad zTXt method", (b"zTXt", b"k\x00\x01" + zlib.compress(b"ok"))),
+            ("bad iTXt flag", (b"iTXt", b"k\x00\x02\x00en\x00\x00ok")),
+            ("bad iTXt method", (b"iTXt", b"k\x00\x01\x01en\x00\x00" + zlib.compress(b"ok"))),
+            ("truncated iTXt", (b"iTXt", b"k\x00\x01\x00en")),
+        )
+        for label, chunk in bad_chunks:
+            blob = self.make_png(1, 1, clean_idat, extra_chunks=[chunk])
+            self.repo.write("badmeta.png", blob)
+            code, out, err = self.repo.sweep("--files", "badmeta.png")
+            with self.subTest(label=label):
+                self.assertEqual((code, out), (2, ""), err)
+
+    def test_png_plte_starting_with_utf16_bom_bytes_does_not_fail(self):
+        # 1 palette entry (3 bytes) starting with UTF-16 LE BOM bytes must not be misread as UTF-16.
+        clean_idat = zlib.compress(b"\x00\x00", level=9)
+        ihdr = struct.pack(">IIBBBBB", 1, 1, 8, 3, 0, 0, 0)
+        plte = b"\xff\xfe\x00"
+        png = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", ihdr)
+            + self.chunk(b"PLTE", plte)
+            + self.chunk(b"IDAT", clean_idat)
+            + self.chunk(b"IEND", b"")
+        )
+        self.repo.write("palette.png", png)
+        code, out, err = self.repo.sweep("--files", "palette.png")
+        self.assertEqual(code, 0, out + err)
+
+    def test_png_malformed_after_valid_ztxt_still_catches_ztxt_email(self):
+        clean_idat = zlib.compress(b"\x00\x01\x02\x03", level=9)
+        valid = self.make_png(
+            1,
+            1,
+            clean_idat,
+            extra_chunks=[(b"zTXt", b"Note\x00\x00" + zlib.compress(b"contact " + EMAIL.encode()))],
+        )
+        truncated = valid[:-12]  # strip IEND so PNG is malformed
+        self.repo.write("trunc.png", truncated)
+        self.assert_email_finding(self.repo.sweep("--files", "trunc.png"), "trunc.png")
+
 
 if __name__ == "__main__":
     unittest.main()

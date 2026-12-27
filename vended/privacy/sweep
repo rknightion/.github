@@ -73,6 +73,12 @@ Content starting with the gzip magic is decompressed (all members, at most 256 M
 decompressed line numbers; in a diff sweep a gzip blob that gains any line is swept whole. Gzip that cannot be
 read, or is over a cap (bytes, lines or members), exits 2. Its header fields are swept with line 1.
 
+Content starting with the PNG magic is parsed strictly by chunk: valid IDAT payloads are skipped,
+while tEXt, zTXt (inflated with a 64 MiB cap), iTXt (inflated when compressed), all other chunks
+and any trailing bytes after IEND are swept. Malformed PNGs fail closed by sweeping the raw bytes
+(plus any compressed text already inflated from valid chunks); unreadable or over-cap compressed PNG
+text exits 2. In a diff sweep a PNG blob that gains any line is swept whole.
+
 Exit 0 clean, 1 findings, 2 cannot sweep (the reason is printed; nothing counts as clean).
 Python 3.12 or newer, standard library only.
 """
@@ -84,6 +90,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -154,6 +161,10 @@ GZIP_CAP = 256 * 1024 * 1024  # decompressed bytes
 GZIP_LINES = 1_000_000  # decompressed lines
 GZIP_MEMBERS = 1000
 
+PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+PNG_TEXT_CAP = 64 * 1024 * 1024  # decompressed bytes across zTXt and iTXt chunks
+PNG_TEXT_LINES = 1_000_000  # decompressed lines across zTXt and iTXt chunks
+
 
 def gzip_fields(data, label):
     """Return the header bytes of the gzip member data starts with: the fixed ten, FEXTRA, FNAME and FCOMMENT."""
@@ -197,12 +208,166 @@ def gunzip(data, label):
     return payload, headers
 
 
+def _png_inflate(compressed, label, total_size, total_lines):
+    """Inflate one PNG zTXt/iTXt zlib stream within the PNG text caps."""
+    decompressor = zlib.decompressobj()
+    try:
+        chunk = decompressor.decompress(compressed, PNG_TEXT_CAP - total_size + 1)
+    except zlib.error:
+        raise CannotSweep(f"{label} holds unreadable compressed PNG text") from None
+    total_size += len(chunk)
+    if total_size > PNG_TEXT_CAP:
+        raise CannotSweep(f"{label} compressed PNG text exceeds {PNG_TEXT_CAP} bytes")
+    if not decompressor.eof or decompressor.unused_data:
+        raise CannotSweep(f"{label} holds unreadable compressed PNG text")
+    total_lines += chunk.count(b"\n")
+    if total_lines >= PNG_TEXT_LINES:
+        raise CannotSweep(f"{label} compressed PNG text exceeds {PNG_TEXT_LINES} lines")
+    return chunk, total_size, total_lines
+
+
+def _png_ztxt_fields(chunk_data, label, total_size, total_lines):
+    nul = chunk_data.find(b"\0")
+    if nul < 1 or nul + 2 > len(chunk_data):
+        raise CannotSweep(f"{label} holds malformed zTXt metadata")
+    if chunk_data[nul + 1] != 0:
+        raise CannotSweep(f"{label} holds unsupported zTXt compression method")
+    text, total_size, total_lines = _png_inflate(chunk_data[nul + 2:], label, total_size, total_lines)
+    return [chunk_data[:nul], text], [text], total_size, total_lines
+
+
+def _png_itxt_fields(chunk_data, label, total_size, total_lines):
+    nul1 = chunk_data.find(b"\0")
+    if nul1 < 1 or nul1 + 3 > len(chunk_data):
+        raise CannotSweep(f"{label} holds malformed iTXt metadata")
+    comp_flag, comp_method = chunk_data[nul1 + 1], chunk_data[nul1 + 2]
+    nul2 = chunk_data.find(b"\0", nul1 + 3)
+    if nul2 < 0:
+        raise CannotSweep(f"{label} holds malformed iTXt metadata")
+    nul3 = chunk_data.find(b"\0", nul2 + 1)
+    if nul3 < 0:
+        raise CannotSweep(f"{label} holds malformed iTXt metadata")
+    raw_text = chunk_data[nul3 + 1:]
+    inflated = []
+    if comp_flag == 0:
+        text = raw_text
+    elif comp_flag == 1:
+        if comp_method != 0:
+            raise CannotSweep(f"{label} holds unsupported iTXt compression method")
+        text, total_size, total_lines = _png_inflate(raw_text, label, total_size, total_lines)
+        inflated.append(text)
+    else:
+        raise CannotSweep(f"{label} holds unsupported iTXt compression flag")
+    fields = [chunk_data[:nul1], chunk_data[nul1 + 3:nul2], chunk_data[nul2 + 1:nul3], text]
+    return fields, inflated, total_size, total_lines
+
+
+def _png_chunk_type_valid(chunk_type):
+    return len(chunk_type) == 4 and all((65 <= b <= 90) or (97 <= b <= 122) for b in chunk_type)
+
+
+def _png_ihdr_valid(chunk_data):
+    if len(chunk_data) != 13:
+        return False
+    width, height, _depth, _color, comp, filt, interlace = struct.unpack(">IIBBBBB", chunk_data)
+    return 0 < width <= 0x7FFFFFFF and 0 < height <= 0x7FFFFFFF and comp == 0 and filt == 0 and interlace in (0, 1)
+
+
+def _chunk_bytes_views(payload):
+    return [nul_views(raw) if b"\0" in raw else (raw.decode("utf-8", "replace"),) for raw in payload.split(b"\n")]
+
+
+def png_views(data, label):
+    """Parse PNG chunks strictly, skipping valid IDAT payloads and sweeping text chunks and trailing bytes.
+
+    Malformed PNGs fail closed by falling back to raw byte sweeping, retaining any compressed text
+    already inflated from valid zTXt/iTXt chunks before the fault.
+    """
+    if not data.startswith(PNG_MAGIC):
+        return text_views(data, label)
+    offset = len(PNG_MAGIC)
+    n = len(data)
+    saw_ihdr, saw_iend, idat_state = False, False, 0
+    swept_segments, inflated_segments = [], []
+    total_size, total_lines = 0, 0
+    malformed = False
+
+    while offset < n:
+        if offset + 12 > n:
+            malformed = True
+            break
+        length = struct.unpack_from(">I", data, offset)[0]
+        chunk_type = data[offset + 4:offset + 8]
+        if length > 0x7FFFFFFF or not _png_chunk_type_valid(chunk_type) or offset + 12 + length > n:
+            malformed = True
+            break
+        chunk_data = data[offset + 8:offset + 8 + length]
+        expected_crc = struct.unpack_from(">I", data, offset + 8 + length)[0]
+        if (zlib.crc32(data[offset + 4:offset + 8 + length]) & 0xFFFFFFFF) != expected_crc:
+            malformed = True
+            break
+        offset += 12 + length
+
+        if not saw_ihdr:
+            if chunk_type != b"IHDR" or not _png_ihdr_valid(chunk_data):
+                malformed = True
+                break
+            saw_ihdr = True
+            swept_segments.append(chunk_data)
+            continue
+
+        if chunk_type == b"IHDR":
+            malformed = True
+            break
+        if chunk_type == b"IEND":
+            if length != 0:
+                malformed = True
+                break
+            saw_iend = True
+            break
+        if chunk_type == b"IDAT":
+            if idat_state == 2:
+                malformed = True
+                break
+            idat_state = 1
+            continue
+        if idat_state == 1:
+            idat_state = 2
+
+        if chunk_type == b"tEXt":
+            swept_segments.extend(chunk_data.split(b"\0", 1))
+        elif chunk_type == b"zTXt":
+            fields, inflated, total_size, total_lines = _png_ztxt_fields(chunk_data, label, total_size, total_lines)
+            swept_segments.extend(fields)
+            inflated_segments.extend(inflated)
+        elif chunk_type == b"iTXt":
+            fields, inflated, total_size, total_lines = _png_itxt_fields(chunk_data, label, total_size, total_lines)
+            swept_segments.extend(fields)
+            inflated_segments.extend(inflated)
+        else:
+            swept_segments.append(chunk_data)
+
+    if malformed or not saw_ihdr or not saw_iend:
+        views = text_views(data, label)
+        if inflated_segments:
+            views[0] += nul_views(b"\n".join(inflated_segments))
+        return views
+
+    views = _chunk_bytes_views(b"\n".join(swept_segments)) if swept_segments else [("",)]
+    trailing = data[offset:]
+    if trailing:
+        views.extend(text_views(trailing, label))
+    return views
+
+
 def nul_heavy(data):
     return data.count(0) * 5 >= len(data) > 0
 
 
 def needs_whole_decode(data):
-    return data.startswith(GZIP_MAGIC) or nul_heavy(data) or any(data.startswith(bom) for bom, _ in _BOMS)
+    return (data.startswith((GZIP_MAGIC, PNG_MAGIC))
+            or nul_heavy(data)
+            or any(data.startswith(bom) for bom, _ in _BOMS))
 
 
 def nul_views(raw):
@@ -214,13 +379,17 @@ def line_views(data, label):
     """Return the lines of file bytes for sweeping, each a tuple of the texts that line is swept as.
 
     Gzip content is swept decompressed, with decompressed line numbers, and its header bytes (file name,
-    comment, extra and the rest) with line 1; gzip inside gzip is not opened again.
+    comment, extra and the rest) with line 1; gzip inside gzip is not opened again. PNG content is
+    parsed by chunk: valid IDAT payloads are skipped while text chunks, other chunks and trailing
+    bytes are swept.
     """
     if data.startswith(GZIP_MAGIC):
         payload, headers = gunzip(data, label)
         views = text_views(payload, label)
         views[0] += nul_views(b"\n".join(headers))
         return views
+    if data.startswith(PNG_MAGIC):
+        return png_views(data, label)
     return text_views(data, label)
 
 
@@ -562,7 +731,7 @@ def added_lines(diff_args):
         for (path, oid), rows in per_blob.items():
             blob = blobs.get(oid)
             joined = b"\n".join(raw for _, raw in rows)
-            if (blob is not None and blob.startswith(GZIP_MAGIC)) or b"\0" in joined or needs_whole_decode(joined):
+            if (blob is not None and blob.startswith((GZIP_MAGIC, PNG_MAGIC))) or b"\0" in joined or needs_whole_decode(joined):
                 if blob is None:
                     raise CannotSweep(f"{path} has content this sweep cannot read from git")
                 if needs_whole_decode(blob):
@@ -698,6 +867,37 @@ def self_test(patterns_path):
     packed = packed.compress(("x\nmail someone" + at + "corp-mail" + dot + "io\n").encode()) + packed.flush()
     if [bool(findings(views[0], [])) for views in line_views(packed, "sample")] != [False, True, False]:
         problems.append("gzip content is not swept decompressed")
+
+    def png_chunk(ctype, payload):
+        crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+
+    def make_png(width, height, idat, extra=(), trailing=b""):
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        parts = [PNG_MAGIC, png_chunk(b"IHDR", ihdr), *[png_chunk(t, d) for t, d in extra],
+                 png_chunk(b"IDAT", idat), png_chunk(b"IEND", b""), trailing]
+        return b"".join(parts)
+
+    def has_finding(data, name):
+        return any(findings(text, []) for views in line_views(data, name) for text in views)
+
+    sample_mail = ("someone" + at + "corp-mail" + dot + "io").encode()
+    scanline = b"\x00 " + sample_mail + b"   "
+    for level in (0, 9):
+        if has_finding(make_png(8, 2, zlib.compress(scanline * 2, level=level)), f"idat-{level}.png"):
+            problems.append(f"valid PNG IDAT payload (level {level}) caused a false positive")
+    clean_idat = zlib.compress(b"\x00\x01\x02\x03", level=9)
+    for label, extra, trailing in (
+        ("tEXt", [(b"tEXt", b"Author\x00" + sample_mail)], b""),
+        ("zTXt", [(b"zTXt", b"Comment\x00\x00" + zlib.compress(sample_mail))], b""),
+        ("iTXt", [(b"iTXt", b"Note\x00\x01\x00en\x00\x00" + zlib.compress(sample_mail))], b""),
+        ("trailing", [], b"\n" + sample_mail + b"\n"),
+    ):
+        if not has_finding(make_png(1, 1, clean_idat, extra=extra, trailing=trailing), f"{label}.png"):
+            problems.append(f"PNG {label} identifier was missed")
+    bad_png = make_png(8, 1, zlib.compress(scanline, level=0))[:-12]  # truncated, missing IEND
+    if not has_finding(bad_png, "malformed.png"):
+        problems.append("malformed PNG did not fall back to raw byte sweep")
     if findings("dns " + public, [], [public]) != []:
         problems.append("an allowed literal is still reported")
     with tempfile.TemporaryDirectory() as scratch:
