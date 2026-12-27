@@ -135,9 +135,21 @@ jobs:
           fetch-depth: ${{ (inputs.check-privacy || inputs.check-repo-hygiene || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) && '0' || '1' }}
           persist-credentials: false
 
+      - name: Set up Python
+        id: python
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-privacy || inputs.check-repo-hygiene || inputs.check-zizmor || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+
+      - name: Require Python 3.15
+        id: python_version
+        if: ${{ !cancelled() && steps.python.outcome == 'success' }}
+        run: python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 15))' || { echo '::error title=PR metadata::the runner needs Python 3.15 or newer'; exit 1; }
+
       - name: Classify the complete pull request diff
         id: paths
-        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && ((inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
+        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && steps.python_version.outcome == 'success' && ((inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -172,7 +184,7 @@ jobs:
           node judge/scripts/ac-evidence/ac-evidence-check.mjs < /dev/null
 
       - name: Sweep added lines for private information
-        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && inputs.check-privacy }}
+        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && steps.python_version.outcome == 'success' && inputs.check-privacy }}
         working-directory: head
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -181,7 +193,7 @@ jobs:
         run: bash ../judge/scripts/pr-metadata/privacy.sh
 
       - name: Check repository hygiene
-        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && inputs.check-repo-hygiene }}
+        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && steps.python_version.outcome == 'success' && inputs.check-repo-hygiene }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -209,28 +221,13 @@ jobs:
 
       - name: Select the Zizmor policy
         id: zizmor_config
-        if: ${{ !cancelled() && steps.lint.outcome == 'success' && steps.judge.outcome == 'success' && inputs.check-zizmor && (steps.paths.outcome != 'success' || steps.paths.outputs.skip-zizmor != 'true') }}
+        if: ${{ !cancelled() && steps.lint.outcome == 'success' && steps.judge.outcome == 'success' && steps.python_version.outcome == 'success' && inputs.check-zizmor && (steps.paths.outcome != 'success' || steps.paths.outputs.skip-zizmor != 'true') }}
         env:
           ZIZMOR_CONFIG: ${{ inputs.zizmor-config }}
         run: python3 -I judge/scripts/pr-metadata/metadata.py zizmor-config lint -- "$ZIZMOR_CONFIG"
 
-      - name: Check for pip
-        id: zizmor_pip
-        if: ${{ !cancelled() && steps.zizmor_config.outcome == 'success' }}
-        run: |
-          if python3 -m pip --version >/dev/null 2>&1; then
-            echo 'available=true' >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Set up Python for Zizmor
-        id: zizmor_python
-        if: ${{ !cancelled() && steps.zizmor_pip.outcome == 'success' && steps.zizmor_pip.outputs.available != 'true' }}
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.15'
-
       - name: Run Zizmor
-        if: ${{ !cancelled() && steps.zizmor_pip.outcome == 'success' && (steps.zizmor_pip.outputs.available == 'true' || steps.zizmor_python.outcome == 'success') }}
+        if: ${{ !cancelled() && steps.zizmor_config.outcome == 'success' }}
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           version: 1.33.1

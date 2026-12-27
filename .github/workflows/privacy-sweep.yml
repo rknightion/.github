@@ -92,6 +92,11 @@ jobs:
           sparse-checkout: vended/privacy/
           sparse-checkout-cone-mode: false
 
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
+
       - name: Sweep the lines this pull request adds
         working-directory: head
         env:
@@ -100,7 +105,7 @@ jobs:
           STRICT_ADDRESSES: ${{ inputs.strict-addresses && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' || { echo "::error title=Privacy sweep::the runner needs Python 3.12 or newer"; exit 1; }
+          python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 15))' || { echo "::error title=Privacy sweep::the runner needs Python 3.15 or newer"; exit 1; }
           if ! git cat-file -e "${BASE_SHA}^{commit}"; then
             echo "::error title=Privacy sweep::the base commit is not in the checkout"
             exit 1

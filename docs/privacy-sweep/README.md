@@ -34,6 +34,7 @@ jobs:
 
 Trigger it on `pull_request` only. Any other event fails the job on purpose, because a skipped required
 check reports success. The job uses no secrets, so it runs the same on a pull request from a fork.
+The workflow sets up Python 3.15 with `actions/setup-python` and fails closed below 3.15.
 
 The called job is named `Privacy sweep`, so with the caller above the check run is
 `privacy-sweep / Privacy sweep`. Require that full name in the branch ruleset.

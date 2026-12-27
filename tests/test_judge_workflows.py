@@ -10,6 +10,7 @@ commits (a file or a symlink) can land on or redirect the judge.
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath
@@ -228,6 +229,162 @@ class PrivacySweepLayoutTest(JudgeLayout, unittest.TestCase):
         last = steps(self.workflow)[-1][1]
         self.assertIsNotNone(head)
         self.assertEqual(field(last, "working-directory"), head)
+
+    def test_sets_up_python_3_15_before_sweep(self):
+        workflow_steps = steps(self.workflow)
+        names = [name for name, _ in workflow_steps]
+        setup_index = names.index("Set up Python")
+        self.assertLess(setup_index, len(workflow_steps) - 1)
+        setup_block = workflow_steps[setup_index][1]
+        self.assertRegex(
+            field(setup_block, "uses") or "",
+            r"^actions/setup-python@[0-9a-f]{40}(?:\s+#.*)?$",
+        )
+        self.assertEqual((field(setup_block, "python-version") or "").strip("'\""), "3.15")
+
+    def test_sweep_step_fails_closed_below_python_3_15(self):
+        sweep_block = steps(self.workflow)[-1][1]
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            fake_python = bin_dir / "python3"
+            fake_python.write_text("#!/bin/sh\nexit 1\n")
+            fake_python.chmod(0o755)
+            env = {
+                **os.environ,
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "RUNNER_TEMP": tmp,
+                "BASE_SHA": SHA,
+                "HEAD_SHA": SHA,
+                "STRICT_ADDRESSES": "false",
+            }
+            done = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", run_block(sweep_block)],
+                cwd=tmp,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                stdin=subprocess.DEVNULL,
+            )
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+            self.assertIn("::error", done.stdout)
+            self.assertIn("3.15", done.stdout)
+
+
+class PrMetadataPythonSetupTest(unittest.TestCase):
+    workflow = "pr-metadata.yml"
+
+    def test_sets_up_and_verifies_python_3_15_before_python_steps(self):
+        workflow_steps = steps(self.workflow)
+        names = [name for name, _ in workflow_steps]
+        by_name = dict(workflow_steps)
+        setup_idx = names.index("Set up Python")
+        verify_idx = names.index("Require Python 3.15")
+        self.assertLess(setup_idx, verify_idx)
+
+        setup_block = by_name["Set up Python"]
+        self.assertEqual(field(setup_block, "id"), "python")
+        self.assertRegex(
+            field(setup_block, "uses") or "",
+            r"^actions/setup-python@[0-9a-f]{40}(?:\s+#.*)?$",
+        )
+        self.assertEqual((field(setup_block, "python-version") or "").strip("'\""), "3.15")
+
+        verify_block = by_name["Require Python 3.15"]
+        self.assertEqual(field(verify_block, "id"), "python_version")
+
+        python_step_indices = [
+            i
+            for i, (name, block) in enumerate(workflow_steps)
+            if field(block, "id") in ("paths", "zizmor_config")
+            or name in ("Check repository hygiene", "Run Zizmor")
+            or "privacy.sh" in (field(block, "run") or "")
+        ]
+        self.assertEqual(len(python_step_indices), 5, names)
+        for idx in python_step_indices:
+            self.assertLess(verify_idx, idx, (names[verify_idx], names[idx]))
+
+        self.assertNotIn("Set up Python for Zizmor", names)
+        self.assertNotIn("Check for pip", names)
+
+    def test_python_setup_condition_and_downstream_gates(self):
+        workflow_steps = steps(self.workflow)
+        by_name = dict(workflow_steps)
+        setup_if = field(by_name["Set up Python"], "if") or ""
+        for token in (
+            "steps.validate.outcome == 'success'",
+            "inputs.check-privacy",
+            "inputs.check-repo-hygiene",
+            "inputs.check-zizmor",
+            "inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes",
+        ):
+            self.assertIn(token, setup_if)
+
+        verify_if = field(by_name["Require Python 3.15"], "if") or ""
+        self.assertIn("steps.python.outcome == 'success'", verify_if)
+
+        for name, block in workflow_steps:
+            if (
+                field(block, "id") in ("paths", "zizmor_config")
+                or name == "Check repository hygiene"
+                or "privacy.sh" in (field(block, "run") or "")
+            ):
+                step_if = field(block, "if") or ""
+                self.assertIn("steps.python_version.outcome == 'success'", step_if, name)
+
+    def test_require_python_3_15_and_privacy_sh_fail_closed_below_3_15(self):
+        verify_script = run_block(dict(steps(self.workflow))["Require Python 3.15"])
+        privacy_script = ROOT / "scripts/pr-metadata/privacy.sh"
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = Path(tmp) / "bin"
+            bin_dir.mkdir()
+            fake_python = bin_dir / "python3"
+            fake_python.write_text("#!/bin/sh\nexit 1\n")
+            fake_python.chmod(0o755)
+            env_old = {
+                **os.environ,
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "RUNNER_TEMP": tmp,
+                "BASE_SHA": SHA,
+                "HEAD_SHA": SHA,
+                "STRICT_ADDRESSES": "false",
+            }
+            for label, cmd in (
+                ("workflow", ["bash", "-euo", "pipefail", "-c", verify_script]),
+                ("privacy.sh", ["bash", str(privacy_script)]),
+            ):
+                with self.subTest(label=label):
+                    done = subprocess.run(
+                        cmd,
+                        cwd=tmp,
+                        env=env_old,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                        check=False,
+                        stdin=subprocess.DEVNULL,
+                    )
+                    self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                    self.assertIn("::error", done.stdout)
+                    self.assertIn("3.15", done.stdout)
+
+            ok_bin = Path(tmp) / "ok-bin"
+            ok_bin.mkdir()
+            (ok_bin / "python3").symlink_to(sys.executable)
+            env_ok = {**os.environ, "PATH": f"{ok_bin}{os.pathsep}{os.environ['PATH']}"}
+            done_ok = subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", verify_script],
+                cwd=tmp,
+                env=env_ok,
+                capture_output=True,
+                text=True,
+                timeout=30,
+                check=False,
+                stdin=subprocess.DEVNULL,
+            )
+            self.assertEqual(done_ok.returncode, 0, done_ok.stdout + done_ok.stderr)
 
 
 if __name__ == "__main__":
