@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 12))' || { echo '::error title=Privacy sweep::the runner needs Python 3.12 or newer'; exit 1; }
+python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 15))' || { echo '::error title=Privacy sweep::the runner needs Python 3.15 or newer'; exit 1; }
 if ! git cat-file -e "${BASE_SHA}^{commit}"; then
   echo '::error title=Privacy sweep::the base commit is not in the checkout'
   exit 1
