@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.7](https://github.com/rknightion/.github/compare/v1.69.6...v1.69.7) (2026-12-27)
+
+
+### Bug Fixes
+
+* **helm:** cache Kubernetes JSON schemas across kubeconform retries and runs ([#865](https://github.com/rknightion/.github/issues/865)) ([9f089ff](https://github.com/rknightion/.github/commit/9f089ff27f7e26dfebf8668b97ddbf35c4d4385c))
+
 ## [1.69.6](https://github.com/rknightion/.github/compare/v1.69.5...v1.69.6) (2026-12-27)
 
 
