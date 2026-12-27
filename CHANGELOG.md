@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.8](https://github.com/rknightion/.github/compare/v1.69.7...v1.69.8) (2026-12-27)
+
+
+### Build & CI
+
+* **secret-scan:** isolate push runs in concurrency group ([#868](https://github.com/rknightion/.github/issues/868)) ([2213b3a](https://github.com/rknightion/.github/commit/2213b3a5b6559fc1f11118417bbfff2062d9811d))
+
 ## [1.69.7](https://github.com/rknightion/.github/compare/v1.69.6...v1.69.7) (2026-12-27)
 
 
