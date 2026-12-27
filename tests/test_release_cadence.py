@@ -15,8 +15,11 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
+from gh_expr import evaluate
+
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/self-arm-automerge.yml"
+REUSABLE = ROOT / ".github/workflows/arm-automerge.yml"
 CONFIG = json.loads((ROOT / "release-please-config.json").read_text())
 STEP = "      - name: Arm the release PR when its release is due"
 
@@ -58,8 +61,8 @@ def notes(*sections):
     )
 
 
-def script(name=STEP):
-    lines = WORKFLOW.read_text().splitlines()
+def script(name=STEP, workflow=WORKFLOW):
+    lines = workflow.read_text().splitlines()
     start = lines.index(name)
     start = lines.index("        run: |", start) + 1
     block = []
@@ -68,6 +71,27 @@ def script(name=STEP):
             break
         block.append(line[10:])
     return "\n".join(block) + "\n"
+
+
+def yaml_if(text: str, marker: str) -> str:
+    """Extract the `if:` expression immediately inside a job or step block."""
+    after = text.split(marker, 1)[1]
+    lines = after.splitlines()
+    for idx, line in enumerate(lines):
+        m = re.match(r"^( +)if:\s*(.*)$", line)
+        if m:
+            indent, rest = len(m.group(1)), m.group(2).strip()
+            if rest not in (">-", ">", "|", "|-"):
+                return rest
+            parts = []
+            for cont in lines[idx + 1 :]:
+                if cont.strip() == "":
+                    break
+                if len(cont) - len(cont.lstrip()) <= indent:
+                    break
+                parts.append(cont.strip())
+            return " ".join(parts)
+    raise AssertionError(f"missing if: after {marker!r}")
 
 
 OPEN_PR = json.dumps(
@@ -391,6 +415,366 @@ class TagAfterAutoMerge(unittest.TestCase):
         self.assertNotIn("actions/checkout", text)
         ci = (ROOT / ".github/workflows/ci.yml").read_text()
         self.assertRegex(ci, r"(?m)^name: ci\n")
+
+
+# hygiene-allow: copied-wording selects the workflow step whose script this test runs
+REUSABLE_IMMEDIATE_STEP = "      - name: Dispatch release-please if merged immediately"
+# hygiene-allow: copied-wording selects the workflow step whose script this test runs
+REUSABLE_TAG_STEP = "      - name: Wait for the auto-merge, then dispatch release-please"
+
+REUSABLE_GH = r"""#!/bin/bash
+set -euo pipefail
+echo "$*" >> "$CALLS"
+case "$1 $2" in
+  "pr list") printf '%s' "$FAKE_LIST" ;;
+  "pr view")
+    n=$(grep -c '^pr view' "$CALLS")
+    jq -c --argjson n "$n" '.[if $n > length then length - 1 else $n - 1 end]' <<< "$FAKE_VIEWS" ;;
+  "workflow run") ;;
+  *) echo "unexpected gh $*" >&2; exit 3 ;;
+esac
+"""
+
+
+class ReusableArmAutomergeContract(unittest.TestCase):
+    def setUp(self) -> None:
+        self.text = REUSABLE.read_text()
+        self.arm_if = yaml_if(self.text, "\n  arm:")
+        self.tag_if = yaml_if(self.text, "\n  tag:")
+        self.dispatch_if = yaml_if(self.text, f"\n{REUSABLE_IMMEDIATE_STEP}")
+
+    def base_ctx(self, **overrides):
+        ctx = {
+            "github.event_name": "pull_request",
+            "github.repository": "example/app",
+            "github.event.pull_request.head.ref": "release-please--branches--main",
+            "github.event.pull_request.head.repo.full_name": "example/app",
+            "github.event.label.name": "release: ready",
+            "github.event.workflow_run.conclusion": "success",
+            "github.event.workflow_run.event": "pull_request",
+            "github.event.workflow_run.head_repository.full_name": "example/app",
+            "github.event.workflow_run.head_branch": "release-please--branches--main",
+            "inputs.release-pr-branch-prefix": "release-please--",
+            "inputs.require-label": True,
+            "inputs.label": "release: ready",
+            "inputs.dispatch-release-please": False,
+            "inputs.broker-permission-set": "",
+        }
+        ctx.update(overrides)
+        return ctx
+
+    def test_backwards_compatible_defaults_and_no_static_permissions(self):
+        # Static permissions would cause startup_failure on unmigrated callers without actions: write.
+        self.assertNotRegex(self.text, r"(?m)^\s*permissions:")
+        self.assertNotIn("actions/checkout", self.text)
+        self.assertRegex(
+            self.text,
+            r"(?s)dispatch-release-please:.*?type: boolean\s+default: false",
+        )
+        self.assertRegex(
+            self.text,
+            r'(?s)release-please-workflow:.*?type: string\s+default: "release-please\.yml"',
+        )
+        self.assertRegex(
+            self.text,
+            r'(?s)release-please-ref:.*?type: string\s+default: ""',
+        )
+
+    def test_unmigrated_caller_arms_only_and_skips_dispatch_and_tag(self):
+        ctx = self.base_ctx()
+        self.assertTrue(evaluate(self.arm_if, ctx))
+        self.assertFalse(evaluate(self.dispatch_if, ctx))
+        self.assertFalse(evaluate(self.tag_if, ctx))
+
+    def test_migrated_caller_dispatches_on_pull_request_and_tags_on_workflow_run(self):
+        pr_ctx = self.base_ctx(**{"inputs.dispatch-release-please": True})
+        self.assertTrue(evaluate(self.arm_if, pr_ctx))
+        self.assertTrue(evaluate(self.dispatch_if, pr_ctx))
+        self.assertFalse(evaluate(self.tag_if, pr_ctx))
+
+        broker_ctx = self.base_ctx(
+            **{
+                "inputs.dispatch-release-please": True,
+                "inputs.broker-permission-set": "release-please-app",
+            }
+        )
+        self.assertFalse(evaluate(self.dispatch_if, broker_ctx))
+
+        wr_ctx = self.base_ctx(
+            **{
+                "github.event_name": "workflow_run",
+                "inputs.dispatch-release-please": True,
+            }
+        )
+        self.assertFalse(evaluate(self.arm_if, wr_ctx))
+        self.assertTrue(evaluate(self.tag_if, wr_ctx))
+
+    def test_tag_job_guards_reject_untrusted_or_unsuccessful_workflow_runs(self):
+        passing = {
+            "github.event_name": "workflow_run",
+            "inputs.dispatch-release-please": True,
+        }
+        for label, bad in (
+            ("opt-in disabled", {"inputs.dispatch-release-please": False}),
+            ("failed CI", {"github.event.workflow_run.conclusion": "failure"}),
+            ("push event", {"github.event.workflow_run.event": "push"}),
+            ("fork repo", {"github.event.workflow_run.head_repository.full_name": "fork/app"}),
+            ("non-release branch", {"github.event.workflow_run.head_branch": "feat/something"}),
+        ):
+            with self.subTest(case=label):
+                self.assertFalse(evaluate(self.tag_if, self.base_ctx(**(passing | bad))))
+
+    def test_arm_job_guards_reject_forks_wrong_branches_and_wrong_labels(self):
+        for label, bad in (
+            ("fork PR", {"github.event.pull_request.head.repo.full_name": "fork/app"}),
+            ("non-release branch", {"github.event.pull_request.head.ref": "feat/something"}),
+            ("wrong label", {"github.event.label.name": "other"}),
+        ):
+            with self.subTest(case=label):
+                self.assertFalse(evaluate(self.arm_if, self.base_ctx(**bad)))
+        self.assertTrue(
+            evaluate(
+                self.arm_if,
+                self.base_ctx(
+                    **{"inputs.require-label": False, "github.event.label.name": "other"}
+                ),
+            )
+        )
+
+
+class ReusableArmImmediateDispatch(unittest.TestCase):
+    MERGED_PENDING: ClassVar[dict] = {
+        "state": "MERGED",
+        "mergeStateStatus": "UNKNOWN",
+        "labels": [{"name": "autorelease: pending"}],
+    }
+    MERGED_TAGGED: ClassVar[dict] = {
+        "state": "MERGED",
+        "mergeStateStatus": "UNKNOWN",
+        "labels": [{"name": "autorelease: tagged"}],
+    }
+
+    def run_step(self, views, workflow="release-please.yml", ref="main"):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "gh").write_text(REUSABLE_GH)
+            (root / "sleep").write_text('#!/bin/bash\necho "sleep $1" >> "$CALLS"\n')
+            for tool in ("gh", "sleep"):
+                (root / tool).chmod(0o755)
+            calls = root / "calls"
+            calls.touch()
+            env = dict(
+                os.environ,
+                PATH=f"{root}{os.pathsep}{os.environ['PATH']}",
+                CALLS=str(calls),
+                GH_TOKEN="x",
+                REPO="example/app",
+                PR="42",
+                WORKFLOW=workflow,
+                REF=ref,
+                FAKE_LIST="[]",
+                FAKE_VIEWS=json.dumps(views),
+            )
+            result = subprocess.run(
+                ["bash", "-e", "-c", script(REUSABLE_IMMEDIATE_STEP, REUSABLE)],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            return result, calls.read_text().splitlines()
+
+    def test_immediate_merge_dispatches_release_please_without_sleeping(self):
+        result, calls = self.run_step([self.MERGED_PENDING])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("workflow run release-please.yml --repo example/app --ref main", calls)
+        self.assertEqual([c for c in calls if c.startswith("sleep")], [])
+
+    def test_already_tagged_merge_dispatches_nothing(self):
+        result, calls = self.run_step([self.MERGED_TAGGED])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse([c for c in calls if c.startswith("workflow run")])
+
+    def test_open_pr_waiting_on_ci_exits_at_once_for_workflow_run(self):
+        for status in ("BLOCKED", "UNSTABLE", "BEHIND", "DIRTY"):
+            with self.subTest(mergeStateStatus=status):
+                view = {
+                    "state": "OPEN",
+                    "mergeStateStatus": status,
+                    "labels": [{"name": "autorelease: pending"}],
+                }
+                result, calls = self.run_step([view])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual([c for c in calls if c.startswith("sleep")], [])
+                self.assertFalse([c for c in calls if c.startswith("workflow run")])
+
+    def test_clean_pr_finishing_async_merge_is_caught_and_dispatched(self):
+        clean = {
+            "state": "OPEN",
+            "mergeStateStatus": "CLEAN",
+            "labels": [{"name": "autorelease: pending"}],
+        }
+        result, calls = self.run_step(
+            [clean, self.MERGED_PENDING], workflow="release.yaml", ref="trunk"
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([c for c in calls if c.startswith("sleep")], ["sleep 5"])
+        self.assertIn("workflow run release.yaml --repo example/app --ref trunk", calls)
+
+    def test_clean_pr_still_open_after_brief_poll_exits_cleanly(self):
+        clean = {
+            "state": "OPEN",
+            "mergeStateStatus": "CLEAN",
+            "labels": [{"name": "autorelease: pending"}],
+        }
+        result, calls = self.run_step([clean])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual([c for c in calls if c.startswith("sleep")], ["sleep 5"] * 5)
+        self.assertFalse([c for c in calls if c.startswith("workflow run")])
+
+    def test_invalid_workflow_or_ref_fails_before_calling_gh(self):
+        for workflow, ref in (
+            ("", "main"),
+            ("--help.yml", "main"),
+            ("../release-please.yml", "main"),
+            ("release-please.sh", "main"),
+            ("release please.yml", "main"),
+            ("release-please.yml", ""),
+            ("release-please.yml", "--ref"),
+            ("release-please.yml", "main branch"),
+        ):
+            with self.subTest(workflow=workflow, ref=ref):
+                result, calls = self.run_step([self.MERGED_PENDING], workflow=workflow, ref=ref)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls, [])
+
+
+class ReusableTagAfterAutoMerge(unittest.TestCase):
+    SHA = "a" * 40
+    LIST = json.dumps(
+        [
+            {"number": 41, "headRefOid": "b" * 40, "isCrossRepository": False},
+            {"number": 42, "headRefOid": "a" * 40, "isCrossRepository": False},
+            {"number": 43, "headRefOid": "a" * 40, "isCrossRepository": True},
+        ]
+    )
+    ARMED: ClassVar[dict] = {
+        "state": "OPEN",
+        "autoMergeRequest": {"mergeMethod": "SQUASH"},
+        "labels": [{"name": "autorelease: pending"}],
+    }
+    WAITING: ClassVar[dict] = {
+        "state": "OPEN",
+        "autoMergeRequest": None,
+        "labels": [{"name": "autorelease: pending"}],
+    }
+    MERGED: ClassVar[dict] = {
+        "state": "MERGED",
+        "autoMergeRequest": None,
+        "labels": [{"name": "autorelease: pending"}],
+    }
+    TAGGED: ClassVar[dict] = {
+        "state": "MERGED",
+        "autoMergeRequest": None,
+        "labels": [{"name": "autorelease: tagged"}],
+    }
+
+    def run_step(
+        self,
+        views,
+        listing=LIST,
+        workflow="release-please.yml",
+        ref="main",
+        branch="release-please--branches--main",
+    ):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "gh").write_text(REUSABLE_GH)
+            (root / "sleep").write_text('#!/bin/bash\necho "sleep $1" >> "$CALLS"\n')
+            for tool in ("gh", "sleep"):
+                (root / tool).chmod(0o755)
+            calls = root / "calls"
+            calls.touch()
+            env = dict(
+                os.environ,
+                PATH=f"{root}{os.pathsep}{os.environ['PATH']}",
+                CALLS=str(calls),
+                GH_TOKEN="x",
+                REPO="example/app",
+                BRANCH=branch,
+                SHA=self.SHA,
+                WORKFLOW=workflow,
+                REF=ref,
+                FAKE_LIST=listing,
+                FAKE_VIEWS=json.dumps(views),
+            )
+            result = subprocess.run(
+                ["bash", "-e", "-c", script(REUSABLE_TAG_STEP, REUSABLE)],
+                check=False,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            return result, calls.read_text().splitlines()
+
+    def test_armed_release_dispatches_once_it_merges(self):
+        result, calls = self.run_step([self.ARMED, self.ARMED, self.MERGED])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("workflow run release-please.yml --repo example/app --ref main", calls)
+        self.assertEqual([c for c in calls if c.startswith("sleep")], ["sleep 30", "sleep 30"])
+        self.assertTrue(all(c.startswith("pr view 42 ") for c in calls if c.startswith("pr view")))
+
+    def test_armed_release_merging_on_final_check_still_dispatches(self):
+        result, calls = self.run_step([self.ARMED] * 10 + [self.MERGED])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("workflow run release-please.yml --repo example/app --ref main", calls)
+        self.assertEqual(len([c for c in calls if c.startswith("sleep")]), 10)
+
+    def test_unarmed_pr_returns_at_once(self):
+        result, calls = self.run_step([self.WAITING])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse([c for c in calls if c.startswith("workflow run")])
+        self.assertEqual([c for c in calls if c.startswith("sleep")], [])
+
+    def test_tagged_closed_fork_or_mismatched_sha_dispatches_nothing(self):
+        fork_only = json.dumps([{"number": 43, "headRefOid": self.SHA, "isCrossRepository": True}])
+        wrong_sha = json.dumps([{"number": 41, "headRefOid": "b" * 40, "isCrossRepository": False}])
+        for label, views, listing in (
+            ("already tagged", [self.TAGGED], self.LIST),
+            ("closed PR", [{"state": "CLOSED", "labels": []}], self.LIST),
+            ("fork PR only", [self.MERGED], fork_only),
+            ("SHA mismatch", [self.MERGED], wrong_sha),
+        ):
+            with self.subTest(case=label):
+                result, calls = self.run_step(views, listing)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertFalse([c for c in calls if c.startswith("workflow run")])
+
+    def test_armed_release_that_never_merges_warns_after_five_minutes(self):
+        result, calls = self.run_step([self.ARMED])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse([c for c in calls if c.startswith("workflow run")])
+        self.assertEqual(len([c for c in calls if c.startswith("sleep")]), 10)
+        self.assertIn("::warning::#42 did not merge within five minutes", result.stdout)
+
+    def test_custom_workflow_and_ref_and_invalid_inputs(self):
+        result, calls = self.run_step([self.MERGED], workflow="release.yaml", ref="trunk")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("workflow run release.yaml --repo example/app --ref trunk", calls)
+
+        for workflow, ref, branch in (
+            ("../release-please.yml", "main", "release-please--branches--main"),
+            ("release-please.yml", "--bad", "release-please--branches--main"),
+            ("release-please.yml", "main", "--bad"),
+        ):
+            with self.subTest(workflow=workflow, ref=ref, branch=branch):
+                result, calls = self.run_step(
+                    [self.MERGED], workflow=workflow, ref=ref, branch=branch
+                )
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":
