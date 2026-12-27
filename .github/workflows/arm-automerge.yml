@@ -1,4 +1,5 @@
-# Shared reusable: arm GitHub auto-merge on a release-please PR.
+# Shared reusable: arm GitHub auto-merge on a release-please PR and dispatch
+# release-please once a GITHUB_TOKEN merge lands.
 #
 # Applying the `release: ready` label says "release this when it is green".
 # GitHub then merges the PR itself the moment the required checks pass -- which
@@ -12,10 +13,25 @@
 # the base repo, so the token is already write-capable, and this avoids the
 # pull_request_target injection surface entirely. PR code is never checked out.
 #
-# Opt in with the same broker permission set as the caller's release-please job.
-# A merge by the GitHub App can start the push workflow that tags the release;
-# a merge by GITHUB_TOKEN cannot. The caller grants contents: write and
-# pull-requests: write as before, plus id-token: write only for the broker path.
+# A merge made with GITHUB_TOKEN starts no push workflow, so release-please
+# would never see the release commit. Opt in with `dispatch-release-please: true`
+# so this reusable dispatches `release-please.yml` via `gh workflow run` (which
+# GITHUB_TOKEN is allowed to start) once the release PR merges while still
+# labelled `autorelease: pending`:
+#   * `arm` (on `pull_request`) handles PRs that merge immediately on labelling;
+#   * `tag` (on `workflow_run` of the caller's CI workflow) waits up to five
+#     minutes for an armed PR to finish auto-merging after CI passes.
+#
+# Caller grants `contents: write`, `pull-requests: write` and `actions: write`
+# on the `pull_request` call, and `pull-requests: read` + `actions: write` on
+# the `workflow_run` call (or a single job with all three write grants). The
+# caller's `release-please.yml` must accept `workflow_dispatch: {}`.
+#
+# The optional `broker-permission-set` inputs remain for backwards compatibility
+# and for callers with a PR-scoped Tailscale federated identity (or a runner
+# that sets `broker-join-tailnet: false`). The shared `TS_WIF_CLIENT_ID` pins
+# `customClaimRules.ref` to `refs/heads/main` and 403s on `pull_request` jobs,
+# so `dispatch-release-please: true` is the recommended fleet pattern.
 name: arm-automerge (reusable)
 
 on:
@@ -57,8 +73,31 @@ on:
         required: false
         type: boolean
         default: true
+      dispatch-release-please:
+        description: >-
+          Dispatch release-please-workflow via GITHUB_TOKEN once the release PR
+          merges while still labelled `autorelease: pending`. Opt in after adding
+          `actions: write`, a `workflow_run` trigger on the caller's CI workflow,
+          and `workflow_dispatch: {}` on release-please.yml.
+        required: false
+        type: boolean
+        default: false
+      release-please-workflow:
+        description: "Workflow filename under .github/workflows/ to dispatch when a release PR merges."
+        required: false
+        type: string
+        default: "release-please.yml"
+      release-please-ref:
+        description: "Git ref passed to `gh workflow run`; defaults to the repository default branch."
+        required: false
+        type: string
+        default: ""
       broker-permission-set:
-        description: "Release-please permission set. Leave empty to keep using GITHUB_TOKEN."
+        description: >-
+          Optional release-please permission set. Requires a PR-scoped Tailscale
+          WIF identity when broker-join-tailnet is true (the shared
+          TS_WIF_CLIENT_ID is pinned to refs/heads/main and 403s on
+          pull_request). Prefer dispatch-release-please instead.
         type: string
         default: ""
       broker-role:
@@ -71,13 +110,13 @@ on:
         default: true
     secrets:
       TS_WIF_CLIENT_ID:
-        description: "Tailscale federated identity client ID (broker with tailnet join only)."
+        description: "Tailscale federated identity client ID (PR-scoped identity required on pull_request)."
       TS_WIF_AUDIENCE:
-        description: "Tailscale federated identity audience (broker with tailnet join only)."
+        description: "Tailscale federated identity audience (PR-scoped identity required on pull_request)."
 
 jobs:
-  # Inherit the caller's job permissions: a static id-token grant would reject
-  # legacy callers at startup before the optional broker step could be skipped.
+  # Inherit the caller's job permissions: a static actions: write or id-token: write
+  # grant would reject unmigrated callers at startup before skipped steps run.
   arm: # zizmor: ignore[excessive-permissions]
     name: arm auto-merge
     # Belt and braces: the caller filters on the label, and so do we. The branch
@@ -119,3 +158,139 @@ jobs:
           echo "Arming auto-merge (${METHOD}) on #${PR}"
           gh pr merge "${PR}" --repo "${REPO}" --auto "--${METHOD}"
           echo "Auto-merge armed. #${PR} will merge once required checks pass."
+
+      - name: Dispatch release-please if merged immediately
+        if: inputs.dispatch-release-please && inputs.broker-permission-set == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          WORKFLOW: ${{ inputs.release-please-workflow }}
+          REF: ${{ inputs.release-please-ref || github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          case "${WORKFLOW}" in
+            ""|-*|*/*|*[[:space:]]*) echo "invalid release-please-workflow: ${WORKFLOW}" >&2; exit 1 ;;
+            *.yml|*.yaml) ;;
+            *) echo "invalid release-please-workflow: ${WORKFLOW}" >&2; exit 1 ;;
+          esac
+          case "${REF}" in
+            ""|-*|*[[:space:]]*) echo "invalid release-please-ref: ${REF}" >&2; exit 1 ;;
+          esac
+
+          # If CI already passed before the label was applied, gh pr merge --auto
+          # either merged synchronously or GitHub completes the auto-merge within
+          # seconds, and no subsequent workflow_run event will fire. Poll briefly
+          # while the PR looks mergeable (CLEAN/HAS_HOOKS/UNKNOWN); exit at once
+          # if checks are still pending so workflow_run handles it later.
+          for attempt in $(seq 1 6); do
+            view="$(gh pr view "${PR}" --repo "${REPO}" --json state,mergeStateStatus,labels)"
+            state="$(jq -r '.state' <<< "${view}")"
+            case "${state}" in
+              MERGED)
+                if jq -e '[.labels[].name] | index("autorelease: pending")' <<< "${view}" > /dev/null; then
+                  echo "#${PR} merged immediately and awaits a tag; dispatching ${WORKFLOW} on ${REF}"
+                  gh workflow run "${WORKFLOW}" --repo "${REPO}" --ref "${REF}"
+                else
+                  echo "#${PR} merged and is already tagged."
+                fi
+                exit 0
+                ;;
+              OPEN)
+                merge_state="$(jq -r '.mergeStateStatus // ""' <<< "${view}")"
+                case "${merge_state}" in
+                  CLEAN|HAS_HOOKS|UNKNOWN)
+                    if [ "${attempt}" -lt 6 ]; then
+                      echo "#${PR} is ${merge_state} and not merged yet (${attempt}/6); waiting 5s"
+                      sleep 5
+                    fi
+                    ;;
+                  *)
+                    echo "#${PR} is OPEN (${merge_state:-waiting}); workflow_run will dispatch ${WORKFLOW} after checks pass."
+                    exit 0
+                    ;;
+                esac
+                ;;
+              *)
+                echo "#${PR} is ${state}; nothing to tag."
+                exit 0
+                ;;
+            esac
+          done
+          echo "#${PR} did not finish merging within 25s; workflow_run will dispatch ${WORKFLOW} if checks are still completing."
+
+  # Inherit the caller's job permissions: a static actions: write grant would
+  # reject unmigrated callers at startup before this job's `if:` is evaluated.
+  tag: # zizmor: ignore[excessive-permissions]
+    name: tag a merged release
+    if: >-
+      inputs.dispatch-release-please &&
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      startsWith(github.event.workflow_run.head_branch, inputs.release-pr-branch-prefix)
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Wait for the auto-merge, then dispatch release-please
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BRANCH: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ github.event.workflow_run.head_sha }}
+          WORKFLOW: ${{ inputs.release-please-workflow }}
+          REF: ${{ inputs.release-please-ref || github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          case "${WORKFLOW}" in
+            ""|-*|*/*|*[[:space:]]*) echo "invalid release-please-workflow: ${WORKFLOW}" >&2; exit 1 ;;
+            *.yml|*.yaml) ;;
+            *) echo "invalid release-please-workflow: ${WORKFLOW}" >&2; exit 1 ;;
+          esac
+          case "${REF}" in
+            ""|-*|*[[:space:]]*) echo "invalid release-please-ref: ${REF}" >&2; exit 1 ;;
+          esac
+          case "${BRANCH}" in
+            ""|-*) echo "invalid head_branch: ${BRANCH}" >&2; exit 1 ;;
+          esac
+
+          number="$(gh pr list --repo "${REPO}" --head "${BRANCH}" --state all --limit 20 \
+            --json number,headRefOid,isCrossRepository \
+            | jq -r --arg sha "${SHA}" '[.[] | select(.headRefOid == $sha and (.isCrossRepository | not)) | .number] | first // empty')"
+          if [ -z "${number}" ]; then
+            echo "No same-repo release PR has head ${SHA}; nothing to tag."
+            exit 0
+          fi
+
+          # Auto-merge lands seconds after required checks pass; allow five minutes.
+          for attempt in $(seq 1 11); do
+            view="$(gh pr view "${number}" --repo "${REPO}" --json state,autoMergeRequest,labels)"
+            state="$(jq -r '.state' <<< "${view}")"
+            case "${state}" in
+              MERGED)
+                if jq -e '[.labels[].name] | index("autorelease: pending")' <<< "${view}" > /dev/null; then
+                  echo "#${number} merged and awaits a tag; dispatching ${WORKFLOW} on ${REF}"
+                  gh workflow run "${WORKFLOW}" --repo "${REPO}" --ref "${REF}"
+                else
+                  echo "#${number} merged and is already tagged."
+                fi
+                exit 0
+                ;;
+              OPEN)
+                if jq -e '.autoMergeRequest == null' <<< "${view}" > /dev/null; then
+                  echo "#${number} is not armed; nothing to tag."
+                  exit 0
+                fi
+                if [ "${attempt}" -lt 11 ]; then
+                  echo "#${number} is armed and not merged yet (${attempt}/10); waiting 30s"
+                  sleep 30
+                fi
+                ;;
+              *)
+                echo "#${number} is ${state}; nothing to tag."
+                exit 0
+                ;;
+            esac
+          done
+          echo "::warning::#${number} did not merge within five minutes; dispatch ${WORKFLOW} manually once it merges"
