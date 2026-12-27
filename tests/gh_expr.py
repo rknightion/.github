@@ -1,9 +1,10 @@
 """A small evaluator for the GitHub Actions expressions these tests read from workflows.
 
 Supports what the release workflows use: string, number and boolean literals, context
-paths (looked up in a dict), !, ==, !=, &&, ||, parentheses, contains(), startsWith()
-and fromJSON(). && and || return an operand, as in Actions, so `a && 'x' || 'y'` works.
-Anything else raises, so an unsupported expression fails the test instead of passing.
+paths (looked up in a dict), !, ==, !=, &&, ||, parentheses, contains(), startsWith(),
+fromJSON(), format() and success(). && and || return an operand, as in Actions, so
+`a && 'x' || 'y'` works. Anything else raises, so an unsupported expression fails the
+test instead of passing.
 """
 
 import json
@@ -81,6 +82,23 @@ def evaluate(expression, context):
             return str(args[0]).lower().startswith(str(args[1]).lower())
         if name == "fromJSON":
             return json.loads(args[0])
+        if name == "format":
+            if not args:
+                raise ValueError("format() requires a format string")
+            template, *values = args
+            return re.sub(
+                r"\{\{|\}\}|\{(\d+)\}",
+                lambda match: (
+                    match.group(0)[0]
+                    if match.group(1) is None
+                    else str(values[int(match.group(1))])
+                ),
+                str(template),
+            )
+        if name == "success":
+            if args:
+                raise ValueError(f"success() takes no arguments, got {args!r}")
+            return truthy(lookup("success()"))
         raise ValueError(f"unsupported function {name}")
 
     def primary():

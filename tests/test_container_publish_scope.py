@@ -1,10 +1,12 @@
-"""The Trivy scope of container-publish: which builds scan which platform, and how they gate.
+"""The Trivy scope and pre-merge gates of container-publish.
 
 Stable releases, pull requests and merge-queue builds keep the full scan on both platforms.
 Release candidates and edge builds scan linux/amd64 only and gate only on fixable findings,
 while their SARIF keeps the unfixed ones. A caller that sets `trivy-scan-all-platforms` gets
-that light scan, SARIF upload and gate on every platform. The step conditions are read from the
-workflow and evaluated, so an edit to an `if:` is what these tests observe.
+that light scan, SARIF upload and gate on every platform. Pull requests, `pull_request_target`
+and `merge_group` stay build-and-scan pre-merge gates that never publish digests, cache layers,
+manifests or Helm charts. The step and job conditions are read from the workflow and evaluated,
+so an edit to an `if:` is what these tests observe.
 """
 
 import re
@@ -27,6 +29,8 @@ def job(name):
 
 
 BUILD = job("build")
+MERGE = job("merge")
+HELM = job("helm")
 
 
 def step(name):
@@ -49,11 +53,14 @@ SCOPE_MATCH = re.search(r"^      IMAGE_SCAN_SCOPE: (.+)$", BUILD, re.MULTILINE)
 if SCOPE_MATCH is None:
     raise AssertionError("missing IMAGE_SCAN_SCOPE")
 SCOPE = SCOPE_MATCH.group(1)
+BUILD_OCI = step("Build OCI layout")
 INSTALL = step("Install verified Trivy release")
 SCAN = step("Run Trivy vulnerability scanner")
 UPLOAD = step("Upload Trivy SARIF")
 LIGHT = step("Gate a release candidate or edge build on fixable findings")
 ENFORCE = step("Enforce Trivy security gate")
+PREMERGE_EVENTS = ("pull_request", "pull_request_target", "merge_group")
+PUBLISH_EVENTS = ("push", "release", "workflow_dispatch", "workflow_run")
 PLATFORMS = ("linux/amd64", "linux/arm64")
 
 
@@ -300,6 +307,152 @@ class Scope(unittest.TestCase):
         if job_env is None:
             self.fail("missing build environment")
         self.assertNotRegex(job_env.group(1), r"(?m)^      TRIVY_")
+
+
+class PreMergePublishGates(unittest.TestCase):
+    PUBLISH_STEPS = (
+        "Install ORAS",
+        "Publish scanned digest",
+        "Export digest",
+        "Upload digest",
+    )
+
+    def test_premerge_events_skip_all_build_publish_steps(self):
+        names = re.findall(r"(?m)^      - name: (.+)$", BUILD)
+        after_gate = names[names.index("Enforce Trivy security gate") + 1 :]
+        # Every post-gate step other than tracing-token cleanup must be in the gated publish set.
+        self.assertEqual(
+            [name for name in after_gate if name != "Revoke the tracing token"],
+            list(self.PUBLISH_STEPS),
+        )
+        for name in self.PUBLISH_STEPS:
+            condition = field(step(name), "if")
+            self.assertIsNotNone(condition, f"step {name!r} must have an if condition")
+            assert condition is not None
+            for event in PREMERGE_EVENTS:
+                with self.subTest(step=name, event=event):
+                    self.assertFalse(
+                        bool(evaluate(condition, {"github.event_name": event, "success()": True})),
+                        f"step {name!r} must not run on {event}",
+                    )
+            for event in PUBLISH_EVENTS:
+                with self.subTest(step=name, event=event):
+                    self.assertTrue(
+                        bool(evaluate(condition, {"github.event_name": event, "success()": True})),
+                        f"step {name!r} must run on {event}",
+                    )
+        for name in ("Install ORAS", "Publish scanned digest"):
+            condition = field(step(name), "if")
+            assert condition is not None
+            self.assertFalse(
+                bool(evaluate(condition, {"github.event_name": "push", "success()": False})),
+                f"step {name!r} must not run after an earlier failure",
+            )
+
+    def test_premerge_events_skip_registry_cache_write(self):
+        cache_to = field(BUILD_OCI, "cache-to", indent=10)
+        self.assertIsNotNone(cache_to, "Build OCI layout must configure cache-to")
+        assert cache_to is not None
+        base_ctx = {
+            "env.REGISTRY": "ghcr.io",
+            "env.IMAGE_NAME": "owner/repo",
+            "env.PLATFORM_PAIR": "linux-amd64",
+        }
+        for event in PREMERGE_EVENTS:
+            with self.subTest(event=event):
+                self.assertEqual(evaluate(cache_to, {**base_ctx, "github.event_name": event}), "")
+        for event in PUBLISH_EVENTS:
+            with self.subTest(event=event):
+                result = evaluate(cache_to, {**base_ctx, "github.event_name": event})
+                self.assertIn("type=registry,ref=ghcr.io/owner/repo:buildcache-linux-amd64", result)
+
+    def test_premerge_events_skip_all_downstream_publish_jobs(self):
+        jobs_section = WORKFLOW.split("\njobs:\n", 1)[1]
+        job_names = re.findall(r"(?m)^  (\w[\w-]*):\s*$", jobs_section)
+        self.assertEqual(job_names, ["build", "merge", "helm"])
+
+        merge_if = field(MERGE, "if", indent=4)
+        self.assertIsNotNone(merge_if, "merge job must have an if condition")
+        assert merge_if is not None
+        for event in PREMERGE_EVENTS:
+            with self.subTest(job="merge", event=event):
+                self.assertFalse(
+                    bool(evaluate(merge_if, {"github.event_name": event})),
+                    f"merge job must not run on {event}",
+                )
+        for event in PUBLISH_EVENTS:
+            with self.subTest(job="merge", event=event):
+                self.assertTrue(
+                    bool(evaluate(merge_if, {"github.event_name": event})),
+                    f"merge job must run on {event}",
+                )
+
+        helm_if = field(HELM, "if", indent=4)
+        self.assertIsNotNone(helm_if, "helm job must have an if condition")
+        assert helm_if is not None
+        helm_scenarios = (
+            ("edge", "", "true"),
+            ("release", "v1.2.3", "false"),
+            ("release-and-branch", "v1.2.3", "true"),
+        )
+        for label, release_tag, branch_updated in helm_scenarios:
+            base_ctx = {
+                "inputs.helm-chart-path": "charts/app",
+                "inputs.release-tag": release_tag,
+                "needs.merge.outputs.branch-tag-updated": branch_updated,
+            }
+            for event in PREMERGE_EVENTS:
+                with self.subTest(job="helm", scenario=label, event=event):
+                    self.assertFalse(
+                        bool(evaluate(helm_if, {**base_ctx, "github.event_name": event})),
+                        f"helm job must not run on {event} ({label})",
+                    )
+            for event in PUBLISH_EVENTS:
+                with self.subTest(job="helm", scenario=label, event=event):
+                    self.assertTrue(
+                        bool(evaluate(helm_if, {**base_ctx, "github.event_name": event})),
+                        f"helm job must run on {event} ({label})",
+                    )
+        self.assertFalse(
+            bool(
+                evaluate(
+                    helm_if,
+                    {
+                        "github.event_name": "push",
+                        "inputs.helm-chart-path": "",
+                        "inputs.release-tag": "v1.2.3",
+                        "needs.merge.outputs.branch-tag-updated": "true",
+                    },
+                )
+            )
+        )
+
+    def test_premerge_events_keep_full_build_scan_sarif_and_gate(self):
+        for event in PREMERGE_EVENTS:
+            for release_tag in ("", "v1.2.3-rc.1"):
+                with self.subTest(event=event, release_tag=release_tag):
+                    self.assertEqual(scope(event, release_tag), "full")
+            for platform in PLATFORMS:
+                with self.subTest(event=event, platform=platform):
+                    ctx = {
+                        "inputs.trivy": True,
+                        "inputs.trivy-scan-all-platforms": False,
+                        "env.IMAGE_SCAN_SCOPE": scope(event, ""),
+                        "matrix.platform": platform,
+                        "steps.trivy.outcome": "failure",
+                        "steps.trivy-light.outcome": "skipped",
+                    }
+                    install_if = field(INSTALL, "if")
+                    scan_if = field(SCAN, "if")
+                    enforce_if = field(ENFORCE, "if")
+                    assert install_if is not None and scan_if is not None and enforce_if is not None
+                    self.assertTrue(bool(evaluate(install_if, ctx)))
+                    self.assertTrue(bool(evaluate(scan_if, ctx)))
+                    self.assertEqual(evaluate(field(SCAN, "exit-code", 10), ctx), "1")
+                    self.assertTrue(bool(evaluate(enforce_if, ctx)))
+        upload_if = field(UPLOAD, "if")
+        assert upload_if is not None
+        self.assertNotIn("github.event_name", upload_if)
 
 
 if __name__ == "__main__":
