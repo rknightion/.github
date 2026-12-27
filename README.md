@@ -2,7 +2,12 @@
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/rknightion/.github/badge)](https://scorecard.dev/viewer/?uri=github.com/rknightion/.github)
 
-Shared GitHub configuration for the rknightion open-source repos.
+Reusable GitHub Actions workflows and composite actions for the rknightion open-source
+repositories. They cover CI, code scanning, container builds and releases.
+
+To call a workflow, start with the [caller examples](#example-caller) and check the
+[workflow inputs](.github/workflows/) for the jobs you need. For individual steps such as
+setting up Go or uv, see the [composite actions](.github/actions/).
 
 ## Task surface
 
@@ -59,9 +64,9 @@ every repository, where Grafana rebuilds on its daily check.
 
 ## Reusable workflows (`.github/workflows/`)
 
-Each repo calls these instead of copying full workflow bodies, so security/CI
-policy is edited in one place and the fleet inherits it. Action versions are
-SHA-pinned and kept current by Renovate (`helpers:pinGitHubActionDigests`).
+Callers pin each workflow to a release commit SHA. A change here takes effect in a
+caller when that repository updates its pin. Renovate keeps action versions current
+(`helpers:pinGitHubActionDigests`).
 
 | Workflow | Purpose |
 |---|---|
