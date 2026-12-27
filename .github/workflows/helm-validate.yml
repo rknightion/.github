@@ -193,22 +193,60 @@ jobs:
         run: |
           set -euo pipefail
 
-          kc_args=(-strict -summary)
+          cache_dir=$(mktemp -d)
+          trap 'rm -rf "${cache_dir}"' EXIT
+
+          kc_args=(-strict -summary -cache "${cache_dir}")
           [ "${IGNORE_MISSING}" = "true" ] && kc_args+=(-ignore-missing-schemas)
           for loc in ${SCHEMA_LOCATIONS}; do kc_args+=(-schema-location "${loc}"); done
+
+          # Retry only when kubeconform fails on a transient upstream schema
+          # download (network error, truncated response, or 408/429/5xx) and
+          # reported zero invalid manifests. Genuine schema violations, missing
+          # schemas (404), and 4xx client errors fail closed on attempt 1.
+          is_transient_kc_error() {
+            local out="$1"
+            if grep -qE '( is invalid: |^Summary: .* Invalid: [1-9][0-9]*)' <<< "${out}"; then
+              return 1
+            fi
+            grep -qE '(failed downloading schema at |failed parsing schema from |error while downloading schema at .* - received HTTP status (408|429|5[0-9]{2}))' <<< "${out}"
+          }
 
           failed=0
           validate() {
             local label="$1"; shift
+            local delays=(5 15 30)
             for v in ${K8S_VERSIONS}; do
               echo "::group::${label} @ k8s ${v}"
-              if helm template "${RELEASE}" "${CHART}" "$@" \
-                   | kubeconform "${kc_args[@]}" -kubernetes-version "${v}" -; then
-                echo "ok"
-              else
-                echo "::error::${label} failed kubeconform against ${v}"
+              local rendered kc_out attempt=1 delay
+              if ! rendered=$(helm template "${RELEASE}" "${CHART}" "$@"); then
+                echo "::error::${label} failed helm template against ${v}"
                 failed=1
+                echo "::endgroup::"
+                continue
               fi
+              while true; do
+                if kc_out=$(kubeconform "${kc_args[@]}" -kubernetes-version "${v}" - 2>&1 <<< "${rendered}"); then
+                  [ -n "${kc_out}" ] && printf '%s\n' "${kc_out}"
+                  echo "ok"
+                  break
+                fi
+                [ -n "${kc_out}" ] && printf '%s\n' "${kc_out}"
+                if ! is_transient_kc_error "${kc_out}"; then
+                  echo "::error::${label} failed kubeconform against ${v}"
+                  failed=1
+                  break
+                fi
+                if [ "${attempt}" -gt "${#delays[@]}" ]; then
+                  echo "::error::${label} failed kubeconform against ${v} after ${attempt} attempts"
+                  failed=1
+                  break
+                fi
+                delay="${delays[attempt-1]}"
+                echo "::warning::${label} kubeconform schema download failed against ${v} (attempt ${attempt}); retrying in ${delay}s"
+                sleep "${delay}"
+                attempt=$((attempt + 1))
+              done
               echo "::endgroup::"
             done
           }
