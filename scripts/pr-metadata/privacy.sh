@@ -10,7 +10,7 @@ fi
 # As in privacy-sweep.yml, caller rules are regular files from the base commit.
 files="$(mktemp -d "${RUNNER_TEMP}/privacy-base.XXXXXX")"
 args=(--base "$BASE_SHA" --head "$HEAD_SHA" --no-repo-files)
-for name in patterns allow; do
+for name in patterns allow exempt; do
   path=".github/privacy/${name}.txt"
   mode="$(git ls-tree "$BASE_SHA" -- "$path" | cut -d' ' -f1)"
   case "$mode" in
