@@ -1562,6 +1562,88 @@ class PngTest(SweepCase):
         with self.assertRaises(module.CannotSweep):
             module.line_views(big_png, "big.png")
 
+    def test_png_invalid_scanline_filter_falls_back_to_raw_sweep(self):
+        # 1. Codex reproduction: 8x1 RGB stored zlib with filter 0xff.
+        bad_row_1 = self.make_png(8, 1, zlib.compress(b"\xff " + EMAIL.encode() + b"   ", level=0))
+        # 2. Row 1 valid (filter 0), row 2 invalid (filter 5).
+        bad_row_2 = self.make_png(
+            8,
+            2,
+            zlib.compress(b"\x00" + b"A" * 24 + b"\x05 " + EMAIL.encode() + b"   ", level=0),
+        )
+        # 3. 16x2 RGB Adam7 interlaced: passes 1 (7B), 2 (7B), 4 (13B) valid (filter 0); pass 6 (25B) has filter 0xff.
+        ihdr_adam7 = struct.pack(">IIBBBBB", 16, 2, 8, 2, 0, 0, 1)
+        pass1 = b"\x00" + b"A" * 6  # x0=0,dx=8,y0=0,dy=8 -> 2x1 (7B)
+        pass2 = b"\x00" + b"B" * 6  # x0=4,dx=8,y0=0,dy=8 -> 2x1 (7B)
+        pass4 = b"\x00" + b"C" * 12  # x0=2,dx=4,y0=0,dy=4 -> 4x1 (13B)
+        pass6 = b"\xff " + EMAIL.encode() + b"   "  # x0=1,dx=2,y0=0,dy=2 -> 8x1 (25B)
+        pass7 = b"\x00" + b"D" * 48  # x0=0,dx=1,y0=1,dy=2 -> 16x1 (49B)
+        good_adam7 = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", ihdr_adam7)
+            + self.chunk(
+                b"IDAT",
+                zlib.compress(pass1 + pass2 + pass4 + (b"\x00" + pass6[1:]) + pass7, level=0),
+            )
+            + self.chunk(b"IEND", b"")
+        )
+        self.repo.write("good_adam7.png", good_adam7)
+        self.assertEqual(self.repo.sweep("--files", "good_adam7.png")[0], 0)
+        bad_adam7 = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", ihdr_adam7)
+            + self.chunk(
+                b"IDAT",
+                zlib.compress(pass1 + pass2 + pass4 + pass6 + pass7, level=0),
+            )
+            + self.chunk(b"IEND", b"")
+        )
+        # 4. Indexed color (color_type=3) without required PLTE before IDAT.
+        missing_plte = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", struct.pack(">IIBBBBB", 24, 1, 8, 3, 0, 0, 0))
+            + self.chunk(b"IDAT", zlib.compress(b"\x00 " + EMAIL.encode() + b"  ", level=0))
+            + self.chunk(b"IEND", b"")
+        )
+
+        for label, blob in (
+            ("filter_0xff_row1", bad_row_1),
+            ("filter_5_row2", bad_row_2),
+            ("filter_0xff_adam7_pass6", bad_adam7),
+            ("missing_plte", missing_plte),
+        ):
+            self.repo.write("bad_filter.png", blob)
+            self.repo.git("add", "bad_filter.png")
+            for mode, result in (
+                ("--files", self.repo.sweep("--files", "bad_filter.png")),
+                ("--staged", self.repo.sweep("--staged")),
+            ):
+                with self.subTest(label=label, mode=mode):
+                    self.assert_email_finding(result, "bad_filter.png")
+            self.repo.git("reset", "-q")
+        self.repo.git("add", "bad_filter.png")
+        self.repo.commit("bad filter")
+        self.assert_email_finding(self.branch_sweep(), "bad_filter.png")
+
+    def test_png_valid_filters_0_to_4_and_multi_slice_pass(self):
+        # All 5 valid filter types (0..4) across 5 rows with level=0 email bytes in pixels.
+        rows = b"".join(bytes([f]) + b" " + EMAIL.encode() + b"   " for f in range(5))
+        valid_filters = self.make_png(8, 5, zlib.compress(rows, level=0))
+        self.repo.write("filters.png", valid_filters)
+        self.assertEqual(self.repo.sweep("--files", "filters.png")[0], 0)
+
+        # Exceed the 64 KiB decompression slice boundary across 3000 rows of 8x3000 RGB (75,000 bytes).
+        good_row = b"\x04 " + EMAIL.encode() + b"   "
+        big_valid = self.make_png(8, 3000, zlib.compress(good_row * 3000, level=0))
+        self.repo.write("big_valid.png", big_valid)
+        self.assertEqual(self.repo.sweep("--files", "big_valid.png")[0], 0)
+
+        # Invalid filter byte appearing in the second 64 KiB slice (row 2999).
+        bad_last = good_row * 2999 + b"\x05 " + EMAIL.encode() + b"   "
+        big_bad = self.make_png(8, 3000, zlib.compress(bad_last, level=0))
+        self.repo.write("big_bad.png", big_bad)
+        self.assert_email_finding(self.repo.sweep("--files", "big_bad.png"), "big_bad.png")
+
 
 if __name__ == "__main__":
     unittest.main()
