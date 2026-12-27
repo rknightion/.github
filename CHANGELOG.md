@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.69.1](https://github.com/rknightion/.github/compare/v1.69.0...v1.69.1) (2026-12-27)
+
+
+### Bug Fixes
+
+* **container-publish:** exclude pull request events from publish jobs ([#847](https://github.com/rknightion/.github/issues/847)) ([60bd809](https://github.com/rknightion/.github/commit/60bd80902649c284e147cce2473c63669fe784f6))
+
+
+### Documentation
+
+* pin Scorecard README snippet by SHA and list all reusable workflows ([#845](https://github.com/rknightion/.github/issues/845)) ([94b5f23](https://github.com/rknightion/.github/commit/94b5f23494c396f8c4263ebfe8c4b29bcd599341))
+
 ## [1.69.0](https://github.com/rknightion/.github/compare/v1.68.2...v1.69.0) (2026-12-27)
 
 
