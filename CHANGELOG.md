@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.69.2](https://github.com/rknightion/.github/compare/v1.69.1...v1.69.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **privacy-sweep:** skip PNG IDAT pixel chunks while sweeping metadata and trailing bytes ([#854](https://github.com/rknightion/.github/issues/854)) ([d6892f0](https://github.com/rknightion/.github/commit/d6892f0c74e34e99acbca04f16ddd379195a7d75))
+
+
+### Documentation
+
+* **vend:** grant OpenBao permission set access before manifest enrolment ([#851](https://github.com/rknightion/.github/issues/851)) ([6dbd066](https://github.com/rknightion/.github/commit/6dbd066525cc147a6b72f3471fbaf4d92a91feb6))
+
 ## [1.69.1](https://github.com/rknightion/.github/compare/v1.69.0...v1.69.1) (2026-12-27)
 
 
