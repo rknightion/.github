@@ -195,24 +195,27 @@ jobs:
           k8s_slug=$(printf '%s' "${K8S_VERSIONS}" | tr -cs 'A-Za-z0-9._-' '-' | sed 's/^-//;s/-$//' | cut -c1-64 | sed 's/-$//')
           schema_hash=$(printf '%s\0%s\0%s' "${KUBECONFORM_VERSION}" "${K8S_VERSIONS}" "${SCHEMA_LOCATIONS}" | sha256sum | cut -c1-16)
           prefix="kubeconform-${RUNNER_OS}-${RUNNER_ARCH}-"
+          key_prefix="${prefix}${kc_ver:-0}-${k8s_slug:-default}-${schema_hash}"
           {
             echo "dir=${cache_dir}"
-            echo "key=${prefix}${kc_ver:-0}-${k8s_slug:-default}-${schema_hash}"
+            echo "key-prefix=${key_prefix}"
             echo "restore-keys<<END_KEYS"
+            echo "${key_prefix}-"
             echo "${prefix}${kc_ver:-0}-${k8s_slug:-default}-"
             echo "${prefix}${kc_ver:-0}-"
             echo "${prefix}"
             echo "END_KEYS"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Cache Kubernetes schemas
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore Kubernetes schemas
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.schema-cache-key.outputs.dir }}
-          key: ${{ steps.schema-cache-key.outputs.key }}
+          key: ${{ steps.schema-cache-key.outputs.key-prefix }}-
           restore-keys: ${{ steps.schema-cache-key.outputs.restore-keys }}
 
       - name: Helm template + kubeconform validate
+        id: validate
         env:
           CHART: ${{ inputs.chart-path }}
           RELEASE: ${{ inputs.release-name }}
@@ -232,6 +235,11 @@ jobs:
             trap 'rm -rf "${cache_dir}"' EXIT
           fi
           mkdir -p "${cache_dir}"
+
+          cache_fingerprint() {
+            find "${cache_dir}" -type f -printf '%P\t%s\n' 2>/dev/null | LC_ALL=C sort | sha256sum | cut -c1-16
+          }
+          cache_before="$(cache_fingerprint)"
 
           kc_args=(-strict -summary -cache "${cache_dir}")
           [ "${IGNORE_MISSING}" = "true" ] && kc_args+=(-ignore-missing-schemas)
@@ -330,4 +338,23 @@ jobs:
             fi
           fi
 
+          cache_after="$(cache_fingerprint)"
+          if [ -n "${GITHUB_OUTPUT:-}" ]; then
+            if [ "${cache_after}" != "${cache_before}" ] && [ -n "$(find "${cache_dir}" -type f -print -quit 2>/dev/null)" ]; then
+              {
+                echo "cache-changed=true"
+                echo "cache-hash=${cache_after}"
+              } >> "${GITHUB_OUTPUT}"
+            else
+              echo "cache-changed=false" >> "${GITHUB_OUTPUT}"
+            fi
+          fi
+
           exit "${failed}"
+
+      - name: Save Kubernetes schemas
+        if: always() && steps.validate.outputs.cache-changed == 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.schema-cache-key.outputs.dir }}
+          key: ${{ steps.schema-cache-key.outputs.key-prefix }}-${{ steps.validate.outputs.cache-hash }}

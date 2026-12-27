@@ -86,7 +86,7 @@ if [ -z "$cache_dir" ] || [ ! -d "$cache_dir" ]; then
   exit 2
 fi
 
-schema_file="$cache_dir/servicemonitor_v1.json"
+schema_file="$cache_dir/${EXTRA_SCHEMA:-servicemonitor_v1.json}"
 if [ -f "$schema_file" ]; then
   echo "Summary: 1 resource found parsing stdin - Valid: 1, Invalid: 0, Errors: 0, Skipped: 0"
   exit 0
@@ -125,31 +125,54 @@ class HelmValidateCacheContractTests(unittest.TestCase):
         )
 
         setup_go_match = re.search(
-            r"uses:\s+(actions/cache@[0-9a-f]{40})\b",
+            r"uses:\s+actions/cache@([0-9a-f]{40})\b",
             SETUP_GO_PATH.read_text(encoding="utf-8"),
         )
         assert setup_go_match is not None
-        expected_cache_uses = setup_go_match[1]
+        expected_cache_sha = setup_go_match[1]
 
-        cache_uses = re.findall(r"^\s+uses:\s+(actions/cache@\S+)", text, re.MULTILINE)
-        self.assertEqual(cache_uses, [expected_cache_uses])
+        cache_uses = re.findall(
+            r"^\s+uses:\s+(actions/cache(?:/(?:restore|save))?@\S+)", text, re.MULTILINE
+        )
+        self.assertEqual(
+            cache_uses,
+            [
+                f"actions/cache/restore@{expected_cache_sha}",
+                f"actions/cache/save@{expected_cache_sha}",
+            ],
+        )
 
-        cache_block = step_block("Cache Kubernetes schemas")
-        self.assertIn(f"        uses: {expected_cache_uses}", cache_block)
-        self.assertIn("          path: ${{ steps.schema-cache-key.outputs.dir }}\n", cache_block)
-        self.assertIn("          key: ${{ steps.schema-cache-key.outputs.key }}\n", cache_block)
+        restore_block = step_block("Restore Kubernetes schemas")
+        self.assertIn(f"        uses: actions/cache/restore@{expected_cache_sha}", restore_block)
+        self.assertIn("          path: ${{ steps.schema-cache-key.outputs.dir }}\n", restore_block)
+        self.assertIn(
+            "          key: ${{ steps.schema-cache-key.outputs.key-prefix }}-\n", restore_block
+        )
         self.assertIn(
             "          restore-keys: ${{ steps.schema-cache-key.outputs.restore-keys }}\n",
-            cache_block,
+            restore_block,
         )
 
         validate_block = step_block(VALIDATE_STEP_NAME)
+        self.assertIn("        id: validate\n", validate_block)
         self.assertIn(
             "          KUBECONFORM_CACHE_DIR: ${{ steps.schema-cache-key.outputs.dir }}\n",
             validate_block,
         )
         self.assertIn("mkdir -p", validate_block)
         self.assertIn("-cache", validate_block)
+
+        save_block = step_block("Save Kubernetes schemas")
+        self.assertIn(
+            "        if: always() && steps.validate.outputs.cache-changed == 'true'\n",
+            save_block,
+        )
+        self.assertIn(f"        uses: actions/cache/save@{expected_cache_sha}", save_block)
+        self.assertIn("          path: ${{ steps.schema-cache-key.outputs.dir }}\n", save_block)
+        self.assertIn(
+            "          key: ${{ steps.schema-cache-key.outputs.key-prefix }}-${{ steps.validate.outputs.cache-hash }}\n",
+            save_block,
+        )
 
 
 class HelmValidateCacheKeyTests(unittest.TestCase):
@@ -188,19 +211,20 @@ class HelmValidateCacheKeyTests(unittest.TestCase):
         result, base = self.run_key_step()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(base["dir"].endswith("/kubeconform-cache"))
-        self.assertTrue(base["key"].startswith("kubeconform-Linux-X64-0.8.0-1.29.0-"))
+        self.assertTrue(base["key-prefix"].startswith("kubeconform-Linux-X64-0.8.0-1.29.0-"))
 
         restore_lines = base["restore-keys"].splitlines()
         self.assertEqual(
             restore_lines,
             [
+                f"{base['key-prefix']}-",
                 "kubeconform-Linux-X64-0.8.0-1.29.0-",
                 "kubeconform-Linux-X64-0.8.0-",
                 "kubeconform-Linux-X64-",
             ],
         )
         for prefix in restore_lines:
-            self.assertTrue(base["key"].startswith(prefix), prefix)
+            self.assertTrue(f"{base['key-prefix']}-deadbeef".startswith(prefix), prefix)
 
     def test_distinct_versions_and_schema_locations_do_not_collide(self):
         _, base = self.run_key_step()
@@ -214,7 +238,12 @@ class HelmValidateCacheKeyTests(unittest.TestCase):
         )
         _, other_kc = self.run_key_step(KUBECONFORM_VERSION="0.9.0")
 
-        keys = [base["key"], other_k8s["key"], other_loc["key"], other_kc["key"]]
+        keys = [
+            base["key-prefix"],
+            other_k8s["key-prefix"],
+            other_loc["key-prefix"],
+            other_kc["key-prefix"],
+        ]
         self.assertEqual(len(set(keys)), 4, keys)
         for key in keys:
             self.assertNotRegex(key, r"[\s,]")
@@ -226,7 +255,8 @@ class HelmValidateCachePersistenceTests(unittest.TestCase):
         *,
         cache_dir: Path,
         upstream_503: bool,
-    ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+        extra_schema: str = "servicemonitor_v1.json",
+    ) -> tuple[subprocess.CompletedProcess[str], list[str], dict[str, str]]:
         script = step_script(VALIDATE_STEP_NAME)
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -241,11 +271,15 @@ class HelmValidateCachePersistenceTests(unittest.TestCase):
 
             calls = root / "calls"
             calls.touch()
+            output_file = root / "github_output"
+            output_file.touch()
             env = {
                 **os.environ,
                 "PATH": str(fake) + os.pathsep + os.environ["PATH"],
                 "CALLS": str(calls),
+                "GITHUB_OUTPUT": str(output_file),
                 "UPSTREAM_503": "true" if upstream_503 else "false",
+                "EXTRA_SCHEMA": extra_schema,
                 "CHART": "charts/demo",
                 "RELEASE": "demo",
                 "K8S_VERSIONS": "1.29.0",
@@ -263,17 +297,22 @@ class HelmValidateCachePersistenceTests(unittest.TestCase):
                 timeout=20,
                 check=False,
             )
-            return result, calls.read_text(encoding="utf-8").splitlines()
+            outputs = parse_github_output(output_file.read_text(encoding="utf-8"))
+            return result, calls.read_text(encoding="utf-8").splitlines(), outputs
 
-    def test_persistent_cache_dir_is_created_and_survives_for_503_outage_run(self):
+    def test_persistent_cache_dir_is_created_grows_and_survives_503(self):
         with tempfile.TemporaryDirectory() as directory:
             cache_dir = Path(directory) / "nested" / "kubeconform-cache"
             self.assertFalse(cache_dir.exists())
 
-            first, first_calls = self.run_validate_step(cache_dir=cache_dir, upstream_503=False)
+            first, first_calls, first_out = self.run_validate_step(
+                cache_dir=cache_dir, upstream_503=False
+            )
             self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
             self.assertTrue(cache_dir.is_dir())
             self.assertTrue((cache_dir / "servicemonitor_v1.json").is_file())
+            self.assertEqual(first_out["cache-changed"], "true")
+            first_hash = first_out["cache-hash"]
             self.assertTrue(
                 any(
                     f"-cache {cache_dir}" in line
@@ -282,13 +321,26 @@ class HelmValidateCachePersistenceTests(unittest.TestCase):
                 )
             )
 
-            # Second run with cached schema passes immediately even when upstream returns 503.
-            second, second_calls = self.run_validate_step(cache_dir=cache_dir, upstream_503=True)
+            # Second run with cached schema passes on 503 and skips redundant cache save.
+            second, second_calls, second_out = self.run_validate_step(
+                cache_dir=cache_dir, upstream_503=True
+            )
             self.assertEqual(second.returncode, 0, second.stdout + second.stderr)
+            self.assertEqual(second_out["cache-changed"], "false")
             self.assertEqual(
                 len([line for line in second_calls if line.startswith("kubeconform ")]), 1
             )
             self.assertEqual([line for line in second_calls if line.startswith("sleep ")], [])
+
+            # Adding a new resource kind grows the cache and emits a new save key hash.
+            third, _, third_out = self.run_validate_step(
+                cache_dir=cache_dir,
+                upstream_503=False,
+                extra_schema="networkpolicy_v1.json",
+            )
+            self.assertEqual(third.returncode, 0, third.stdout + third.stderr)
+            self.assertEqual(third_out["cache-changed"], "true")
+            self.assertNotEqual(third_out["cache-hash"], first_hash)
 
 
 if __name__ == "__main__":
