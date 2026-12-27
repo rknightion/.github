@@ -237,7 +237,7 @@ jobs:
       - name: Lease the tracing token
         if: inputs.otel-tracing && inputs.otel-bao-role != ''
         continue-on-error: true
-        uses: rknightion/.github/.github/actions/bao-grafana@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
+        uses: rknightion/.github/.github/actions/bao-grafana@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
         with:
           role: ${{ inputs.otel-bao-role }}
           grafana-role: ${{ inputs.otel-grafana-role }}
@@ -507,7 +507,7 @@ jobs:
       - name: Revoke the tracing token
         if: always() && inputs.otel-tracing && inputs.otel-bao-role != ''
         continue-on-error: true
-        uses: rknightion/.github/.github/actions/bao-revoke@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
+        uses: rknightion/.github/.github/actions/bao-revoke@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
         with:
           token-file: ${{ runner.temp }}/bao-grafana-token
 

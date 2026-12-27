@@ -285,7 +285,7 @@ jobs:
       - name: Compute the next release-candidate tag
         id: rc
         if: steps.decide.outputs.should_release == 'true'
-        uses: rknightion/.github/.github/actions/next-rc-tag@cff40208a9ed509eeb4c02535f7557d5cfbc03c2 # v1.69.5
+        uses: rknightion/.github/.github/actions/next-rc-tag@c878e450337539cd441bb26e35424fbbed28108d # v1.69.7
         with:
           version: ${{ steps.decide.outputs.version }}
           tags: ${{ steps.decide.outputs.tags }}
