@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1155,6 +1156,219 @@ class ExemptTest(SweepCase):
                     self.assertIn("not a regular file", actual[1])
         finally:
             self.scratch, self.repo = orig_scratch, orig_repo
+
+
+class PngTest(SweepCase):
+    """PNG chunk parsing: skip valid IDAT payloads, sweep text chunks and trailing bytes."""
+
+    PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+
+    @staticmethod
+    def chunk(chunk_type, data):
+        crc = zlib.crc32(chunk_type + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+    @classmethod
+    def make_png(cls, width, height, idat_payload, extra_chunks=(), trailing=b""):
+        ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+        parts = [cls.PNG_MAGIC, cls.chunk(b"IHDR", ihdr)]
+        parts.extend(cls.chunk(ctype, cdata) for ctype, cdata in extra_chunks)
+        parts.append(cls.chunk(b"IDAT", idat_payload))
+        parts.append(cls.chunk(b"IEND", b""))
+        if trailing:
+            parts.append(trailing)
+        return b"".join(parts)
+
+    @classmethod
+    def decode_idat(cls, png_bytes):
+        offset = len(cls.PNG_MAGIC)
+        idat = bytearray()
+        while offset < len(png_bytes):
+            length = struct.unpack_from(">I", png_bytes, offset)[0]
+            ctype = png_bytes[offset + 4 : offset + 8]
+            cdata = png_bytes[offset + 8 : offset + 8 + length]
+            if ctype == b"IDAT":
+                idat.extend(cdata)
+            offset += 12 + length
+            if ctype == b"IEND":
+                break
+        return zlib.decompress(bytes(idat))
+
+    def assert_email_finding(self, result, path):
+        code, out, err = result
+        self.assertEqual(code, 1, out + err)
+        self.assertTrue(
+            any(
+                line.startswith(F + path + ":") and line.endswith(": email")
+                for line in out.splitlines()
+            ),
+            out,
+        )
+        self.assertNotIn(EMAIL, out + err)
+
+    def test_png_identical_pixels_with_email_bytes_in_idat_passes(self):
+        # 8 RGB pixels = 24 bytes per scanline; filter byte 0 + spaces around the email bytes.
+        scanline = b"\x00 " + EMAIL.encode() + b"   "
+        self.assertEqual(len(scanline), 1 + 8 * 3)
+        raw_pixels = scanline * 10
+        stored_png = self.make_png(8, 10, zlib.compress(raw_pixels, level=0))
+        compressed_png = self.make_png(8, 10, zlib.compress(raw_pixels, level=9))
+
+        # Both PNGs decode to identical pixel scanlines, while only one embeds the email bytes in IDAT.
+        self.assertEqual(self.decode_idat(stored_png), raw_pixels)
+        self.assertEqual(self.decode_idat(compressed_png), raw_pixels)
+        self.assertIn(EMAIL.encode(), stored_png)
+        self.assertNotIn(EMAIL.encode(), compressed_png)
+
+        for name, blob in (("compressed.png", compressed_png), ("stored.png", stored_png)):
+            self.repo.write(name, blob)
+            self.repo.git("add", name)
+            for mode, result in (
+                ("--files", self.repo.sweep("--files", name)),
+                ("--staged", self.repo.sweep("--staged")),
+            ):
+                with self.subTest(name=name, mode=mode):
+                    self.assertEqual(result[0], 0, result)
+            self.repo.git("reset", "-q")
+        self.repo.git("add", "compressed.png", "stored.png")
+        self.repo.commit("add identical-pixel pngs")
+        code, out, err = self.branch_sweep()
+        self.assertEqual(code, 0, out + err)
+
+    def test_png_text_chunk_is_swept(self):
+        raw_pixels = b"\x00\x01\x02\x03"
+        png = self.make_png(
+            1,
+            1,
+            zlib.compress(raw_pixels, level=9),
+            extra_chunks=[(b"tEXt", b"Author\x00contact " + EMAIL.encode())],
+        )
+        self.repo.write("meta.png", png)
+        self.repo.commit("text chunk")
+        for result in (self.repo.sweep("--files", "meta.png"), self.branch_sweep()):
+            self.assert_email_finding(result, "meta.png")
+
+    def test_png_ztxt_chunk_is_inflated_and_swept(self):
+        raw_pixels = b"\x00\x01\x02\x03"
+        ztxt_body = b"Comment\x00\x00" + zlib.compress(b"contact " + EMAIL.encode())
+        ztxt_kw = EMAIL.encode() + b"\x00\x00" + zlib.compress(b"clean")
+        for label, payload in (("text", ztxt_body), ("keyword", ztxt_kw)):
+            png = self.make_png(
+                1,
+                1,
+                zlib.compress(raw_pixels, level=9),
+                extra_chunks=[(b"zTXt", payload)],
+            )
+            self.repo.write("z.png", png)
+            self.repo.git("add", "z.png")
+            for mode, result in (
+                ("--files", self.repo.sweep("--files", "z.png")),
+                ("--staged", self.repo.sweep("--staged")),
+            ):
+                with self.subTest(label=label, mode=mode):
+                    self.assert_email_finding(result, "z.png")
+        self.repo.commit("ztxt")
+        self.assert_email_finding(self.branch_sweep(), "z.png")
+
+    def test_png_itxt_chunk_is_swept(self):
+        raw_pixels = b"\x00\x01\x02\x03"
+        uncompressed = b"Comment\x00\x00\x00en\x00Note\x00contact " + EMAIL.encode()
+        compressed = b"Comment\x00\x01\x00en\x00Note\x00" + zlib.compress(
+            b"contact " + EMAIL.encode()
+        )
+        translated = b"Comment\x00\x01\x00en\x00" + EMAIL.encode() + b"\x00" + zlib.compress(b"ok")
+        for label, payload in (
+            ("uncompressed", uncompressed),
+            ("compressed", compressed),
+            ("translated_keyword", translated),
+        ):
+            png = self.make_png(
+                1,
+                1,
+                zlib.compress(raw_pixels, level=9),
+                extra_chunks=[(b"iTXt", payload)],
+            )
+            self.repo.write("i.png", png)
+            self.repo.git("add", "i.png")
+            for mode, result in (
+                ("--files", self.repo.sweep("--files", "i.png")),
+                ("--staged", self.repo.sweep("--staged")),
+            ):
+                with self.subTest(label=label, mode=mode):
+                    self.assert_email_finding(result, "i.png")
+
+    def test_png_other_chunks_and_trailing_bytes_after_iend_are_swept(self):
+        raw_pixels = b"\x00\x01\x02\x03"
+        exif_png = self.make_png(
+            1,
+            1,
+            zlib.compress(raw_pixels, level=9),
+            extra_chunks=[(b"eXIf", b"Exif\x00\x00owner " + EMAIL.encode())],
+        )
+        self.repo.write("exif.png", exif_png)
+        self.assert_email_finding(self.repo.sweep("--files", "exif.png"), "exif.png")
+
+        for label, tail in (
+            ("plain trailing", b"\ncontact " + EMAIL.encode() + b"\n"),
+            ("forged IDAT after IEND", self.chunk(b"IDAT", b" " + EMAIL.encode() + b" ")),
+        ):
+            trailing_png = self.make_png(1, 1, zlib.compress(raw_pixels, level=9), trailing=tail)
+            self.repo.write("tail.png", trailing_png)
+            self.repo.git("add", "tail.png")
+            for mode, result in (
+                ("--files", self.repo.sweep("--files", "tail.png")),
+                ("--staged", self.repo.sweep("--staged")),
+            ):
+                with self.subTest(label=label, mode=mode):
+                    self.assert_email_finding(result, "tail.png")
+        self.repo.commit("trailing")
+        self.assert_email_finding(self.branch_sweep(), "tail.png")
+
+    def test_malformed_png_falls_back_to_raw_byte_sweep(self):
+        scanline = b"\x00 " + EMAIL.encode() + b"   "
+        valid = self.make_png(8, 1, zlib.compress(scanline, level=0))
+
+        # 1. Corrupt CRC32 on IDAT.
+        bad_crc = bytearray(valid)
+        bad_crc[-13] ^= 0xFF
+
+        # 2. Truncated PNG missing IEND.
+        missing_iend = valid[:-12]
+
+        # 3. First chunk is not IHDR.
+        ihdr = struct.pack(">IIBBBBB", 8, 1, 8, 2, 0, 0, 0)
+        not_ihdr_first = (
+            self.PNG_MAGIC
+            + self.chunk(b"tEXt", b"a\x00b")
+            + self.chunk(b"IHDR", ihdr)
+            + self.chunk(b"IDAT", zlib.compress(scanline, level=0))
+            + self.chunk(b"IEND", b"")
+        )
+
+        # 4. Non-consecutive IDAT chunks.
+        non_consec_idat = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", ihdr)
+            + self.chunk(b"IDAT", zlib.compress(scanline, level=0))
+            + self.chunk(b"tEXt", b"a\x00b")
+            + self.chunk(b"IDAT", zlib.compress(b"\x00\x01\x02\x03", level=9))
+            + self.chunk(b"IEND", b"")
+        )
+
+        for label, blob in (
+            ("bad_crc", bytes(bad_crc)),
+            ("missing_iend", missing_iend),
+            ("not_ihdr_first", not_ihdr_first),
+            ("non_consecutive_idat", non_consec_idat),
+        ):
+            self.repo.write("bad.png", blob)
+            self.repo.git("add", "bad.png")
+            for mode, result in (
+                ("--files", self.repo.sweep("--files", "bad.png")),
+                ("--staged", self.repo.sweep("--staged")),
+            ):
+                with self.subTest(label=label, mode=mode):
+                    self.assert_email_finding(result, "bad.png")
 
 
 if __name__ == "__main__":
