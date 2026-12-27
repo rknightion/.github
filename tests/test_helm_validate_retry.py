@@ -144,7 +144,7 @@ class HelmValidateRetryTests(unittest.TestCase):
                 K8S_VERSIONS=k8s_versions,
                 PERMUTATIONS="",
                 VALUES_GLOB="",
-                SCHEMA_LOCATIONS="default https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
+                SCHEMA_LOCATIONS="default https://schemas.example.test/crds/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json",
                 IGNORE_MISSING="false",
             )
             result = subprocess.run(
