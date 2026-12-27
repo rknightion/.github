@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.68.2](https://github.com/rknightion/.github/compare/v1.68.1...v1.68.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* **codeql:** resolve extension rule metadata and fail on missing SARIF ([#840](https://github.com/rknightion/.github/issues/840)) ([147a713](https://github.com/rknightion/.github/commit/147a713e7bc60f64d57e3ebf48491667417f040e))
+* **pr-metadata:** load privacy exempt.txt from base commit ([#829](https://github.com/rknightion/.github/issues/829)) ([833a53c](https://github.com/rknightion/.github/commit/833a53c33ef5d71b2b303d76d04d580a6c624cfa))
+
+
+### Build & CI
+
+* **container-publish:** recheck branch tag freshness before writing moving tags ([#836](https://github.com/rknightion/.github/issues/836)) ([a689bf7](https://github.com/rknightion/.github/commit/a689bf7454eb5fa9c9c7501682042f8c08c21e92))
+* **helm-validate:** retry transient kubeconform schema downloads with cache ([#834](https://github.com/rknightion/.github/issues/834)) ([dc3c8c4](https://github.com/rknightion/.github/commit/dc3c8c4e64a5b75fe66b5ad3d24d114b8ab24f0f))
+
 ## [1.68.1](https://github.com/rknightion/.github/compare/v1.68.0...v1.68.1) (2026-12-26)
 
 
