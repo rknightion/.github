@@ -1468,6 +1468,100 @@ class PngTest(SweepCase):
         self.repo.write("trunc.png", truncated)
         self.assert_email_finding(self.repo.sweep("--files", "trunc.png"), "trunc.png")
 
+    def test_png_invalid_or_trailing_idat_stream_falls_back_to_raw_sweep(self):
+        ihdr_1x1 = struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)
+        valid_zlib = zlib.compress(b"\x00\x01\x02\x03", level=9)
+        tail = b" contact " + EMAIL.encode() + b" "
+
+        # 1. Plaintext inside CRC-correct IDAT (not a zlib stream).
+        plaintext_idat = self.make_png(1, 1, tail)
+        # 2. Valid zlib stream followed by plaintext in the same IDAT chunk (unused_data).
+        trailing_same_idat = self.make_png(1, 1, valid_zlib + tail)
+        # 3. Valid zlib stream in first IDAT chunk, plaintext in second IDAT chunk after EOF.
+        trailing_next_idat = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", ihdr_1x1)
+            + self.chunk(b"IDAT", valid_zlib)
+            + self.chunk(b"IDAT", tail)
+            + self.chunk(b"IEND", b"")
+        )
+        # 4. Truncated zlib stream (never reaches EOF) followed by plaintext.
+        truncated_zlib = self.make_png(1, 1, valid_zlib[:-4] + tail)
+        # 5. Valid level-0 zlib stream whose length disagrees with 1x1 IHDR (4 bytes expected).
+        wrong_len_idat = self.make_png(1, 1, zlib.compress(tail, level=0))
+
+        for label, blob in (
+            ("plaintext_idat", plaintext_idat),
+            ("trailing_same_idat", trailing_same_idat),
+            ("trailing_next_idat", trailing_next_idat),
+            ("truncated_zlib", truncated_zlib),
+            ("wrong_len_idat", wrong_len_idat),
+        ):
+            self.repo.write("bad_idat.png", blob)
+            self.repo.git("add", "bad_idat.png")
+            for mode, result in (
+                ("--files", self.repo.sweep("--files", "bad_idat.png")),
+                ("--staged", self.repo.sweep("--staged")),
+            ):
+                with self.subTest(label=label, mode=mode):
+                    self.assert_email_finding(result, "bad_idat.png")
+            self.repo.git("reset", "-q")
+        self.repo.git("add", "bad_idat.png")
+        self.repo.commit("bad idat")
+        self.assert_email_finding(self.branch_sweep(), "bad_idat.png")
+
+    def test_png_multi_idat_and_adam7_interlaced_pass(self):
+        # Multi-IDAT split mid-stream across 3 chunks using level=0 (email bytes inside IDAT).
+        scanline = b"\x00 " + EMAIL.encode() + b"   "
+        ihdr = struct.pack(">IIBBBBB", 8, 4, 8, 2, 0, 0, 0)
+        idat_bytes = zlib.compress(scanline * 4, level=0)
+        cut1, cut2 = len(idat_bytes) // 3, (2 * len(idat_bytes)) // 3
+        multi_idat = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", ihdr)
+            + self.chunk(b"IDAT", idat_bytes[:cut1])
+            + self.chunk(b"IDAT", idat_bytes[cut1:cut2])
+            + self.chunk(b"IDAT", idat_bytes[cut2:])
+            + self.chunk(b"IEND", b"")
+        )
+        self.repo.write("multi.png", multi_idat)
+        self.assertEqual(self.repo.sweep("--files", "multi.png")[0], 0)
+
+        # Valid 2x2 RGB Adam7 interlaced PNG: passes 1 (1x1 -> 4B), 4 (1x1 -> 4B), 6 (2x1 -> 7B) = 15B.
+        ihdr_adam7 = struct.pack(">IIBBBBB", 2, 2, 8, 2, 0, 0, 1)
+        adam7_pixels = b"\x00\x01\x02\x03" + b"\x00\x04\x05\x06" + b"\x00\x07\x08\x09\x0a\x0b\x0c"
+        adam7_png = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", ihdr_adam7)
+            + self.chunk(b"IDAT", zlib.compress(adam7_pixels, level=9))
+            + self.chunk(b"IEND", b"")
+        )
+        self.repo.write("adam7.png", adam7_png)
+        self.assertEqual(self.repo.sweep("--files", "adam7.png")[0], 0)
+
+    def test_png_idat_over_cap_cannot_sweep(self):
+        module = load_sweep("sweep_idat_cap")
+        self.enterContext(mock.patch.object(module, "PNG_IDAT_CAP", 100))
+        # 5x5 RGBA (color_type=6): 5 * (1 + 5*4) = 105 bytes; 4x5 RGBA: 5 * (1 + 4*4) = 85 bytes.
+        fits_ihdr = struct.pack(">IIBBBBB", 4, 5, 8, 6, 0, 0, 0)
+        fits_png = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", fits_ihdr)
+            + self.chunk(b"IDAT", zlib.compress(b"\x00" * 85, level=9))
+            + self.chunk(b"IEND", b"")
+        )
+        module.png_views(fits_png, "fits.png")
+
+        big_ihdr = struct.pack(">IIBBBBB", 5, 5, 8, 6, 0, 0, 0)
+        big_png = (
+            self.PNG_MAGIC
+            + self.chunk(b"IHDR", big_ihdr)
+            + self.chunk(b"IDAT", zlib.compress(b"\x00" * 105, level=9))
+            + self.chunk(b"IEND", b"")
+        )
+        with self.assertRaises(module.CannotSweep):
+            module.line_views(big_png, "big.png")
+
 
 if __name__ == "__main__":
     unittest.main()

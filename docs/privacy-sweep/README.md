@@ -86,11 +86,13 @@ line numbers. In a diff sweep a gzip file that gains any line is swept whole. It
 1000 members), exits 2. Gzip inside gzip is not opened, and a change that only deletes rows adds nothing to sweep, so gzip
 uncovered by one is not seen.
 
-Content that starts with the PNG signature is parsed strictly by chunk: valid `IDAT` image payloads are skipped,
-while `tEXt`, `zTXt` (inflated with a 64 MiB cap), `iTXt` (inflated when compressed), all other chunks and any trailing bytes after `IEND`
-are swept. Malformed PNGs fail closed by falling back to raw byte sweeping (retaining any compressed text already
-inflated from valid chunks); unreadable or over-cap compressed PNG text exits 2. In a diff sweep a PNG file that gains
-any line is swept whole.
+Content that starts with the PNG signature is parsed strictly by chunk: valid `IDAT` zlib image streams
+matching `IHDR` dimensions are validated incrementally (up to 256 MiB) and skipped, while `tEXt`, `zTXt`
+(inflated with a 64 MiB cap), `iTXt` (inflated when compressed), all other chunks and any trailing bytes after `IEND`
+are swept. Malformed PNGs (including invalid, truncated, or over-length `IDAT` streams and trailing bytes inside
+`IDAT` after zlib EOF) fail closed by falling back to raw byte sweeping (retaining any compressed text already
+inflated from valid chunks); unreadable or over-cap compressed PNG text or oversized `IDAT` pixel streams exit 2.
+In a diff sweep a PNG file that gains any line is swept whole.
 
 The default patterns cover credential shapes (GitHub, GitLab, AWS, Google, Slack, Stripe, npm, PyPI,
 Tailscale and model provider tokens, JSON web tokens, PEM private key headers, passwords in URLs) and

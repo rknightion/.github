@@ -73,11 +73,13 @@ Content starting with the gzip magic is decompressed (all members, at most 256 M
 decompressed line numbers; in a diff sweep a gzip blob that gains any line is swept whole. Gzip that cannot be
 read, or is over a cap (bytes, lines or members), exits 2. Its header fields are swept with line 1.
 
-Content starting with the PNG magic is parsed strictly by chunk: valid IDAT payloads are skipped,
-while tEXt, zTXt (inflated with a 64 MiB cap), iTXt (inflated when compressed), all other chunks
-and any trailing bytes after IEND are swept. Malformed PNGs fail closed by sweeping the raw bytes
-(plus any compressed text already inflated from valid chunks); unreadable or over-cap compressed PNG
-text exits 2. In a diff sweep a PNG blob that gains any line is swept whole.
+Content starting with the PNG magic is parsed strictly by chunk: valid IDAT zlib image streams
+matching IHDR dimensions are validated incrementally (up to 256 MiB) and skipped, while tEXt, zTXt
+(inflated with a 64 MiB cap), iTXt (inflated when compressed), all other chunks and any trailing
+bytes after IEND are swept. Malformed PNGs (including invalid, truncated, or over-length IDAT streams
+and trailing bytes inside IDAT after zlib EOF) fail closed by sweeping the raw bytes (plus any
+compressed text already inflated from valid chunks); unreadable or over-cap compressed PNG text or
+oversized IDAT pixel streams exit 2. In a diff sweep a PNG blob that gains any line is swept whole.
 
 Exit 0 clean, 1 findings, 2 cannot sweep (the reason is printed; nothing counts as clean).
 Python 3.12 or newer, standard library only.
@@ -164,6 +166,11 @@ GZIP_MEMBERS = 1000
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 PNG_TEXT_CAP = 64 * 1024 * 1024  # decompressed bytes across zTXt and iTXt chunks
 PNG_TEXT_LINES = 1_000_000  # decompressed lines across zTXt and iTXt chunks
+PNG_IDAT_CAP = 256 * 1024 * 1024  # decompressed pixel bytes across IDAT chunks
+_PNG_SLICE = 64 * 1024
+_PNG_CHANNELS = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}
+_PNG_DEPTHS = {0: (1, 2, 4, 8, 16), 2: (8, 16), 3: (1, 2, 4, 8), 4: (8, 16), 6: (8, 16)}
+_ADAM7 = ((0, 8, 0, 8), (4, 8, 0, 8), (0, 4, 4, 8), (2, 4, 0, 4), (0, 2, 2, 4), (1, 2, 0, 2), (0, 1, 1, 2))
 
 
 def gzip_fields(data, label):
@@ -266,11 +273,53 @@ def _png_chunk_type_valid(chunk_type):
     return len(chunk_type) == 4 and all((65 <= b <= 90) or (97 <= b <= 122) for b in chunk_type)
 
 
-def _png_ihdr_valid(chunk_data):
+def _png_ihdr_expected_bytes(chunk_data):
+    """Validate IHDR and return expected decompressed IDAT byte count, or None if invalid."""
     if len(chunk_data) != 13:
-        return False
-    width, height, _depth, _color, comp, filt, interlace = struct.unpack(">IIBBBBB", chunk_data)
-    return 0 < width <= 0x7FFFFFFF and 0 < height <= 0x7FFFFFFF and comp == 0 and filt == 0 and interlace in (0, 1)
+        return None
+    width, height, depth, color, comp, filt, interlace = struct.unpack(">IIBBBBB", chunk_data)
+    if not (0 < width <= 0x7FFFFFFF and 0 < height <= 0x7FFFFFFF):
+        return None
+    if comp != 0 or filt != 0 or interlace not in (0, 1):
+        return None
+    if color not in _PNG_DEPTHS or depth not in _PNG_DEPTHS[color]:
+        return None
+    bpp = _PNG_CHANNELS[color] * depth
+    if interlace == 0:
+        return height * (1 + (width * bpp + 7) // 8)
+    total = 0
+    for x0, dx, y0, dy in _ADAM7:
+        if width > x0 and height > y0:
+            pw = (width - x0 + dx - 1) // dx
+            ph = (height - y0 + dy - 1) // dy
+            total += ph * (1 + (pw * bpp + 7) // 8)
+    return total
+
+
+def _feed_png_idat(chunk_data, decompressor, idat_size, expected_bytes, label):
+    """Stream-validate one IDAT chunk payload. Return (new_idat_size, ok)."""
+    if decompressor.eof:
+        return idat_size, not chunk_data
+    pending = chunk_data
+    while pending:
+        if decompressor.eof:
+            return idat_size, False
+        try:
+            out = decompressor.decompress(pending, _PNG_SLICE)
+        except zlib.error:
+            return idat_size, False
+        idat_size += len(out)
+        if idat_size > PNG_IDAT_CAP:
+            raise CannotSweep(f"{label} compressed PNG image data exceeds {PNG_IDAT_CAP} bytes")
+        if idat_size > expected_bytes:
+            return idat_size, False
+        if decompressor.eof:
+            if decompressor.unused_data:
+                return idat_size, False
+            pending = b""
+        else:
+            pending = decompressor.unconsumed_tail
+    return idat_size, True
 
 
 def _chunk_bytes_views(payload):
@@ -278,16 +327,20 @@ def _chunk_bytes_views(payload):
 
 
 def png_views(data, label):
-    """Parse PNG chunks strictly, skipping valid IDAT payloads and sweeping text chunks and trailing bytes.
+    """Parse PNG chunks strictly, skipping validated IDAT streams and sweeping text chunks and trailing bytes.
 
-    Malformed PNGs fail closed by falling back to raw byte sweeping, retaining any compressed text
-    already inflated from valid zTXt/iTXt chunks before the fault.
+    Malformed PNGs (including invalid, truncated, or over-length IDAT zlib streams and bytes after
+    zlib EOF inside IDAT) fail closed by falling back to raw byte sweeping, retaining any compressed
+    text already inflated from valid zTXt/iTXt chunks before the fault.
     """
     if not data.startswith(PNG_MAGIC):
         return text_views(data, label)
     offset = len(PNG_MAGIC)
     n = len(data)
-    saw_ihdr, saw_iend, idat_state = False, False, 0
+    saw_ihdr, saw_iend, saw_idat, idat_state = False, False, False, 0
+    expected_idat_bytes = 0
+    idat_decompressor = zlib.decompressobj()
+    idat_size = 0
     swept_segments, inflated_segments = [], []
     total_size, total_lines = 0, 0
     malformed = False
@@ -309,7 +362,8 @@ def png_views(data, label):
         offset += 12 + length
 
         if not saw_ihdr:
-            if chunk_type != b"IHDR" or not _png_ihdr_valid(chunk_data):
+            expected_idat_bytes = _png_ihdr_expected_bytes(chunk_data) if chunk_type == b"IHDR" else None
+            if expected_idat_bytes is None:
                 malformed = True
                 break
             saw_ihdr = True
@@ -330,6 +384,11 @@ def png_views(data, label):
                 malformed = True
                 break
             idat_state = 1
+            saw_idat = True
+            idat_size, ok = _feed_png_idat(chunk_data, idat_decompressor, idat_size, expected_idat_bytes, label)
+            if not ok:
+                malformed = True
+                break
             continue
         if idat_state == 1:
             idat_state = 2
@@ -347,7 +406,9 @@ def png_views(data, label):
         else:
             swept_segments.append(chunk_data)
 
-    if malformed or not saw_ihdr or not saw_iend:
+    if saw_idat and (not idat_decompressor.eof or idat_size != expected_idat_bytes):
+        malformed = True
+    if malformed or not saw_ihdr or not saw_iend or not saw_idat:
         views = text_views(data, label)
         if inflated_segments:
             views[0] += nul_views(b"\n".join(inflated_segments))
@@ -898,6 +959,13 @@ def self_test(patterns_path):
     bad_png = make_png(8, 1, zlib.compress(scanline, level=0))[:-12]  # truncated, missing IEND
     if not has_finding(bad_png, "malformed.png"):
         problems.append("malformed PNG did not fall back to raw byte sweep")
+    for bad_idat_name, bad_idat in (
+        ("plaintext IDAT", b" " + sample_mail + b" "),
+        ("IDAT trailing after zlib eof", clean_idat + b" " + sample_mail + b" "),
+        ("truncated IDAT zlib", clean_idat[:-4] + b" " + sample_mail + b" "),
+    ):
+        if not has_finding(make_png(1, 1, bad_idat), bad_idat_name + ".png"):
+            problems.append(f"PNG with {bad_idat_name} did not fall back to raw byte sweep")
     if findings("dns " + public, [], [public]) != []:
         problems.append("an allowed literal is still reported")
     with tempfile.TemporaryDirectory() as scratch:
