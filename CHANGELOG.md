@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.3](https://github.com/rknightion/.github/compare/v1.69.2...v1.69.3) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** update dependency markdown to v3.11.5 ([#790](https://github.com/rknightion/.github/issues/790)) ([cf4fcdb](https://github.com/rknightion/.github/commit/cf4fcdbae47c2d0cee8a14bc35ea67c701595cfc))
+
 ## [1.69.2](https://github.com/rknightion/.github/compare/v1.69.1...v1.69.2) (2026-12-27)
 
 
