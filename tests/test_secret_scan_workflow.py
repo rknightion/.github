@@ -976,6 +976,31 @@ class TruffleHogScanExecutionTest(unittest.TestCase):
         self.assertIn("::error", res.stdout)
         self.assertEqual(calls, [])
 
+    def test_push_runs_do_not_share_a_concurrency_group(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        match = re.search(
+            r"^concurrency:\n(?P<body>(?:  .+\n)+)",
+            text,
+            flags=re.MULTILINE,
+        )
+        assert match is not None, "missing top-level concurrency block"
+        body = match.group("body")
+        self.assertRegex(
+            body,
+            re.compile(
+                r"^\s+group:\s+secret-scan-\$\{\{\s*github\.workflow\s*\}\}-"
+                r"\$\{\{.*github\.event_name == 'push'.*github\.run_id.*github\.ref.*\}\}$",
+                re.MULTILINE,
+            ),
+        )
+        self.assertRegex(
+            body,
+            re.compile(
+                r"^\s+cancel-in-progress:\s+\$\{\{\s*github\.event_name != 'push'\s*\}\}$",
+                re.MULTILINE,
+            ),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
