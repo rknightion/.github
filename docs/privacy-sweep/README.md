@@ -87,7 +87,7 @@ line numbers. In a diff sweep a gzip file that gains any line is swept whole. It
 uncovered by one is not seen.
 
 Content that starts with the PNG signature is parsed strictly by chunk: valid `IDAT` zlib image streams
-matching `IHDR` dimensions and scanline filter bytes (`0`–`4`) are validated incrementally (up to 256 MiB)
+matching `IHDR` dimensions and scanline filter bytes (`0`-`4`) are validated incrementally (up to 256 MiB)
 and skipped, while `tEXt`, `zTXt` (inflated with a 64 MiB cap), `iTXt` (inflated when compressed), all other
 chunks and any trailing bytes after `IEND` are swept. Malformed PNGs (including invalid, truncated, or
 over-length `IDAT` streams, invalid scanline filter bytes, and trailing bytes inside `IDAT` after zlib EOF)
