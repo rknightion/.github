@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.6](https://github.com/rknightion/.github/compare/v1.69.5...v1.69.6) (2026-12-27)
+
+
+### Bug Fixes
+
+* **zizmor:** retry transient errors when fetching lockfile ([#862](https://github.com/rknightion/.github/issues/862)) ([8369b49](https://github.com/rknightion/.github/commit/8369b4928f3fa2314959138fd402001fd3c079e0))
+
 ## [1.69.5](https://github.com/rknightion/.github/compare/v1.69.4...v1.69.5) (2026-12-27)
 
 
