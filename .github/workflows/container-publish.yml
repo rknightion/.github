@@ -528,6 +528,7 @@ jobs:
       digest: ${{ steps.digest.outputs.digest }}
       version: ${{ steps.meta.outputs.version }}
       branch-sha: ${{ steps.branch-sha.outputs.short }}
+      branch-tag-updated: ${{ steps.publish.outputs.branch-tag-updated }}
     steps:
       - name: Download digests
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -588,26 +589,171 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Create manifest list and push
+        id: publish
         working-directory: ${{ runner.temp }}/digests
         env:
           REGISTRY: ${{ env.REGISTRY }}
           IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          PUBLISH_BRANCH_TAGS: ${{ env.PUBLISH_BRANCH_TAGS }}
+          AMD64_REVISION: ${{ needs.build.outputs.revision-amd64 }}
+          ARM64_REVISION: ${{ needs.build.outputs.revision-arm64 }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }} # this job has no checkout; gh would else try git and fail
         run: |
-          # shellcheck disable=SC2046  # intentional word-splitting of -t flags and digest refs
+          set -euo pipefail
+          tags_output="$(jq -er '.tags | arrays | .[] | strings' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
+          mapfile -t tags <<< "$tags_output"
+
+          branch_tag_updated=false
+          # Recheck freshness immediately before writing the moving branch tag so a slower
+          # or replayed run cannot move the branch tag backwards over a newer published image.
+          # Independent version tags, commit SHA tags, normal retries and input-equivalent
+          # drift (newer non-publishing commits on the branch) remain unaffected.
+          if [[ "${PUBLISH_BRANCH_TAGS:-false}" == true && "${GITHUB_REF:-}" == refs/heads/* ]]; then
+            branch="${GITHUB_REF#refs/heads/}"
+            sanitized_branch="$(jq -rn --arg branch "$branch" '$branch | gsub("[^a-zA-Z0-9._-]+"; "-")')"
+            branch_ref="$(jq -r --arg suffix ":${sanitized_branch}" \
+              '[.tags[] | strings | select(endswith($suffix))] | .[0] // ""' <<< "$DOCKER_METADATA_OUTPUT_JSON")"
+
+            if [[ -n "$branch_ref" ]]; then
+              if [[ ! "${AMD64_REVISION:-}" =~ ^[0-9a-f]{40}$ || "$AMD64_REVISION" != "${ARM64_REVISION:-}" ]]; then
+                echo '::error::Expected both platform images to have the same verified revision' >&2
+                exit 1
+              fi
+              target_revision="$AMD64_REVISION"
+              keep_branch_tag=true
+
+              scratch="$(mktemp -d "$RUNNER_TEMP/branch-freshness.XXXXXX")"
+              trap 'rm -rf "$scratch"' EXIT
+
+              if inspect_out="$(docker buildx imagetools inspect --format '{{json .Image}}' "$branch_ref" 2>"$scratch/inspect.err")"; then
+                rev_output="$(jq -r '
+                  if type != "object" then error("expected JSON object from imagetools inspect") else . end
+                  | (if has("config") then [.config.Labels["org.opencontainers.image.revision"] // empty]
+                     else [.[] | objects | .config.Labels["org.opencontainers.image.revision"] // empty]
+                     end)
+                  | unique | .[] | select(test("^[0-9a-f]{40}$"))
+                ' <<< "$inspect_out")"
+                published_revisions=()
+                if [[ -n "$rev_output" ]]; then
+                  mapfile -t published_revisions <<< "$rev_output"
+                fi
+
+                for published in "${published_revisions[@]}"; do
+                  if [[ "$published" == "$target_revision" ]]; then
+                    continue
+                  fi
+                  if compare_out="$(gh api "repos/${GH_REPO}/compare/${published}...${target_revision}?per_page=1" 2>"$scratch/compare.err")"; then
+                    status="$(jq -er '.status | strings' <<< "$compare_out")"
+                    case "$status" in
+                      ahead|identical) ;;
+                      behind)
+                        keep_branch_tag=false
+                        echo "::warning::Skipping branch tag ${branch_ref}: published revision ${published} is newer than ${target_revision}"
+                        break
+                        ;;
+                      diverged)
+                        ref_encoded="$(jq -rn --arg ref "$GITHUB_REF" '$ref | @uri')"
+                        target_on_branch="$(gh api "repos/${GH_REPO}/compare/${target_revision}...${ref_encoded}?per_page=1" --jq '.status')"
+                        pub_on_branch="$(gh api "repos/${GH_REPO}/compare/${published}...${ref_encoded}?per_page=1" --jq '.status')"
+                        if [[ ("$target_on_branch" == ahead || "$target_on_branch" == identical) && \
+                              "$pub_on_branch" != ahead && "$pub_on_branch" != identical ]]; then
+                          echo "::warning::Replacing diverged branch tag ${branch_ref}: ${published} is no longer on ${GITHUB_REF}"
+                        else
+                          keep_branch_tag=false
+                          echo "::warning::Skipping branch tag ${branch_ref}: published revision ${published} diverged from ${target_revision}"
+                          break
+                        fi
+                        ;;
+                      *)
+                        echo "::error::Unexpected compare status '${status}' between ${published} and ${target_revision}" >&2
+                        exit 1
+                        ;;
+                    esac
+                  else
+                    err_text="$(cat "$scratch/compare.err")"
+                    if grep -qiE 'HTTP 404|"status":[[:space:]]*"404"|Not Found' <<< "$err_text" && \
+                       gh api "repos/${GH_REPO}/commits/${target_revision}" >/dev/null 2>&1; then
+                      if gh api "repos/${GH_REPO}/commits/${published}" >/dev/null 2>"$scratch/pub.err"; then
+                        printf '%s\n' "$err_text" >&2
+                        echo "::error::Failed to compare published revision ${published} with ${target_revision}" >&2
+                        exit 1
+                      fi
+                      pub_err="$(cat "$scratch/pub.err")"
+                      if grep -qiE 'HTTP (404|422)|No commit found for SHA|Not Found' <<< "$pub_err"; then
+                        echo "::warning::Published revision ${published} on ${branch_ref} no longer exists in ${GH_REPO}; replacing with ${target_revision}"
+                      else
+                        printf '%s\n' "$pub_err" >&2
+                        echo "::error::Failed to verify published revision ${published}" >&2
+                        exit 1
+                      fi
+                    else
+                      printf '%s\n' "$err_text" >&2
+                      echo "::error::Failed to compare published revision ${published} with ${target_revision}" >&2
+                      exit 1
+                    fi
+                  fi
+                done
+              else
+                err_text="$(cat "$scratch/inspect.err")"
+                if grep -qiE 'not found|manifest unknown|name unknown' <<< "$err_text"; then
+                  echo "Branch tag ${branch_ref} does not exist yet; publishing ${target_revision}"
+                else
+                  printf '%s\n' "$err_text" >&2
+                  echo "::error::Failed to inspect ${branch_ref}" >&2
+                  exit 1
+                fi
+              fi
+
+              if [[ "$keep_branch_tag" == false ]]; then
+                filtered=()
+                for tag in "${tags[@]}"; do
+                  if [[ "$tag" != "$branch_ref" ]]; then
+                    filtered+=("$tag")
+                  fi
+                done
+                tags=("${filtered[@]}")
+              fi
+              branch_tag_updated="$keep_branch_tag"
+            fi
+          fi
+
+          if (( ${#tags[@]} == 0 )); then
+            echo "branch-tag-updated=${branch_tag_updated}" >> "$GITHUB_OUTPUT"
+            echo "published=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          tag_args=()
+          for tag in "${tags[@]}"; do
+            tag_args+=(-t "$tag")
+          done
+          shopt -s nullglob
+          digest_files=(*)
+          if (( ${#digest_files[@]} == 0 )); then
+            echo '::error::No platform digests found to merge' >&2
+            exit 1
+          fi
+          mapfile -t digest_refs < <(printf "${REGISTRY}/${IMAGE_NAME}@sha256:%s\n" "${digest_files[@]}")
+
           docker buildx imagetools create \
             --metadata-file "$RUNNER_TEMP/published-image.json" \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf "${REGISTRY}/${IMAGE_NAME}@sha256:%s " *)
+            "${tag_args[@]}" \
+            "${digest_refs[@]}"
+
+          echo "branch-tag-updated=${branch_tag_updated}" >> "$GITHUB_OUTPUT"
+          echo "published=true" >> "$GITHUB_OUTPUT"
 
       - name: Capture the exact published digest
         id: digest
+        if: steps.publish.outputs.published == 'true'
         run: |
           digest=$(jq -er '."containerimage.descriptor".digest |
             strings | select(test("^sha256:[0-9a-f]{64}$"))' "$RUNNER_TEMP/published-image.json")
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
       - name: Sign the published image
-        if: inputs.sign
+        if: inputs.sign && steps.publish.outputs.published == 'true'
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           DIGEST: ${{ steps.digest.outputs.digest }}
@@ -664,7 +810,7 @@ jobs:
           verify_image_signature
 
       - name: Generate build-provenance attestation
-        if: inputs.provenance
+        if: inputs.provenance && steps.publish.outputs.published == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
@@ -672,7 +818,7 @@ jobs:
           push-to-registry: true
 
       - name: Generate SBOM (SPDX + CycloneDX)
-        if: inputs.sbom
+        if: inputs.sbom && steps.publish.outputs.published == 'true'
         env:
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
           DIGEST: ${{ steps.digest.outputs.digest }}
@@ -682,7 +828,7 @@ jobs:
           syft "${IMAGE}@${DIGEST}" --output "cyclonedx-json=${name}.cdx.json"
 
       - name: Attach SBOMs to the release
-        if: inputs.sbom && inputs.release-tag != ''
+        if: inputs.sbom && inputs.release-tag != '' && steps.publish.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }} # this job has no checkout; gh would else try git and fail
@@ -702,7 +848,7 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 15
     needs: merge
-    if: github.event_name != 'merge_group' && inputs.helm-chart-path != ''
+    if: github.event_name != 'merge_group' && inputs.helm-chart-path != '' && (inputs.release-tag != '' || needs.merge.outputs.branch-tag-updated == 'true')
     permissions:
       contents: write   # attach chart .tgz to the release
       packages: write
