@@ -33,6 +33,11 @@ on:
         required: false
         type: string
         default: "none"
+      extra-paths-ignore:
+        description: 'Optional JSON array of extra paths-ignore globs, e.g. ["design/console-v2"]'
+        required: false
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -154,32 +159,105 @@ jobs:
           echo "sha=${sha}" >> "$GITHUB_OUTPUT"
           echo "ref=${ref}" >> "$GITHUB_OUTPUT"
 
+      - name: Build CodeQL configuration
+        id: config
+        if: ${{ steps.scope.outputs.analyze == 'true' }}
+        shell: bash
+        env:
+          EXTRA_PATHS_IGNORE: ${{ inputs.extra-paths-ignore }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+          import secrets
+
+          DEFAULT_PATHS_IGNORE = [
+              "**/node_modules",
+              "**/vendor",
+              "**/third_party",
+              "**/dist",
+              "**/build",
+              "**/*.min.js",
+              "**/*.test.*",
+              "**/*.spec.*",
+              "test",
+              "tests",
+              "docs",
+              "examples",
+          ]
+
+
+          def validate_extra_paths(raw: str) -> list[str]:
+              if raw == "":
+                  return []
+              try:
+                  parsed = json.loads(raw)
+              except json.JSONDecodeError as exc:
+                  raise SystemExit(f"extra-paths-ignore must be valid JSON: {exc}") from exc
+              if not isinstance(parsed, list):
+                  raise SystemExit("extra-paths-ignore must be a JSON array of strings")
+              validated: list[str] = []
+              for idx, item in enumerate(parsed):
+                  if not isinstance(item, str):
+                      raise SystemExit(
+                          f"extra-paths-ignore[{idx}] must be a string, got {type(item).__name__}"
+                      )
+                  if not item or not item.strip():
+                      raise SystemExit(f"extra-paths-ignore[{idx}] must not be empty")
+                  if item != item.strip():
+                      raise SystemExit(
+                          f"extra-paths-ignore[{idx}] must not have leading or trailing whitespace"
+                      )
+                  if any(
+                      ord(ch) < 0x20 or ord(ch) == 0x7F or ch in "\u0085\u2028\u2029"
+                      for ch in item
+                  ):
+                      raise SystemExit(
+                          f"extra-paths-ignore[{idx}] contains control or line-separator characters"
+                      )
+                  if item.startswith("/") or item.startswith("\\"):
+                      raise SystemExit(
+                          f"extra-paths-ignore[{idx}] must be relative, not start with a slash"
+                      )
+                  if ".." in re.split(r"[/\\]", item):
+                      raise SystemExit(
+                          f"extra-paths-ignore[{idx}] must not contain '..' path traversal"
+                      )
+                  validated.append(item)
+              return validated
+
+
+          def yaml_single_quote(value: str) -> str:
+              return "'" + value.replace("'", "''") + "'"
+
+
+          extra_paths = validate_extra_paths(os.environ.get("EXTRA_PATHS_IGNORE", ""))
+          lines = [
+              'name: "rknightion standard CodeQL config"',
+              "queries:",
+              "  - uses: security-extended",
+              "query-filters:",
+              "  - exclude:",
+              "      tags contain: experimental",
+              "paths-ignore:",
+              *(f"  - {yaml_single_quote(p)}" for p in [*DEFAULT_PATHS_IGNORE, *extra_paths]),
+          ]
+          config_yaml = "\n".join(lines) + "\n"
+
+          delimiter = f"__CODEQL_CONFIG_{secrets.token_hex(16)}__"
+          output_path = os.environ["GITHUB_OUTPUT"]
+          with open(output_path, "a", encoding="utf-8") as fh:
+              fh.write(f"yaml<<{delimiter}\n{config_yaml}{delimiter}\n")
+          PY
+
       - name: Initialize CodeQL
         if: ${{ steps.scope.outputs.analyze == 'true' }}
         uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
-          config: |
-            name: "rknightion standard CodeQL config"
-            queries:
-              - uses: security-extended
-            query-filters:
-              - exclude:
-                  tags contain: experimental
-            paths-ignore:
-              - '**/node_modules'
-              - '**/vendor'
-              - '**/third_party'
-              - '**/dist'
-              - '**/build'
-              - '**/*.min.js'
-              - '**/*.test.*'
-              - '**/*.spec.*'
-              - 'test'
-              - 'tests'
-              - 'docs'
-              - 'examples'
+          config: ${{ steps.config.outputs.yaml }}
 
       - name: Autobuild
         if: ${{ steps.scope.outputs.analyze == 'true' && matrix.build-mode == 'autobuild' }}
