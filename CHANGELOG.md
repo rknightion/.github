@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.69.13](https://github.com/rknightion/.github/compare/v1.69.12...v1.69.13) (2026-12-28)
+
+
+### Bug Fixes
+
+* **zizmor:** stop a push cancelling the scan of another run on the same branch ([#889](https://github.com/rknightion/.github/issues/889)) ([f22c78e](https://github.com/rknightion/.github/commit/f22c78ea639da6b03411f469929d3f596b796848))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 51e5940 ([#886](https://github.com/rknightion/.github/issues/886)) ([5743b02](https://github.com/rknightion/.github/commit/5743b024a1bf5b71a7fe4eee41cbd9af54f6cbc0))
+
 ## [1.69.12](https://github.com/rknightion/.github/compare/v1.69.11...v1.69.12) (2026-12-28)
 
 
