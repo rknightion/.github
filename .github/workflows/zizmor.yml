@@ -32,12 +32,14 @@ on:
 
 permissions: {}
 
-# Cancel a superseded run on the same ref (rapid pushes / PR updates) to free runners.
+# Cancel a superseded pull request run to free runners. Each push keeps its own group, as in
+# secret-scan.yml: cancelling a push run fails that commit's ci-success, and a push to main would
+# also cancel the job of a scheduled run on main.
 # Unique group prefix per reusable so a caller invoking several reusables doesn't put
 # them in one group where they'd cancel each other.
 concurrency:
-  group: zizmor-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: zizmor-${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   zizmor:
