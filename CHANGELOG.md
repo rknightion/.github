@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.10](https://github.com/rknightion/.github/compare/v1.69.9...v1.69.10) (2026-12-28)
+
+
+### Bug Fixes
+
+* **actions:** refuse tailnet subnet routes when joining ([#878](https://github.com/rknightion/.github/issues/878)) ([484f46e](https://github.com/rknightion/.github/commit/484f46e29078e9ea70a0d6a54bb2b839700e9384))
+
 ## [1.69.9](https://github.com/rknightion/.github/compare/v1.69.8...v1.69.9) (2026-12-28)
 
 
