@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.69.9](https://github.com/rknightion/.github/compare/v1.69.8...v1.69.9) (2026-12-28)
+
+
+### Documentation
+
+* explain workflow pins and link caller examples ([#871](https://github.com/rknightion/.github/issues/871)) ([eddcfd8](https://github.com/rknightion/.github/commit/eddcfd81741df8e5b02ede3c4ddde438181bfa0b))
+
+
+### Miscellaneous
+
+* **deps:** lock file maintenance ([#873](https://github.com/rknightion/.github/issues/873)) ([17b0f2c](https://github.com/rknightion/.github/commit/17b0f2ce2027ca06e591565af44e4da804865239))
+
 ## [1.69.8](https://github.com/rknightion/.github/compare/v1.69.7...v1.69.8) (2026-12-27)
 
 
