@@ -100,7 +100,9 @@ runs:
         oauth-client-id: ${{ inputs.tailscale-client-id }}
         audience: ${{ inputs.tailscale-audience }}
         tags: tag:gha
-        args: --accept-dns=false
+        # The action always passes --accept-routes. A tailnet subnet route that covers the runner's DNS
+        # server sends container lookups into the tailnet, where they time out (#877). The last flag wins.
+        args: --accept-dns=false --accept-routes=false
 
     - name: Work out how to reach OpenBao
       shell: bash

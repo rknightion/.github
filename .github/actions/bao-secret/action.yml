@@ -98,7 +98,9 @@ runs:
         # See broker-token: this tailnet's nameserver is 10.0.0.254, which
         # tag:gha may not reach, so accepting tailnet DNS breaks every public
         # name the moment the runner joins.
-        args: --accept-dns=false
+        # The action always passes --accept-routes. A tailnet subnet route that covers the runner's DNS
+        # server sends container lookups into the tailnet, where they time out (#877). The last flag wins.
+        args: --accept-dns=false --accept-routes=false
 
     - name: Work out how to reach OpenBao
       # Produces a `curl --resolve` argument rather than editing /etc/hosts:
