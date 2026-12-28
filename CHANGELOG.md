@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.69.11](https://github.com/rknightion/.github/compare/v1.69.10...v1.69.11) (2026-12-28)
+
+
+### Bug Fixes
+
+* **actions:** join the tailnet without a repeated flag ([#882](https://github.com/rknightion/.github/issues/882)) ([b85e86c](https://github.com/rknightion/.github/commit/b85e86c69bfc9ffcb2c7fe17218340df95bab9ae))
+* **container-publish:** lease the tracing token without subnet routes ([#880](https://github.com/rknightion/.github/issues/880)) ([ed1ed39](https://github.com/rknightion/.github/commit/ed1ed393c0d08593e551acda35e59717a48f2a74))
+
+
+### Build & CI
+
+* **deps:** update dependency opentofu/opentofu to v1.13.14 ([#881](https://github.com/rknightion/.github/issues/881)) ([e201c3b](https://github.com/rknightion/.github/commit/e201c3be9a434c20da6f1075bf9b5d0291cdbf7c))
+
 ## [1.69.10](https://github.com/rknightion/.github/compare/v1.69.9...v1.69.10) (2026-12-28)
 
 
