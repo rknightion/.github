@@ -24,12 +24,11 @@ class TailnetJoinTest(unittest.TestCase):
         self.assertTrue(found)
         for path, step, following in found:
             with self.subTest(path=path):
-                args = re.search(r"^ +args: (.+)$", step, re.MULTILINE)
-                self.assertIsNotNone(args)
+                args = re.findall(r"^ +args: (.+)$", step, re.MULTILINE)
                 # The action already passes --accept-routes, and tailscale rejects a repeated flag.
-                self.assertEqual(args.group(1).split(), ["--accept-dns=false"])
+                self.assertEqual(args, ["--accept-dns=false"])
                 self.assertIn("run: sudo tailscale set --accept-routes=false\n", following)
-                condition = re.search(r"^ +if: (.+)$", step, re.MULTILINE).group(1)
+                [condition] = re.findall(r"^ +if: (.+)$", step, re.MULTILINE)
                 self.assertIn(f"if: {condition} && runner.os != 'Windows'\n", following)
 
 
