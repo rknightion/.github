@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.69.12](https://github.com/rknightion/.github/compare/v1.69.11...v1.69.12) (2026-12-28)
+
+
+### Bug Fixes
+
+* **container-publish:** lease the tracing token without subnet routes ([#884](https://github.com/rknightion/.github/issues/884)) ([a8feae7](https://github.com/rknightion/.github/commit/a8feae7e4831214663326de541dd552c8a2be1e0))
+
 ## [1.69.11](https://github.com/rknightion/.github/compare/v1.69.10...v1.69.11) (2026-12-28)
 
 
