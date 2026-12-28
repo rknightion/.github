@@ -77,9 +77,15 @@ runs:
         oauth-client-id: ${{ inputs.tailscale-client-id }}
         audience: ${{ inputs.tailscale-audience }}
         tags: tag:gha
-        # The action always passes --accept-routes. A tailnet subnet route that covers the runner's DNS
-        # server sends container lookups into the tailnet, where they time out (#877). The last flag wins.
-        args: --accept-dns=false --accept-routes=false
+        args: --accept-dns=false
+
+    # The join always passes --accept-routes, and tailscale rejects a repeated flag, so turn it off
+    # afterwards. A subnet route that covers the runner's DNS server sends container lookups into
+    # the tailnet, where they time out (#877).
+    - name: Refuse tailnet subnet routes
+      if: inputs.join-tailnet == 'true' && runner.os != 'Windows'
+      shell: bash
+      run: sudo tailscale set --accept-routes=false
 
     - name: Work out how to reach OpenBao
       shell: bash
