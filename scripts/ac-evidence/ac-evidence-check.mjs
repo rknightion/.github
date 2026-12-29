@@ -224,8 +224,6 @@ export function parseAcceptanceCriteria(issueBody) {
   return { criteria, errors };
 }
 
-export const acRowsOf = (criteria) => criteria.length;
-
 // A cell separator is a pipe not escaped with a backslash; \| inside a cell is a literal pipe.
 function splitCells(line) {
   let trimmed = line.trim();

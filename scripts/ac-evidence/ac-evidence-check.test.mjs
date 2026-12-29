@@ -11,7 +11,6 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
-  acRowsOf,
   checkEvidence,
   citedPaths,
   isAutomatedBotPull,
@@ -323,10 +322,6 @@ test("an overflowed release body is a Task: none only from the release App on it
     assert.equal(isReleaseNotesOverflow(body, pull, "example-org/app", releaseAuthor), false, label);
     bad(await checkEvidence({ ...base, body, enforceAll: true, pull, releaseAuthor }), /Task: none/);
   }
-});
-
-test("acRowsOf counts the criteria an issue owes rows for", () => {
-  assert.equal(acRowsOf(parseAcceptanceCriteria(issueBody).criteria), 3);
 });
 
 // The command, end to end against a local API: the live pull request body is the one read, the token is sent as a
