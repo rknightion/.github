@@ -1,7 +1,9 @@
 """Run the scope step shells of the lint-class and CodeQL reusables against a fake gh."""
 
+import json
 import re
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -37,6 +39,7 @@ class ScopeCase(unittest.TestCase):
             tmp = Path(temporary)
             bin_dir = tmp / "bin"
             bin_dir.mkdir()
+            (bin_dir / "python3").symlink_to(sys.executable)
             if with_gh:
                 gh = bin_dir / "gh"
                 gh.write_text(FAKE_GH)
@@ -281,6 +284,29 @@ class CodeqlScope(ScopeCase):
                 self.assertEqual(self.push(language, files(name))[0], "analyze=true")
                 other = self.push(language, files(".github/workflows/ci.yml"))[0]
                 self.assertEqual(other, "analyze=false")
+
+    def test_extensionless_python_push_matches_literal_paths_and_renames(self):
+        path = "bin.v2/tool"
+        env = {"PYTHON_EXTRA_PATHS": json.dumps([path])}
+        for current, previous, expected in (
+            (path, None, "true"),
+            ("bin.v2/other", path, "true"),
+            ("bin-v2/tool", None, "false"),
+            ("prefix/bin.v2/tool", None, "false"),
+            ("bin.v2/tool-copy", None, "false"),
+            (f"decoy\t{path}\nother", None, "false"),
+            ("README.md", None, "false"),
+            ("src/lib.py", None, "true"),
+        ):
+            with self.subTest(current=current, previous=previous):
+                listing = json.dumps([current, previous]) + "\n"
+                self.assertEqual(
+                    self.push("python", listing, env=env)[0],
+                    f"analyze={expected}",
+                    "configured extensionless Python path did not scope the push correctly",
+                )
+        self.assertEqual(self.push("python", files(path))[0], "analyze=false")
+        self.assertEqual(self.push("go", files(path), env=env)[0], "analyze=false")
 
     def test_pin_bump_does_not_run_python(self):
         self.assertEqual(self.push("python", files(".github/workflows/ci.yml"))[0], "analyze=false")
