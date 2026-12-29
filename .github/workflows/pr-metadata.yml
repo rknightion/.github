@@ -39,6 +39,10 @@ on:
         description: Opt-in repository hygiene check rejecting newly added root Makefile, scripts/*.sh, tracked codex/ files, em/en dashes in newly added Markdown lines, or two weak test habits in added lines (see docs/pr-metadata.md).
         type: boolean
         default: false
+      check-dependency-review:
+        description: Opt-in read-only dependency review failing on newly introduced high-severity vulnerabilities, skipped when a proved complete diff touches no dependency manifest, lockfile, workflow or action.
+        type: boolean
+        default: false
       skip-docs-only-lint:
         description: Skip Zizmor for a proved root or docs/ Markdown-only diff with independent lint inputs. Actionlint still runs unless skip-actionlint-without-workflow-changes is enabled.
         type: boolean
@@ -92,7 +96,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
-          ENABLED: ${{ inputs.check-acceptance || inputs.check-privacy || inputs.check-actionlint || inputs.check-zizmor || inputs.check-repo-hygiene }}
+          ENABLED: ${{ inputs.check-acceptance || inputs.check-privacy || inputs.check-actionlint || inputs.check-zizmor || inputs.check-repo-hygiene || inputs.check-dependency-review }}
         run: |
           if [[ "$EVENT_NAME" != pull_request ]]; then
             echo '::error title=PR metadata::call this workflow from a pull_request event'
@@ -127,17 +131,17 @@ jobs:
 
       - name: Checkout the pull request head
         id: head
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-acceptance || inputs.check-privacy || inputs.check-repo-hygiene || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-acceptance || inputs.check-privacy || inputs.check-repo-hygiene || inputs.check-dependency-review || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
-          fetch-depth: ${{ (inputs.check-privacy || inputs.check-repo-hygiene || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) && '0' || '1' }}
+          fetch-depth: ${{ (inputs.check-privacy || inputs.check-repo-hygiene || inputs.check-dependency-review || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) && '0' || '1' }}
           persist-credentials: false
 
       - name: Set up Python
         id: python
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-privacy || inputs.check-repo-hygiene || inputs.check-zizmor || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-privacy || inputs.check-repo-hygiene || inputs.check-dependency-review || inputs.check-zizmor || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.15'
@@ -149,17 +153,19 @@ jobs:
 
       - name: Classify the complete pull request diff
         id: paths
-        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && steps.python_version.outcome == 'success' && ((inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
+        if: ${{ !cancelled() && steps.judge.outcome == 'success' && steps.head.outcome == 'success' && steps.python_version.outcome == 'success' && (inputs.check-dependency-review || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           CONSIDER_ZIZMOR_SKIP: ${{ inputs.check-zizmor && inputs.skip-docs-only-lint }}
           CONSIDER_ACTIONLINT_SKIP: ${{ inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes }}
+          CONSIDER_DEPENDENCY_REVIEW_SKIP: ${{ inputs.check-dependency-review }}
           ZIZMOR_CONFIG: ${{ inputs.zizmor-config }}
         run: |
           args=()
           if [[ "$CONSIDER_ZIZMOR_SKIP" == true ]]; then args+=(--zizmor-policy="$ZIZMOR_CONFIG"); fi
           if [[ "$CONSIDER_ACTIONLINT_SKIP" == true ]]; then args+=(--actionlint-scope); fi
+          if [[ "$CONSIDER_DEPENDENCY_REVIEW_SKIP" == true ]]; then args+=(--dependency-review-scope); fi
           python3 -I judge/scripts/pr-metadata/metadata.py classify head "$BASE_SHA" "$HEAD_SHA" "${args[@]}"
 
       - name: Set up Node for acceptance evidence
@@ -235,3 +241,10 @@ jobs:
           config: ${{ steps.zizmor_config.outputs.path }}
           advanced-security: false
           annotations: true
+
+      - name: Run dependency review
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && inputs.check-dependency-review && (steps.paths.outcome != 'success' || steps.paths.outputs.skip-dependency-review != 'true') }}
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          comment-summary-in-pr: never
+          fail-on-severity: high

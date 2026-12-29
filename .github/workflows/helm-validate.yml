@@ -104,6 +104,11 @@ on:
         required: false
         type: string
         default: "ubuntu-24.04"
+      concurrency-suffix:
+        description: "Optional suffix appended to the concurrency group so a workflow calling helm-validate more than once on the same ref runs those calls in parallel."
+        required: false
+        type: string
+        default: ""
       harden:
         description: "Deprecated, no effect: step-security/harden-runner is no longer run. Still accepted so callers that pass it keep starting."
         required: false
@@ -114,7 +119,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: helm-validate-${{ github.workflow }}-${{ github.ref }}
+  group: helm-validate-${{ github.workflow }}-${{ github.ref }}${{ inputs.concurrency-suffix && format('-{0}', inputs.concurrency-suffix) || '' }}
   cancel-in-progress: true
 
 jobs:

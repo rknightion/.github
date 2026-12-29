@@ -27,17 +27,31 @@ class BetterleaksCall(TypedDict):
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github/workflows/secret-scan.yml"
+BETTERLEAKS_INSTALL_STEP = (
+    "Install verified betterleaks release"  # hygiene-allow: copied-wording step name selector
+)
+TRUFFLEHOG_INSTALL_STEP = (
+    "Install verified TruffleHog release"  # hygiene-allow: copied-wording step name selector
+)
 
 BETTERLEAKS_VERSION = "2.0.0-rc.17"
 BETTERLEAKS_SHAS = {
     "X64": "2e554ca749def84810824c96d692c212fc59a7636add7b70925ecc2ad3f9499c",
     "ARM64": "7d18a3e3b35d70f739b95062df5022b7ac3d19163cec3fd3cc5c87ae2b476b6a",
 }
+BETTERLEAKS_BIN_SHAS = {
+    "X64": "c3c86d18e84ff8108dfc0b67f5ad7655ad57d7af680ba15ed8b588a4d94b43a3",
+    "ARM64": "2f05edf405d727a38ea051536c98e8b548ed6abdc09f748b2c22db3b679ecb8ad",
+}
 
 TRUFFLEHOG_VERSION = "3.100.1"
 TRUFFLEHOG_SHAS = {
     "X64": "b2460688116f29ce33f1afe16d14fef3fa3db928e74ba55a6c9fed392c60ad69",
     "ARM64": "017b4f2124199c164579caff85c07839be1c79f6e5908b0f1dd3bccc775c6452",
+}
+TRUFFLEHOG_BIN_SHAS = {
+    "X64": "f871f3dddc9c19e70c567e142f4a9794fedba07bdc726edb74bef59fd0feeb25",
+    "ARM64": "1b29b891d1f89887a43717809d524868d6be6fd7ee5fb75823a5944b32a00924",
 }
 
 
@@ -188,11 +202,17 @@ class SecretScanStructureTest(unittest.TestCase):
         self.assertEqual(bl_env["BETTERLEAKS_VERSION"], BETTERLEAKS_VERSION)
         self.assertEqual(bl_env["BETTERLEAKS_LINUX_X64_SHA256"], BETTERLEAKS_SHAS["X64"])
         self.assertEqual(bl_env["BETTERLEAKS_LINUX_ARM64_SHA256"], BETTERLEAKS_SHAS["ARM64"])
+        self.assertEqual(bl_env["BETTERLEAKS_LINUX_X64_BIN_SHA256"], BETTERLEAKS_BIN_SHAS["X64"])
+        self.assertEqual(
+            bl_env["BETTERLEAKS_LINUX_ARM64_BIN_SHA256"], BETTERLEAKS_BIN_SHAS["ARM64"]
+        )
 
         th_env = step_env(step_by_name("trufflehog", "Install verified TruffleHog release"))
         self.assertEqual(th_env["TRUFFLEHOG_VERSION"], TRUFFLEHOG_VERSION)
         self.assertEqual(th_env["TRUFFLEHOG_LINUX_AMD64_SHA256"], TRUFFLEHOG_SHAS["X64"])
         self.assertEqual(th_env["TRUFFLEHOG_LINUX_ARM64_SHA256"], TRUFFLEHOG_SHAS["ARM64"])
+        self.assertEqual(th_env["TRUFFLEHOG_LINUX_AMD64_BIN_SHA256"], TRUFFLEHOG_BIN_SHAS["X64"])
+        self.assertEqual(th_env["TRUFFLEHOG_LINUX_ARM64_BIN_SHA256"], TRUFFLEHOG_BIN_SHAS["ARM64"])
 
 
 class InstallerExecutionTest(unittest.TestCase):
@@ -205,11 +225,15 @@ class InstallerExecutionTest(unittest.TestCase):
         version: str,
         asset_name: str,
         sha_env_key: str,
+        bin_sha_env_key: str,
         version_env_key: str,
         runner_os: str = "Linux",
         runner_arch: str = "X64",
         tamper: bool = False,
-    ) -> tuple[subprocess.CompletedProcess[str], bool]:
+        prebaked_version_output: str | None = None,
+        prebaked_tamper: bool = False,
+        fail_curl: bool = False,
+    ) -> tuple[subprocess.CompletedProcess[str], bool, bool]:
         block = step_by_name(job_id, step_name)
         script = run_block(block)
         defaults = step_env(block)
@@ -218,7 +242,13 @@ class InstallerExecutionTest(unittest.TestCase):
             root = Path(directory)
             assets = root / "assets"
             assets.mkdir()
-            payload = f"#!/bin/sh\necho fixture-{tool}\n".encode()
+            version_line = (
+                prebaked_version_output
+                if prebaked_version_output is not None
+                else f"fixture-{tool}"
+            )
+            payload = f"#!/bin/sh\necho {version_line}\n".encode()
+            bin_digest = hashlib.sha256(payload).hexdigest()
             archive_path = assets / asset_name
             with tarfile.open(archive_path, "w:gz") as archive:
                 info = tarfile.TarInfo(tool)
@@ -237,16 +267,32 @@ class InstallerExecutionTest(unittest.TestCase):
 
             fake = root / "fake"
             fake.mkdir()
-            (fake / "curl").write_text(
-                "#!/bin/bash\n"
-                "set -euo pipefail\n"
-                'out=""\n'
-                'url=""\n'
-                "while (($#)); do\n"
-                '  if [[ "$1" == --output ]]; then out="$2"; shift 2; else url="$1"; shift; fi\n'
-                "done\n"
-                'cp "$ASSETS/${url##*/}" "$out"\n'
+            curl_marker = root / "curl-called"
+            if prebaked_version_output is not None:
+                prebaked_bytes = (
+                    f"#!/bin/sh\necho {prebaked_version_output}\n# tampered\n".encode()
+                    if prebaked_tamper
+                    else payload
+                )
+                prebaked_path = fake / tool
+                prebaked_path.write_bytes(prebaked_bytes)
+                prebaked_path.chmod(0o755)
+            curl_body = (
+                "#!/bin/bash\ntouch \"$CURL_MARKER\"\necho 'curl should not run' >&2\nexit 99\n"
+                if fail_curl
+                else (
+                    "#!/bin/bash\n"
+                    "set -euo pipefail\n"
+                    'touch "$CURL_MARKER"\n'
+                    'out=""\n'
+                    'url=""\n'
+                    "while (($#)); do\n"
+                    '  if [[ "$1" == --output ]]; then out="$2"; shift 2; else url="$1"; shift; fi\n'
+                    "done\n"
+                    'cp "$ASSETS/${url##*/}" "$out"\n'
+                )
             )
+            (fake / "curl").write_text(curl_body)
             (fake / "curl").chmod(0o755)
 
             env = {
@@ -254,10 +300,12 @@ class InstallerExecutionTest(unittest.TestCase):
                 **defaults,
                 version_env_key: version,
                 sha_env_key: digest,
+                bin_sha_env_key: bin_digest,
                 "RUNNER_OS": runner_os,
                 "RUNNER_ARCH": runner_arch,
                 "RUNNER_TEMP": str(root),
                 "ASSETS": str(assets),
+                "CURL_MARKER": str(curl_marker),
                 "PATH": f"{fake}:{os.environ['PATH']}",
             }
             result = subprocess.run(
@@ -270,7 +318,7 @@ class InstallerExecutionTest(unittest.TestCase):
                 stdin=subprocess.DEVNULL,
             )
             installed = (root / f"{tool}-bin" / tool).exists()
-            return result, installed
+            return result, installed, curl_marker.exists()
 
     def test_betterleaks_installer_verifies_both_linux_arches(self):
         cases = (
@@ -278,37 +326,82 @@ class InstallerExecutionTest(unittest.TestCase):
                 "X64",
                 f"betterleaks_{BETTERLEAKS_VERSION}_linux_x64.tar.gz",
                 "BETTERLEAKS_LINUX_X64_SHA256",
+                "BETTERLEAKS_LINUX_X64_BIN_SHA256",
             ),
             (
                 "ARM64",
                 f"betterleaks_{BETTERLEAKS_VERSION}_linux_arm64.tar.gz",
                 "BETTERLEAKS_LINUX_ARM64_SHA256",
+                "BETTERLEAKS_LINUX_ARM64_BIN_SHA256",
             ),
         )
-        for arch, asset, sha_key in cases:
+        for arch, asset, sha_key, bin_sha_key in cases:
             with self.subTest(arch=arch):
-                res, installed = self.run_installer(
+                res, installed, downloaded = self.run_installer(
                     job_id="betterleaks",
-                    step_name="Install verified betterleaks release",
+                    step_name=BETTERLEAKS_INSTALL_STEP,
                     tool="betterleaks",
                     version=BETTERLEAKS_VERSION,
                     asset_name=asset,
                     sha_env_key=sha_key,
+                    bin_sha_env_key=bin_sha_key,
                     version_env_key="BETTERLEAKS_VERSION",
                     runner_arch=arch,
                 )
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertTrue(installed)
+                self.assertTrue(downloaded)
                 self.assertIn("fixture-betterleaks", res.stdout)
 
-    def test_betterleaks_installer_rejects_checksum_mismatch_and_bad_platform(self):
-        res, installed = self.run_installer(
+    def test_betterleaks_installer_reuses_verified_prebaked_and_rejects_mismatch(self):
+        asset = f"betterleaks_{BETTERLEAKS_VERSION}_linux_x64.tar.gz"
+        res, installed, downloaded = self.run_installer(
             job_id="betterleaks",
-            step_name="Install verified betterleaks release",
+            step_name=BETTERLEAKS_INSTALL_STEP,
+            tool="betterleaks",
+            version=BETTERLEAKS_VERSION,
+            asset_name=asset,
+            sha_env_key="BETTERLEAKS_LINUX_X64_SHA256",
+            bin_sha_env_key="BETTERLEAKS_LINUX_X64_BIN_SHA256",
+            version_env_key="BETTERLEAKS_VERSION",
+            prebaked_version_output=BETTERLEAKS_VERSION,
+            fail_curl=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(installed)
+        self.assertFalse(downloaded)
+
+        for label, ver, tampered in (
+            ("tampered-sha", BETTERLEAKS_VERSION, True),
+            ("wrong-version", "0.0.1", False),
+        ):
+            with self.subTest(case=label):
+                res, installed, downloaded = self.run_installer(
+                    job_id="betterleaks",
+                    step_name=BETTERLEAKS_INSTALL_STEP,
+                    tool="betterleaks",
+                    version=BETTERLEAKS_VERSION,
+                    asset_name=asset,
+                    sha_env_key="BETTERLEAKS_LINUX_X64_SHA256",
+                    bin_sha_env_key="BETTERLEAKS_LINUX_X64_BIN_SHA256",
+                    version_env_key="BETTERLEAKS_VERSION",
+                    prebaked_version_output=ver,
+                    prebaked_tamper=tampered,
+                    fail_curl=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertTrue(installed)
+                self.assertTrue(downloaded)
+
+    def test_betterleaks_installer_rejects_checksum_mismatch_and_bad_platform(self):
+        res, installed, _ = self.run_installer(
+            job_id="betterleaks",
+            step_name=BETTERLEAKS_INSTALL_STEP,
             tool="betterleaks",
             version=BETTERLEAKS_VERSION,
             asset_name=f"betterleaks_{BETTERLEAKS_VERSION}_linux_x64.tar.gz",
             sha_env_key="BETTERLEAKS_LINUX_X64_SHA256",
+            bin_sha_env_key="BETTERLEAKS_LINUX_X64_BIN_SHA256",
             version_env_key="BETTERLEAKS_VERSION",
             tamper=True,
         )
@@ -318,13 +411,14 @@ class InstallerExecutionTest(unittest.TestCase):
 
         for runner_os, arch in (("Linux", "RISCV64"), ("macOS", "ARM64")):
             with self.subTest(os=runner_os, arch=arch):
-                res, installed = self.run_installer(
+                res, installed, _ = self.run_installer(
                     job_id="betterleaks",
-                    step_name="Install verified betterleaks release",
+                    step_name=BETTERLEAKS_INSTALL_STEP,
                     tool="betterleaks",
                     version=BETTERLEAKS_VERSION,
                     asset_name=f"betterleaks_{BETTERLEAKS_VERSION}_linux_x64.tar.gz",
                     sha_env_key="BETTERLEAKS_LINUX_X64_SHA256",
+                    bin_sha_env_key="BETTERLEAKS_LINUX_X64_BIN_SHA256",
                     version_env_key="BETTERLEAKS_VERSION",
                     runner_os=runner_os,
                     runner_arch=arch,
@@ -338,37 +432,82 @@ class InstallerExecutionTest(unittest.TestCase):
                 "X64",
                 f"trufflehog_{TRUFFLEHOG_VERSION}_linux_amd64.tar.gz",
                 "TRUFFLEHOG_LINUX_AMD64_SHA256",
+                "TRUFFLEHOG_LINUX_AMD64_BIN_SHA256",
             ),
             (
                 "ARM64",
                 f"trufflehog_{TRUFFLEHOG_VERSION}_linux_arm64.tar.gz",
                 "TRUFFLEHOG_LINUX_ARM64_SHA256",
+                "TRUFFLEHOG_LINUX_ARM64_BIN_SHA256",
             ),
         )
-        for arch, asset, sha_key in cases:
+        for arch, asset, sha_key, bin_sha_key in cases:
             with self.subTest(arch=arch):
-                res, installed = self.run_installer(
+                res, installed, downloaded = self.run_installer(
                     job_id="trufflehog",
-                    step_name="Install verified TruffleHog release",
+                    step_name=TRUFFLEHOG_INSTALL_STEP,
                     tool="trufflehog",
                     version=TRUFFLEHOG_VERSION,
                     asset_name=asset,
                     sha_env_key=sha_key,
+                    bin_sha_env_key=bin_sha_key,
                     version_env_key="TRUFFLEHOG_VERSION",
                     runner_arch=arch,
                 )
                 self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
                 self.assertTrue(installed)
+                self.assertTrue(downloaded)
                 self.assertIn("fixture-trufflehog", res.stdout)
 
-    def test_trufflehog_installer_rejects_checksum_mismatch_and_bad_platform(self):
-        res, installed = self.run_installer(
+    def test_trufflehog_installer_reuses_verified_prebaked_and_rejects_mismatch(self):
+        asset = f"trufflehog_{TRUFFLEHOG_VERSION}_linux_amd64.tar.gz"
+        res, installed, downloaded = self.run_installer(
             job_id="trufflehog",
-            step_name="Install verified TruffleHog release",
+            step_name=TRUFFLEHOG_INSTALL_STEP,
+            tool="trufflehog",
+            version=TRUFFLEHOG_VERSION,
+            asset_name=asset,
+            sha_env_key="TRUFFLEHOG_LINUX_AMD64_SHA256",
+            bin_sha_env_key="TRUFFLEHOG_LINUX_AMD64_BIN_SHA256",
+            version_env_key="TRUFFLEHOG_VERSION",
+            prebaked_version_output=f"trufflehog {TRUFFLEHOG_VERSION}",
+            fail_curl=True,
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(installed)
+        self.assertFalse(downloaded)
+
+        for label, ver, tampered in (
+            ("tampered-sha", f"trufflehog {TRUFFLEHOG_VERSION}", True),
+            ("wrong-version", "trufflehog 0.0.1", False),
+        ):
+            with self.subTest(case=label):
+                res, installed, downloaded = self.run_installer(
+                    job_id="trufflehog",
+                    step_name=TRUFFLEHOG_INSTALL_STEP,
+                    tool="trufflehog",
+                    version=TRUFFLEHOG_VERSION,
+                    asset_name=asset,
+                    sha_env_key="TRUFFLEHOG_LINUX_AMD64_SHA256",
+                    bin_sha_env_key="TRUFFLEHOG_LINUX_AMD64_BIN_SHA256",
+                    version_env_key="TRUFFLEHOG_VERSION",
+                    prebaked_version_output=ver,
+                    prebaked_tamper=tampered,
+                    fail_curl=False,
+                )
+                self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                self.assertTrue(installed)
+                self.assertTrue(downloaded)
+
+    def test_trufflehog_installer_rejects_checksum_mismatch_and_bad_platform(self):
+        res, installed, _ = self.run_installer(
+            job_id="trufflehog",
+            step_name=TRUFFLEHOG_INSTALL_STEP,
             tool="trufflehog",
             version=TRUFFLEHOG_VERSION,
             asset_name=f"trufflehog_{TRUFFLEHOG_VERSION}_linux_amd64.tar.gz",
             sha_env_key="TRUFFLEHOG_LINUX_AMD64_SHA256",
+            bin_sha_env_key="TRUFFLEHOG_LINUX_AMD64_BIN_SHA256",
             version_env_key="TRUFFLEHOG_VERSION",
             tamper=True,
         )
@@ -378,13 +517,14 @@ class InstallerExecutionTest(unittest.TestCase):
 
         for runner_os, arch in (("Linux", "RISCV64"), ("macOS", "ARM64")):
             with self.subTest(os=runner_os, arch=arch):
-                res, installed = self.run_installer(
+                res, installed, _ = self.run_installer(
                     job_id="trufflehog",
-                    step_name="Install verified TruffleHog release",
+                    step_name=TRUFFLEHOG_INSTALL_STEP,
                     tool="trufflehog",
                     version=TRUFFLEHOG_VERSION,
                     asset_name=f"trufflehog_{TRUFFLEHOG_VERSION}_linux_amd64.tar.gz",
                     sha_env_key="TRUFFLEHOG_LINUX_AMD64_SHA256",
+                    bin_sha_env_key="TRUFFLEHOG_LINUX_AMD64_BIN_SHA256",
                     version_env_key="TRUFFLEHOG_VERSION",
                     runner_os=runner_os,
                     runner_arch=arch,

@@ -317,10 +317,22 @@ class PrMetadataPythonSetupTest(unittest.TestCase):
             "steps.validate.outcome == 'success'",
             "inputs.check-privacy",
             "inputs.check-repo-hygiene",
+            "inputs.check-dependency-review",
             "inputs.check-zizmor",
             "inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes",
         ):
             self.assertIn(token, setup_if)
+
+        dep_block = by_name["Run dependency review"]
+        self.assertRegex(
+            field(dep_block, "uses") or "",
+            r"^actions/dependency-review-action@[0-9a-f]{40}(?:\s+#.*)?$",
+        )
+        self.assertEqual(field(dep_block, "comment-summary-in-pr"), "never")
+        self.assertEqual(field(dep_block, "fail-on-severity"), "high")
+        dep_if = field(dep_block, "if") or ""
+        self.assertIn("inputs.check-dependency-review", dep_if)
+        self.assertIn("steps.paths.outputs.skip-dependency-review != 'true'", dep_if)
 
         verify_if = field(by_name["Require Python 3.15"], "if") or ""
         self.assertIn("steps.python.outcome == 'success'", verify_if)
