@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.70.1](https://github.com/rknightion/.github/compare/v1.70.0...v1.70.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **codeql:** include opted-in extensionless Python sources ([#917](https://github.com/rknightion/.github/issues/917)) ([c319d79](https://github.com/rknightion/.github/commit/c319d7969395a25a5d876ea03273ee1d477cd413))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 7c5294b ([#913](https://github.com/rknightion/.github/issues/913)) ([9154f30](https://github.com/rknightion/.github/commit/9154f300d076c69b59ceff99bac16386f58e7593))
+
 ## [1.70.0](https://github.com/rknightion/.github/compare/v1.69.13...v1.70.0) (2026-12-29)
 
 
