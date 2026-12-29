@@ -17,7 +17,7 @@ SHELL ["/bin/ash", "-eo", "pipefail", "-c"]
 # The fetch stage is thrown away; only the checked downloads below reach the image.
 # hadolint ignore=DL3018
 RUN apk add --no-cache curl jq tar unzip
-COPY --from=ghcr.io/astral-sh/uv:0.14.0 /uv /usr/local/bin/uv
+COPY --from=ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f /uv /usr/local/bin/uv
 WORKDIR /work
 RUN mkdir -p /opt/sandbox/bin
 
