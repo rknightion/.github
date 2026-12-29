@@ -165,11 +165,15 @@ class CodeqlPythonExtraPaths(unittest.TestCase):
         (self.root / "safe").write_text("pass\n")
         (self.root / "collision").write_text("pass\n")
         (self.root / "collision.py").write_text("existing = True\n")
+        (self.root / "shadow").write_text("pass\n")
+        (self.root / "shadow.py").mkdir()
+        (self.root / "shadow.py/child").touch()
         (self.root / "dangling").write_text("pass\n")
         (self.root / "link").symlink_to("safe")
         (self.root / "tools").mkdir()
         (self.root / "tools/worker").write_text("pass\n")
         self.checkout_fixture()
+        (self.root / "shadow.py").rename(self.root / "moved")
         (self.root / "dangling.py").symlink_to("absent")
         (self.root / "untracked").write_text("pass\n")
         (self.root / "tools").rename(self.root / "redirected")
@@ -181,6 +185,7 @@ class CodeqlPythonExtraPaths(unittest.TestCase):
             "link",
             "tools/worker",
             "collision",
+            "shadow",
             "dangling",
         ):
             with self.subTest(name=name):

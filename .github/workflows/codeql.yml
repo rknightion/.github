@@ -38,6 +38,14 @@ on:
         required: false
         type: string
         default: ""
+      python-extra-paths:
+        description: >-
+          Optional JSON array of exact, repository-relative paths to tracked extensionless Python
+          files, e.g. ["bin/run-tool"]. Only Python jobs use it. CodeQL scans a sibling .py copy
+          of each file; the original is unchanged and the destination must not already exist.
+        required: false
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -66,6 +74,43 @@ jobs:
       matrix:
         include: ${{ fromJSON(inputs.languages) }}
     steps:
+      - name: Validate extensionless Python paths
+        id: python-paths
+        if: ${{ matrix.language == 'python' && inputs.python-extra-paths != '' }}
+        shell: bash
+        env:
+          PYTHON_EXTRA_PATHS: ${{ inputs.python-extra-paths }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+
+          try:
+              paths = json.loads(os.environ["PYTHON_EXTRA_PATHS"])
+          except json.JSONDecodeError:
+              raise SystemExit("python-extra-paths must be valid JSON") from None
+          if not isinstance(paths, list):
+              raise SystemExit("python-extra-paths must be a JSON array of paths")
+
+          seen = set()
+          for idx, path in enumerate(paths):
+              if (
+                  not isinstance(path, str)
+                  or not path.isprintable()
+                  or path != path.strip()
+                  or any(ch in path for ch in "\\:*?[]")
+                  or any(part.lower() in ("", ".", "..", ".git") for part in path.split("/"))
+                  or "." in path.rsplit("/", 1)[-1]
+              ):
+                  raise SystemExit(f"python-extra-paths[{idx}] must be an exact relative extensionless path")
+              if path in seen:
+                  raise SystemExit(f"python-extra-paths[{idx}] is a duplicate")
+              seen.add(path)
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"paths={json.dumps(paths)}\n")
+          PY
+
       # Scope: on a push, read the compared file list through the API (no checkout) and skip analysis
       # when no file for this matrix language changed (the `actions` language: only .github/** and
       # action.yml files). The job still runs and reports. schedule, workflow_dispatch and pull_request
@@ -84,6 +129,7 @@ jobs:
           AFTER: ${{ github.sha }}
           LANGUAGE: ${{ matrix.language }}
           INPUT_REF: ${{ inputs.ref }}
+          PYTHON_EXTRA_PATHS: ${{ steps.python-paths.outputs.paths }}
         run: |
           set -uo pipefail
           full() { echo "Running the full analysis: $1"; echo "analyze=true" >> "$GITHUB_OUTPUT"; exit 0; }
@@ -108,16 +154,39 @@ jobs:
           # The compare API returns `files` only on the first page and at most 300 files for the whole
           # comparison, so --paginate adds none. A count of 300 or more may be truncated: run in full.
           # https://docs.github.com/en/rest/commits/commits#compare-two-commits
+          query='.files[]? | "\(.filename)\t\(.previous_filename // "")"'
+          json_query='.files[]? | [.filename, .previous_filename] | @json'
+          if [[ "$LANGUAGE" == python && -n "${PYTHON_EXTRA_PATHS:-}" && "$PYTHON_EXTRA_PATHS" != '[]' ]]; then
+            # Keep each name intact: tabs and newlines are legal in other changed file names.
+            query=$json_query
+          fi
           listing=$(gh api --paginate "repos/$GH_REPO/compare/$BEFORE...$AFTER?per_page=100" \
-            --jq '.files[]? | "\(.filename)\t\(.previous_filename // "")"') || full "the comparison could not be read"
+            --jq "$query") || full "the comparison could not be read"
           total=$(printf '%s' "$listing" | grep -c '' || true)
           [ "$total" -lt 300 ] || full "the comparison lists 300 or more files, the API cap, so it may be truncated"
           [ "$total" -gt 0 ] || full "the comparison lists no files"
-          # Not a pipe into grep -q: it exits on the first match, and under pipefail the SIGPIPE
-          # that printf or tr then gets would read as "no relevant file" and skip the check.
-          paths=$(printf '%s\n' "$listing" | tr '\t' '\n')
-          if grep -Eq "$relevant" <<<"$paths"; then
-            full "a $LANGUAGE file changed"
+          if [[ "$query" == "$json_query" ]]; then
+            match=$(python3 -I -c '
+          import json
+          import os
+          import re
+          import sys
+
+          extra = set(json.loads(os.environ["PYTHON_EXTRA_PATHS"]))
+          relevant = re.compile(sys.argv[1])
+          for line in sys.stdin:
+              for path in json.loads(line):
+                  if path is not None and (path in extra or relevant.search(path)):
+                      print("yes")
+                      sys.exit(0)
+          ' "$relevant" <<<"$listing") || full "the comparison file names could not be checked"
+            [ "$match" != yes ] || full "a $LANGUAGE file changed"
+          else
+            # Not a pipe into grep -q: early exit under pipefail could hide a match via SIGPIPE.
+            paths=$(printf '%s\n' "$listing" | tr '\t' '\n')
+            if grep -Eq "$relevant" <<<"$paths"; then
+              full "a $LANGUAGE file changed"
+            fi
           fi
           echo "No $LANGUAGE file changed in this push: skipping the analysis."
           echo "analyze=false" >> "$GITHUB_OUTPUT"
@@ -249,6 +318,59 @@ jobs:
           output_path = os.environ["GITHUB_OUTPUT"]
           with open(output_path, "a", encoding="utf-8") as fh:
               fh.write(f"yaml<<{delimiter}\n{config_yaml}{delimiter}\n")
+          PY
+
+      - name: Prepare extensionless Python sources for CodeQL
+        id: python-copies
+        if: ${{ steps.scope.outputs.analyze == 'true' && matrix.language == 'python' && steps.python-paths.outputs.paths != '' && steps.python-paths.outputs.paths != '[]' }}
+        shell: bash
+        env:
+          PYTHON_EXTRA_PATHS: ${{ steps.python-paths.outputs.paths }}
+        run: |
+          python3 -I - <<'PY'
+          import json
+          import os
+          import shutil
+          import stat
+          import subprocess
+          from pathlib import Path
+
+          paths = json.loads(os.environ["PYTHON_EXTRA_PATHS"])
+          destinations = [f"{path}.py" for path in paths]
+          tree = subprocess.check_output([
+              "git", "--literal-pathspecs", "ls-tree", "-rtz", "--full-tree", "HEAD", "--",
+              *paths, *destinations,
+          ])
+          tracked = {}
+          for record in tree.split(b"\0"):
+              if record:
+                  metadata, name = record.split(b"\t", 1)
+                  tracked[os.fsdecode(name)] = metadata.split()[0]
+
+          # Preflight all pairs before writing any. Keep paths alongside the originals so the
+          # Python extractor sees them under the normal directory exclusions and source root.
+          for idx, (path, target) in enumerate(zip(paths, destinations)):
+              source, destination = Path(path), Path(target)
+              if tracked.get(path) not in (b"100644", b"100755"):
+                  raise SystemExit(f"python-extra-paths[{idx}] is not a tracked regular file")
+              try:
+                  for parent in reversed(source.parents):
+                      if not stat.S_ISDIR(parent.lstat().st_mode):
+                          raise SystemExit(f"python-extra-paths[{idx}] has a non-directory or symlink parent")
+                  if not stat.S_ISREG(source.lstat().st_mode):
+                      raise SystemExit(f"python-extra-paths[{idx}] is not a checked-out regular file")
+              except OSError as exc:
+                  raise SystemExit(f"python-extra-paths[{idx}] could not be read: {exc.strerror}") from None
+              if target in tracked or destination.is_symlink() or destination.exists():
+                  raise SystemExit(f"python-extra-paths[{idx}] already has a .py destination")
+
+          for idx, (path, target) in enumerate(zip(paths, destinations)):
+              try:
+                  with open(path, "rb") as source, open(target, "xb") as destination:
+                      shutil.copyfileobj(source, destination)
+              except OSError as exc:
+                  raise SystemExit(f"python-extra-paths[{idx}] could not be copied: {exc.strerror}") from None
+          print(f"Prepared {len(paths)} extensionless Python source copies for CodeQL.")
           PY
 
       - name: Initialize CodeQL

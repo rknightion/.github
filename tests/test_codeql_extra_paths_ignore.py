@@ -244,8 +244,9 @@ def run_config_builder(
 
 class CodeqlPythonTests(unittest.TestCase):
     def test_steps_resolve_standard_library_json(self) -> None:
-        steps = [step for step in parse_workflow_steps() if "python3 " in step["run"]]
-        self.assertEqual(len(steps), 2)
+        names = {"Build CodeQL configuration", "Enforce CodeQL security-severity threshold"}
+        steps = [step for step in parse_workflow_steps() if step["name"] in names]
+        self.assertEqual({step["name"] for step in steps}, names)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "json.py").touch()
