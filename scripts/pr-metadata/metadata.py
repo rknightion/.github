@@ -20,7 +20,7 @@ ZIZMOR_INPUT_NAMES = {
     b".pre-commit-hooks.yaml",
 }
 ACTIONLINT_INPUT_RE = re.compile(
-    r"^(?:\.github/(?:workflows|actions)/|\.github/actionlint\.ya?ml$|(?:.+/)?action\.ya?ml$)"
+    r"^(?:\.github/(?:workflows|actions)/|\.github/(?:arbitre|actionlint)\.ya?ml$|(?:.+/)?action\.ya?ml$)"
 )
 DEPENDENCY_REVIEW_INPUT_RE = re.compile(
     r"(?:^|/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?"
@@ -145,7 +145,12 @@ def has_unverified_actionlint_input(repository, revision):
             return True
         if len(parts) >= 2 and parts[0] == b".github" and parts[1] in (b"workflows", b"actions"):
             return True
-        if parts in ([b".github", b"actionlint.yml"], [b".github", b"actionlint.yaml"]):
+        if parts in (
+            [b".github", b"arbitre.yml"],
+            [b".github", b"arbitre.yaml"],
+            [b".github", b"actionlint.yml"],
+            [b".github", b"actionlint.yaml"],
+        ):
             return True
         if parts[-1] in (b"action.yml", b"action.yaml"):
             return True

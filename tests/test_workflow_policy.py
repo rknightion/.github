@@ -157,7 +157,7 @@ class WorkflowPolicyTests(unittest.TestCase):
             for name in ("collect.rb", "self-test")
         }
         files[DECLARATION] = json.dumps({"audited_workflows": {}, "runners": {}})
-        files[".github/actionlint.yaml"] = "{}\n"
+        files[".github/arbitre.yaml"] = "profile: correctness\n"
         # A pull request that runs the check holds at least the caller itself.
         files[".github/workflows/workflow-policy.yml"] = TEMPLATE.read_text(encoding="utf-8")
         recorded = commit(self.candidate, files)
@@ -239,6 +239,20 @@ class WorkflowPolicyTests(unittest.TestCase):
         for command in ('ruby "$RUNNER_TEMP/', 'python3 -I "$RUNNER_TEMP/'):
             self.assertIn(command, template)
         self.assertNotIn("candidate/.github", template)
+
+    def test_template_pins_arbitre_and_checks_unknown_action_input_rule(self) -> None:
+        template = TEMPLATE.read_text(encoding="utf-8")
+
+        self.assertIn("ARBITRE_VERSION: '3.2.0'", template)
+        self.assertIn("--profile correctness", template)
+        self.assertIn("[unknown-action-input]", template)
+        for key in (
+            "ARBITRE_LINUX_AMD64_SHA256",
+            "ARBITRE_LINUX_ARM64_SHA256",
+            "ARBITRE_LINUX_AMD64_BIN_SHA256",
+            "ARBITRE_LINUX_ARM64_BIN_SHA256",
+        ):
+            self.assertRegex(template, rf"{key}: '[0-9a-f]{{64}}'")
 
 
 if __name__ == "__main__":

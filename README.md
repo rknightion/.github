@@ -13,7 +13,7 @@ setting up Go or uv, see the [composite actions](.github/actions/).
 
 ```bash
 just --list     # every task in this repo
-just setup      # install the pinned actionlint + zizmor into .tools/
+just setup      # install the pinned arbitre + zizmor into .tools/
 just check      # the full gate — exactly what ci.yml enforces
 ```
 
@@ -36,13 +36,15 @@ bash scripts/cloud-environment-setup.sh
 * **Claude Code:** enter the same command in the **Setup script** field of the cloud
   environment selector at [claude.ai/code](https://claude.ai/code). Network access
   should be set to **Trusted** by default. The setup requires PyPI and
-  proxy.golang.org; document an exception only when an additional domain is needed.
+  github.com (for verified `arbitre` release downloads); document an exception
+  only when an additional domain is needed.
   Keep the setup under Claude's five-minute limit.
 
-The script installs pinned versions of `actionlint` and `zizmor` under
+The script installs pinned versions of `arbitre` (verified by archive and binary
+SHA-256) and `zizmor` under
 `~/.local/bin`, adds that directory to `PATH` through `~/.bashrc` for the later agent
 phase, verifies each tool, and can be safely run again when rebuilding an environment.
-It retrieves packages only through PyPI and the Go module proxy.
+It retrieves packages only through PyPI and GitHub Releases.
 
 ## Grafana Assistant sandbox image
 
@@ -52,7 +54,7 @@ builds a coding sandbox image for each connected repository from that repository
 to every enrolled repository. It extends Grafana's base image and copies in the toolchains from
 `ghcr.io/rknightion/assistant-sandbox-tools` (built from `sandbox/Dockerfile` by
 `.github/workflows/sandbox-image.yml`, linux/arm64), so the pinned Go, Python, Helm, OpenTofu,
-Terraform, TFLint, kubectl and actionlint do not depend on what Alpine packages. Node, pnpm, just and
+Terraform, TFLint, kubectl and arbitre do not depend on what Alpine packages. Node, pnpm, just and
 shellcheck come from Alpine. Each repository's own gate tools are installed by its `justfile` on
 first use. This repository carries its own copy at `.grafana/Dockerfile`, which
 `tests/test_grafana_dockerfile.py` keeps identical to the vended one, and a repository receives the
@@ -73,7 +75,7 @@ caller when that repository updates its pin. Renovate keeps action versions curr
 | `codeql.yml` | CodeQL Advanced code scanning. `languages` selects the matrix; optional `ref`, `category-suffix`, `fail-on-security-severity`, and `extra-paths-ignore` (JSON array of additional `paths-ignore` globs appended to the shared defaults) inputs support pinned publication gates and repo exclusions. The pinned reusable owns the configuration, query selection, and default path exclusions; the CodeQL bundle and evolving `security-extended` suite remain upstream inputs. |
 | `zizmor.yml` | GitHub Actions security audit. Same-repo runs upload SARIF; fork PRs use annotations, so the scan still gates without forbidden Security-tab writes. |
 | `ac-evidence.yml` | Pull request check `Acceptance evidence`: a PR that closes an issue must show an `Evidence:` line or one evidence row per acceptance criterion; the checker runs from the caller's pinned reusable commit, not the caller's tree, but a PR that edits the caller workflow can repoint or stub it, so the binding is enforced outside the workflow (the tracker's close and a required check). Caller snippet, inputs, PR template and spec: [`docs/ac-evidence/README.md`](docs/ac-evidence/README.md). |
-| `actionlint.yml` | GitHub Actions workflow correctness lint (non-gating). |
+| `actionlint.yml` | GitHub Actions workflow correctness lint via `arbitre --profile correctness` (non-gating). |
 | `pr-metadata.yml` | Opt-in [packed PR metadata checks](docs/pr-metadata.md) with read-only permissions. |
 | `dependency-review.yml` | PR dependency review; fails on newly introduced high-severity vulns. |
 | `docker-security.yml` | hadolint (Dockerfile lint) + Trivy fs scan (vuln/misconfig/secret), both SARIF, non-gating. |

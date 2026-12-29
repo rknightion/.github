@@ -1,0 +1,3 @@
+# arbitre 3.2.0 knows ubuntu-26.04, ubuntu-26.04-arm, job.workflow_sha, and parallel steps natively.
+# Keep the profile aligned with .github/workflows/actionlint.yml and `just lint`.
+profile: correctness

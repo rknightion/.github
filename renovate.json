@@ -45,7 +45,7 @@
     },
     {
       "customType": "regex",
-      "description": "Track the actionlint and zizmor versions pinned in the justfile.",
+      "description": "Track the arbitre and zizmor versions pinned in the justfile.",
       "managerFilePatterns": ["/^justfile$/"],
       "matchStrings": [
         "# renovate: datasource=(?<datasource>\\S+) depName=(?<depName>\\S+)\\s+\\w+ := \"(?<currentValue>[^\"]+)\""

@@ -6,8 +6,12 @@
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# renovate: datasource=github-releases depName=rhysd/actionlint
-actionlint_version := "1.7.12"
+# renovate: datasource=github-releases depName=jdx/arbitre
+arbitre_version := "3.2.0"
+arbitre_linux_amd64_sha256 := "6773f6aa86ec80d1a613f2b5e27e93ba54100581e36499bdffa4df9325d055f3"
+arbitre_linux_arm64_sha256 := "3e2674a588bcec47047b0a722b144e0712b04f93f629ad6ee4b0234356c37894"
+arbitre_linux_amd64_bin_sha256 := "8426d63c5c2cb69fbe6409685f76f45595321d6850953b9fdd15175c10517065"
+arbitre_linux_arm64_bin_sha256 := "b29687d486680c60fbd9157bacdbd12ceef3e4d36011541faefd18908561b64a"
 
 # renovate: datasource=pypi depName=zizmor
 zizmor_version := "1.33.1"
@@ -24,13 +28,51 @@ default:
 
 # install the pinned lint toolchain into .tools/ (idempotent, no sudo)
 setup:
-    @command -v go >/dev/null || { echo "go is required to install actionlint" >&2; exit 1; }
+    @command -v curl >/dev/null || { echo "curl is required to install arbitre" >&2; exit 1; }
+    @command -v tar >/dev/null || { echo "tar is required to install arbitre" >&2; exit 1; }
     @command -v shellcheck >/dev/null || { echo "shellcheck is required (brew install shellcheck / apt-get install -y shellcheck)" >&2; exit 1; }
     mkdir -p "{{ tools }}"
-    GOBIN="{{ tools }}" go install github.com/rhysd/actionlint/cmd/actionlint@v{{ actionlint_version }}
+    @bash -euo pipefail -c ' \
+      version="{{ arbitre_version }}"; \
+      dest="{{ tools }}/arbitre"; \
+      os="$(uname -s | tr "[:upper:]" "[:lower:]")"; \
+      case "$(uname -m)" in \
+        x86_64|amd64) arch="amd64" ;; \
+        arm64|aarch64) arch="arm64" ;; \
+        *) echo "unsupported architecture: $(uname -m)" >&2; exit 1 ;; \
+      esac; \
+      case "${os}:${arch}" in \
+        linux:amd64) expected_sha="{{ arbitre_linux_amd64_sha256 }}"; expected_bin_sha="{{ arbitre_linux_amd64_bin_sha256 }}" ;; \
+        linux:arm64) expected_sha="{{ arbitre_linux_arm64_sha256 }}"; expected_bin_sha="{{ arbitre_linux_arm64_bin_sha256 }}" ;; \
+        darwin:amd64|darwin:arm64) expected_sha=""; expected_bin_sha="" ;; \
+        *) echo "unsupported platform: ${os}/${arch}" >&2; exit 1 ;; \
+      esac; \
+      if [ -x "${dest}" ]; then \
+        installed_version="$("${dest}" --version 2>&1 | sed -n "1{s/^v//;p;}" || true)"; \
+        if [ "${installed_version}" = "${version}" ] && { [ -z "${expected_bin_sha}" ] || printf "%s  %s\n" "${expected_bin_sha}" "${dest}" | sha256sum --check --strict >/dev/null 2>&1; }; then \
+          exit 0; \
+        fi; \
+      fi; \
+      scratch="$(mktemp -d)"; \
+      trap "rm -rf -- \"${scratch}\"" EXIT; \
+      archive="arbitre_${version}_${os}_${arch}.tar.gz"; \
+      base_url="https://github.com/jdx/arbitre/releases/download/v${version}"; \
+      curl --retry 5 --retry-all-errors --retry-delay 2 --fail --show-error --silent --location --output "${scratch}/${archive}" "${base_url}/${archive}"; \
+      if [ -n "${expected_sha}" ]; then \
+        printf "%s  %s\n" "${expected_sha}" "${scratch}/${archive}" | sha256sum --check --strict; \
+      elif command -v sha256sum >/dev/null 2>&1; then \
+        curl --retry 5 --retry-all-errors --retry-delay 2 --fail --show-error --silent --location "${base_url}/arbitre_${version}_checksums.txt" | grep "  ${archive}\$" | (cd "${scratch}" && sha256sum --check --strict); \
+      else \
+        curl --retry 5 --retry-all-errors --retry-delay 2 --fail --show-error --silent --location "${base_url}/arbitre_${version}_checksums.txt" | grep "  ${archive}\$" | (cd "${scratch}" && shasum -a 256 -c -); \
+      fi; \
+      tar -xzf "${scratch}/${archive}" -C "${scratch}" arbitre; \
+      if [ -n "${expected_bin_sha}" ]; then \
+        printf "%s  %s\n" "${expected_bin_sha}" "${scratch}/arbitre" | sha256sum --check --strict; \
+      fi; \
+      install -m 0755 "${scratch}/arbitre" "${dest}"'
     test -x "{{ venv_bin }}/zizmor" || uv run --locked python -m venv "{{ zizmor_venv }}"
     "{{ venv_bin }}/pip" install --quiet --disable-pip-version-check "zizmor=={{ zizmor_version }}"
-    @actionlint --version
+    @arbitre --version
     @zizmor --version
 
 # format the justfile and Python sources in place
@@ -51,7 +93,7 @@ fmt-check:
 [no-exit-message]
 lint:
     uv run --locked ruff check . vended/workflow-policy/self-test
-    actionlint -color docs/workflow-policy/workflow-policy.yml .github/workflows/*.yml
+    arbitre --profile correctness --color=always docs/workflow-policy/workflow-policy.yml .github/workflows/*.yml .github/actions/*/action.yml
     zizmor --no-exit-codes .github/workflows/ .github/actions/
     shellcheck $(git ls-files '*.sh')
 

@@ -250,6 +250,8 @@ class PullRequestDiffTests(unittest.TestCase):
         for path in (
             ".github/workflows/deploy.yml",
             ".github/actions/custom/action.yml",
+            ".github/arbitre.yml",
+            ".github/arbitre.yaml",
             ".github/actionlint.yml",
             ".github/actionlint.yaml",
             "tools/action.yml",
@@ -273,7 +275,12 @@ class PullRequestDiffTests(unittest.TestCase):
         )
 
     def test_actionlint_scope_fails_closed_on_symlinks_and_gitlinks(self):
-        for alias in (".github/actionlint.yml", ".github/actions/linked/action.yml"):
+        for alias in (
+            ".github/arbitre.yml",
+            ".github/arbitre.yaml",
+            ".github/actionlint.yml",
+            ".github/actions/linked/action.yml",
+        ):
             with self.subTest(alias=alias):
                 self.git("reset", "--hard", self.base)
                 self.write("docs/input.md", "name: x\n")
