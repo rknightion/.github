@@ -7,7 +7,7 @@ places from one script:
 - in CI, through the reusable workflow `.github/workflows/privacy-sweep.yml`, on every pull request;
 - locally, from the copy the vend sync places at `.github/privacy/sweep` in each enrolled repository.
 
-The script is `vended/privacy/sweep` (Python 3.12 or newer, standard library only). Its default
+The script is `vended/privacy/sweep` (Python 3.15 or newer, standard library only). Its default
 patterns are `vended/privacy/identifier-patterns.txt`, and its tests are `scripts/privacy/test_sweep.py`.
 
 ## Caller
@@ -38,6 +38,29 @@ The workflow sets up Python 3.15 with `actions/setup-python` and fails closed be
 
 The called job is named `Privacy sweep`, so with the caller above the check run is
 `privacy-sweep / Privacy sweep`. Require that full name in the branch ruleset.
+
+### Before distributing the Python 3.15 floor
+
+The `privacy-sweep.yml` and `pr-metadata.yml` reusables provision and check Python 3.15 before
+running their hub copy. Check that your pin includes those steps. A job that calls its checkout's
+`.github/privacy/sweep` directly must set up Python 3.15 in that job first. Invoke the sweep with
+the interpreter selected by that setup and propagate a non-zero result. Do not depend on the
+runner image's default `python3`.
+
+For pre-push hooks, provision a trusted Python 3.15 on each host and use its absolute path. Update
+both the hook installer and already installed hooks. A missing interpreter must block the push,
+not skip the sweep or fall back to an older interpreter. Test the installed hook with the PATH Git
+actually gives it, not just from an interactive shell. See the
+[shared Python standard](../python-standard.md#run-scripts-with-the-right-interpreter) for hook
+interpreter selection. Check the selected version in both paths before invoking the sweep: the old
+copy still accepts Python 3.12 to 3.14.
+
+Land and verify those prerequisites before merging the floor change: a push to hub `main` that
+changes the vended script triggers `vend-sync`. For each receiving caller, check that clean input
+passes, a seeded finding blocks, and an old or missing interpreter blocks. Review that the sync
+dry run lists only `.github/privacy/sweep` and its `.vended.json` record. In agent-history, update
+the exact-byte assertion in the same pull request as the copied script. Require green checks on
+every sync pull request.
 
 ### Inputs
 
@@ -155,14 +178,14 @@ failing run.
 
 ## Local run
 
-From the repository root:
+From the repository root, with Python 3.15 on your PATH:
 
 ```bash
-python3 .github/privacy/sweep --staged            # the lines staged for the next commit
-python3 .github/privacy/sweep                     # the lines this branch adds over the default base
-python3 .github/privacy/sweep --base upstream/main
-python3 .github/privacy/sweep --files docs/       # whole files; a directory is walked
-python3 .github/privacy/sweep --self-test
+python3.15 .github/privacy/sweep --staged            # the lines staged for the next commit
+python3.15 .github/privacy/sweep                     # the lines this branch adds over the default base
+python3.15 .github/privacy/sweep --base upstream/main
+python3.15 .github/privacy/sweep --files docs/       # whole files; a directory is walked
+python3.15 .github/privacy/sweep --self-test
 ```
 
 In this repository the script is `vended/privacy/sweep`.
@@ -203,4 +226,4 @@ to stderr.
 | --- | --- |
 | 0 | Clean. |
 | 1 | Findings. |
-| 2 | Cannot sweep: a missing or empty default patterns file, a pattern outside the portable subset, a malformed exempt entry, an unknown ref, an undecidable default base, a git failure or any crash. Nothing counts as clean. |
+| 2 | Cannot sweep: Python older than 3.15, a missing or empty default patterns file, a pattern outside the portable subset, a malformed exempt entry, an unknown ref, an undecidable default base, a git failure or any crash. Nothing counts as clean. |
