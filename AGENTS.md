@@ -23,9 +23,13 @@ The `binaries` reusable reads Go from the caller's `go.mod` by default; an expli
 Renovate regex managers use `extractVersionTemplate` for a fixed extraction expression;
 `extractVersion` is a capture group, not a supported custom-manager config field.
 
-The actionlint reusable accepts the official `ubuntu-26.04` runner through an exact
-diagnostic exemption until upstream supports it; other unknown labels still fail and
-caller actionlint configuration remains in effect.
+The `actionlint.yml` reusable (keeping its filename, job ID `actionlint`, and display name
+`Run actionlint` for caller and ruleset compatibility) runs pinned `jdx/arbitre` with
+`--profile correctness`. It supports `ubuntu-26.04`, `ubuntu-26.04-arm`, `job.workflow_sha`,
+and parallel steps natively, reuses a verified pre-baked `arbitre` when both its binary
+SHA-256 and version match, and falls back to downloading the verified Linux `X64` or `ARM64`
+release tarball. Caller `.github/arbitre.yaml` and `.github/actionlint.yaml` configuration
+remains in effect.
 
 ## Gate
 
@@ -33,10 +37,10 @@ caller actionlint configuration remains in effect.
 just check
 ```
 
-`fmt-check` + `lint` (Ruff, actionlint, zizmor, shellcheck) + `typecheck` (ty) +
+`fmt-check` + `lint` (Ruff, arbitre, zizmor, shellcheck) + `typecheck` (ty) +
 `test` (shell, Python, Node and the privacy sweep) + `check-vended`. Run `uv sync --locked`
 with Python 3.15 before the first gate run or after a lockfile update. `just setup` installs
-pinned actionlint and zizmor into `.tools/`; it is idempotent.
+pinned arbitre and zizmor into `.tools/`; it is idempotent.
 
 `ci.yml` sets up the locked Python 3.15 project, then runs the same `just check`. It separately
 dogfoods the `actionlint` and `zizmor` reusables against this repo so those reusables get tested at all. The `codeql` reusable runs from `codeql-self.yml` on push to main and weekly, never on
@@ -119,8 +123,8 @@ This repo's task surface is a `justfile`. Discover it, don't guess it:
     just --show <recipe>               # what a recipe actually runs
 
 - `just check` is the full gate and is exactly what CI enforces. It must pass before you commit.
-- Prefer `just <recipe>` over the underlying tool. If you are typing `actionlint`, you want
-  `just lint`.
+- Prefer `just <recipe>` over the underlying tool. If you are typing `arbitre` or `actionlint`,
+  you want `just lint`.
 - Run `just` with stdin from /dev/null. Recipes marked `[confirm]` are destructive — stop and ask
   before running one; never pass `--yes` or `JUST_YES=1`.
 - If a task you need does not exist, add a recipe with a `#` doc comment and a `[group(...)]` rather

@@ -69,6 +69,9 @@ RUN set -eu; b="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/arm64"; \
     echo "$(curl -fsSL "$b/kubectl.sha256")  kubectl" | sha256sum -c -; \
     install -m 0755 kubectl /opt/sandbox/bin/kubectl; rm -f kubectl
 
+# Keep actionlint alongside arbitre temporarily so vended .grafana/Dockerfile
+# copies referencing `actionlint --version` stay green until the sandbox digest
+# rolls out and vended Dockerfiles switch over.
 # renovate: datasource=github-releases depName=rhysd/actionlint
 ARG ACTIONLINT_VERSION=v1.7.12
 RUN set -eu; v="${ACTIONLINT_VERSION#v}"; f="actionlint_${v}_linux_arm64.tar.gz"; \
@@ -76,6 +79,14 @@ RUN set -eu; v="${ACTIONLINT_VERSION#v}"; f="actionlint_${v}_linux_arm64.tar.gz"
     curl -fsSLo "$f" "$b/$f"; \
     curl -fsSL "$b/actionlint_${v}_checksums.txt" | grep "  $f\$" | sha256sum -c -; \
     tar -xzf "$f" actionlint; install -m 0755 actionlint /opt/sandbox/bin/actionlint; rm -f "$f" actionlint
+
+# renovate: datasource=github-releases depName=jdx/arbitre
+ARG ARBITRE_VERSION=v3.2.0
+RUN set -eu; v="${ARBITRE_VERSION#v}"; f="arbitre_${v}_linux_arm64.tar.gz"; \
+    b="https://github.com/jdx/arbitre/releases/download/v${v}"; \
+    curl -fsSLo "$f" "$b/$f"; \
+    curl -fsSL "$b/arbitre_${v}_checksums.txt" | grep "  $f\$" | sha256sum -c -; \
+    tar -xzf "$f" arbitre; install -m 0755 arbitre /opt/sandbox/bin/arbitre; rm -f "$f" arbitre
 
 # A python-build-standalone musl build: statically linked, so it runs on any Alpine.
 # The vended Dockerfile points UV_PYTHON_INSTALL_DIR here, so uv finds it without a download.

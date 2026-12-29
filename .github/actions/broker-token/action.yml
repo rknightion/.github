@@ -179,9 +179,12 @@ runs:
         BAO_ROLE: ${{ inputs.role || inputs.permission-set }}
       run: |
         set -euo pipefail
-        # BAO_RESOLVE is expanded unquoted below so it splits into two words. A
-        # bracketed IPv6 pin is also a glob pattern: no pathname expansion here.
-        set -f
+        # Parse optional BAO_RESOLVE into an argv array so curl receives --resolve <pin>
+        # without word splitting or pathname expansion of bracketed IPv6 pins.
+        bao_resolve_args=()
+        if [ -n "${BAO_RESOLVE:-}" ]; then
+          read -r -a bao_resolve_args <<< "${BAO_RESOLVE}"
+        fi
         tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
         # `curl --fail-with-body` would be the obvious way to surface an error
@@ -258,13 +261,13 @@ runs:
         python3 -c 'import json,os,sys; print(json.dumps({"role": os.environ["BAO_ROLE"], "jwt": open(sys.argv[1]).read().strip()}))' \
           "$tmp/jwt.txt" > "$tmp/login.json"
         req "$tmp/auth.json" "auth/gha/login" \
-          ${BAO_RESOLVE} -X POST "${BAO_ADDR}/v1/auth/gha/login" \
+          "${bao_resolve_args[@]}" -X POST "${BAO_ADDR}/v1/auth/gha/login" \
           -H 'Content-Type: application/json' --data-binary @"$tmp/login.json"
         bao_token=$(python3 -c 'import sys,json; print(json.load(open(sys.argv[1]))["auth"]["client_token"])' "$tmp/auth.json")
         mask "the OpenBao token" "$bao_token"
 
         req "$tmp/token.json" "the token mint" \
-          ${BAO_RESOLVE} -H "X-Vault-Token: ${bao_token}" \
+          "${bao_resolve_args[@]}" -H "X-Vault-Token: ${bao_token}" \
           -X POST "${BAO_ADDR}/v1/github-app-broker/token/${PERMISSION_SET}"
 
         gh_token=$(python3 -c 'import sys,json; print(json.load(open(sys.argv[1]))["data"]["token"])' "$tmp/token.json")

@@ -1,9 +1,12 @@
 name: actionlint (reusable)
 
 # Reusable correctness linter for GitHub Actions workflow YAML (expression types,
-# wrong inputs, embedded shell via ShellCheck). Complements zizmor (security) and
-# CodeQL's `actions` language (dataflow). Non-gating: reports problems, does not
-# upload SARIF. actionlint and its Linux artifact checksum are pinned here.
+# wrong inputs, embedded shell via ShellCheck) powered by jdx/arbitre with
+# --profile correctness. Complements zizmor (security) and CodeQL's `actions`
+# language (dataflow). Non-gating: reports problems, does not upload SARIF.
+# Filename, job ID (`actionlint`), and job name (`Run actionlint`) stay
+# unchanged so callers and rulesets keep working. arbitre and its Linux
+# artifact and binary checksums are pinned here.
 
 on:
   workflow_call:
@@ -52,7 +55,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
-          RELEVANT: '^\.github/(workflows|actions)/|^\.github/actionlint\.ya?ml$|(^|/)action\.ya?ml$'
+          RELEVANT: '^\.github/(workflows|actions)/|^\.github/(arbitre|actionlint)\.ya?ml$|(^|/)action\.ya?ml$'
         run: |
           set -uo pipefail
           full() { echo "Running the full check: $1"; echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; }
@@ -83,29 +86,51 @@ jobs:
         if: ${{ steps.scope.outputs.run == 'true' }}
         shell: bash
         env:
-          ACTIONLINT_VERSION: 1.7.12
-          ACTIONLINT_LINUX_AMD64_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+          ARBITRE_VERSION: '3.2.0'
+          ARBITRE_LINUX_AMD64_SHA256: '6773f6aa86ec80d1a613f2b5e27e93ba54100581e36499bdffa4df9325d055f3'
+          ARBITRE_LINUX_ARM64_SHA256: '3e2674a588bcec47047b0a722b144e0712b04f93f629ad6ee4b0234356c37894'
+          ARBITRE_LINUX_AMD64_BIN_SHA256: '8426d63c5c2cb69fbe6409685f76f45595321d6850953b9fdd15175c10517065'
+          ARBITRE_LINUX_ARM64_BIN_SHA256: 'b29687d486680c60fbd9157bacdbd12ceef3e4d36011541faefd18908561b64a'
           RUNNER_ARCH: ${{ runner.arch }}
           RUNNER_OS: ${{ runner.os }}
         run: |
-          # actionlint 1.7.12 predates this official hosted runner (upstream #682).
-          # Keep caller config intact and exempt only this exact label diagnostic.
-          known_runner='^label "ubuntu-26\.04" is unknown\.'
-          if command -v actionlint >/dev/null 2>&1; then
-            installed_version="$(actionlint -version | sed -n '1{s/^v//;p;}')"
-            if [ "${installed_version}" != "${ACTIONLINT_VERSION}" ]; then
-              printf 'actionlint version mismatch: installed=%s expected=%s\n' \
-                "${installed_version:-<unknown>}" "${ACTIONLINT_VERSION}" >&2
+          set -euo pipefail
+          if [ "${RUNNER_OS}" != "Linux" ]; then
+            printf 'arbitre fallback supports Linux only (os=%s arch=%s)\n' \
+              "${RUNNER_OS}" "${RUNNER_ARCH}" >&2
+            exit 1
+          fi
+          case "${RUNNER_ARCH}" in
+            X64)
+              arch="amd64"
+              expected_sha="${ARBITRE_LINUX_AMD64_SHA256}"
+              expected_bin_sha="${ARBITRE_LINUX_AMD64_BIN_SHA256}"
+              ;;
+            ARM64)
+              arch="arm64"
+              expected_sha="${ARBITRE_LINUX_ARM64_SHA256}"
+              expected_bin_sha="${ARBITRE_LINUX_ARM64_BIN_SHA256}"
+              ;;
+            *)
+              printf 'arbitre fallback does not support arch=%s (os=%s)\n' \
+                "${RUNNER_ARCH}" "${RUNNER_OS}" >&2
               exit 1
+              ;;
+          esac
+          arbitre_bin=""
+          if prebaked="$(command -v arbitre 2>/dev/null || true)" \
+            && [ -n "${prebaked}" ] && [ -f "${prebaked}" ] && [ -x "${prebaked}" ] \
+            && printf '%s  %s\n' "${expected_bin_sha}" "${prebaked}" | sha256sum --check --strict >/dev/null 2>&1; then
+            installed_version="$("${prebaked}" --version 2>&1 | sed -n '1{s/^v//;p;}' || true)"
+            if [ "${installed_version}" = "${ARBITRE_VERSION}" ]; then
+              printf 'Reusing verified pre-baked arbitre %s (%s)\n' "${installed_version}" "${prebaked}"
+              arbitre_bin="${prebaked}"
             fi
-            actionlint -color -ignore "$known_runner"
-          else
-            if [ "${RUNNER_OS}" != "Linux" ] || [ "${RUNNER_ARCH}" != "X64" ]; then
-              printf 'actionlint is not on PATH and no fallback artifact exists for os=%s arch=%s\n' \
-                "${RUNNER_OS}" "${RUNNER_ARCH}" >&2
-              exit 1
-            fi
-            archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          fi
+          if [ -z "${arbitre_bin}" ]; then
+            scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/arbitre-download.XXXXXX")"
+            trap 'rm -rf -- "${scratch}"' EXIT
+            archive="arbitre_${ARBITRE_VERSION}_linux_${arch}.tar.gz"
             curl \
               --retry 5 \
               --retry-all-errors \
@@ -114,9 +139,12 @@ jobs:
               --show-error \
               --silent \
               --location \
-              --output "${archive}" \
-              "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
-            printf '%s  %s\n' "${ACTIONLINT_LINUX_AMD64_SHA256}" "${archive}" | sha256sum --check --strict
-            tar -xzf "${archive}" actionlint
-            ./actionlint -color -ignore "$known_runner"
+              --output "${scratch}/${archive}" \
+              "https://github.com/jdx/arbitre/releases/download/v${ARBITRE_VERSION}/${archive}"
+            printf '%s  %s\n' "${expected_sha}" "${scratch}/${archive}" | sha256sum --check --strict
+            tar -xzf "${scratch}/${archive}" -C "${scratch}" arbitre
+            printf '%s  %s\n' "${expected_bin_sha}" "${scratch}/arbitre" | sha256sum --check --strict
+            chmod 0755 "${scratch}/arbitre"
+            arbitre_bin="${scratch}/arbitre"
           fi
+          "${arbitre_bin}" --profile correctness --color=always

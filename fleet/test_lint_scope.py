@@ -170,7 +170,10 @@ class ActionlintScope(PullRequestScope, ScopeCase):
         ".github/workflows/ci.yml",
         ".github/actions/x/action.yml",
         "tools/action.yaml",
+        ".github/arbitre.yaml",
+        ".github/arbitre.yml",
         ".github/actionlint.yaml",
+        ".github/actionlint.yml",
     )
 
 
