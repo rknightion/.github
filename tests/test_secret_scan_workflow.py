@@ -41,7 +41,7 @@ BETTERLEAKS_SHAS = {
 }
 BETTERLEAKS_BIN_SHAS = {
     "X64": "c3c86d18e84ff8108dfc0b67f5ad7655ad57d7af680ba15ed8b588a4d94b43a3",
-    "ARM64": "2f05edf405d727a38ea051536c98e8b548ed6abdc09f748b2c22db3b679ecb8ad",
+    "ARM64": "2f05edf405d27a38ea051536c98e8b548ed6abdc09f748b2c22db3b679ecb8ad",
 }
 
 TRUFFLEHOG_VERSION = "3.100.1"
@@ -213,6 +213,11 @@ class SecretScanStructureTest(unittest.TestCase):
         self.assertEqual(th_env["TRUFFLEHOG_LINUX_ARM64_SHA256"], TRUFFLEHOG_SHAS["ARM64"])
         self.assertEqual(th_env["TRUFFLEHOG_LINUX_AMD64_BIN_SHA256"], TRUFFLEHOG_BIN_SHAS["X64"])
         self.assertEqual(th_env["TRUFFLEHOG_LINUX_ARM64_BIN_SHA256"], TRUFFLEHOG_BIN_SHAS["ARM64"])
+
+        for env_map in (bl_env, th_env):
+            for key, value in env_map.items():
+                if key.endswith("_SHA256"):
+                    self.assertRegex(value, r"^[0-9a-f]{64}$", f"{key} must be 64-hex SHA-256")
 
 
 class InstallerExecutionTest(unittest.TestCase):
