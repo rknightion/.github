@@ -22,6 +22,20 @@ ZIZMOR_INPUT_NAMES = {
 ACTIONLINT_INPUT_RE = re.compile(
     r"^(?:\.github/(?:workflows|actions)/|\.github/actionlint\.ya?ml$|(?:.+/)?action\.ya?ml$)"
 )
+DEPENDENCY_REVIEW_INPUT_RE = re.compile(
+    r"(?:^|/)(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?"
+    r"|requirements[^/]*\.(?:txt|in)|constraints\.txt|Pipfile(?:\.lock)?|poetry\.lock|pyproject\.toml"
+    r"|uv\.lock|pdm\.lock|setup\.(?:py|cfg)|environment\.ya?ml|go\.(?:mod|sum|work)|Cargo\.(?:toml|lock)"
+    r"|pom\.xml|build\.gradle(?:\.kts)?|settings\.gradle(?:\.kts)?|gradle\.lockfile|libs\.versions\.toml"
+    r"|build\.sbt|Gemfile(?:\.lock)?|[^/]*\.gemspec|composer\.(?:json|lock)"
+    r"|[^/]*\.(?:csproj|fsproj|vbproj|sln|nuspec)|packages\.(?:config|lock\.json)"
+    r"|Directory\.(?:Packages|Build)\.(?:props|targets)|paket\.(?:dependencies|lock)"
+    r"|Package(?:\.resolved|\.swift)|Podfile(?:\.lock)?|Cartfile(?:\.resolved)?"
+    r"|pubspec\.(?:ya?ml|lock)|mix\.(?:exs|lock)|rebar\.config|project\.clj|deps\.edn"
+    r"|vcpkg\.json|conanfile\.(?:txt|py)|Dockerfile[^/]*|[^/]*\.dockerfile"
+    r"|docker-compose[^/]*\.ya?ml|compose[^/]*\.ya?ml|[^/]*\.tf|\.terraform\.lock\.hcl"
+    r"|action\.ya?ml)$|^\.github/(?:workflows|actions)/|^\.github/dependabot\.ya?ml$"
+)
 
 
 def git(repository, *args):
@@ -83,6 +97,10 @@ def is_actionlint_input(name):
     return bool(ACTIONLINT_INPUT_RE.match(name))
 
 
+def is_dependency_review_input(name):
+    return bool(DEPENDENCY_REVIEW_INPUT_RE.search(name))
+
+
 def _tree_entries(repository, revision):
     tree = git(repository, "ls-tree", "-r", "-t", "-z", "--full-tree", revision)
     entries = tree.split(b"\0")
@@ -134,12 +152,34 @@ def has_unverified_actionlint_input(repository, revision):
     return False
 
 
-def classify(repository, base, head, *, zizmor_policy=None, actionlint_scope=False):
+def has_unverified_dependency_review_input(repository, revision):
+    for header, path in _tree_entries(repository, revision):
+        if not header.startswith(b"120000 "):
+            continue
+        text = path.decode("utf-8")
+        if text == ".github" or is_dependency_review_input(text):
+            return True
+    return False
+
+
+def classify(
+    repository,
+    base,
+    head,
+    *,
+    zizmor_policy=None,
+    actionlint_scope=False,
+    dependency_review_scope=False,
+):
     try:
         files = changed_files(repository, base, head)
     except (OSError, subprocess.CalledProcessError, ValueError) as error:
         print(f"Pull request file list unavailable. Running full lint. ({error})", file=sys.stderr)
-        return {"skip-zizmor": "false", "skip-actionlint": "false"}
+        return {
+            "skip-zizmor": "false",
+            "skip-actionlint": "false",
+            "skip-dependency-review": "false",
+        }
 
     # Custom policy paths can overlap the documentation paths, including after a rename.
     default_policy = zizmor_policy is not None and Path(zizmor_policy) == DEFAULT_ZIZMOR_CONFIG
@@ -176,10 +216,28 @@ def classify(repository, base, head, *, zizmor_policy=None, actionlint_scope=Fal
             )
             skip_actionlint = False
 
+    skip_dependency_review = (
+        dependency_review_scope
+        and bool(files)
+        and all(regular and not is_dependency_review_input(name) for _, name, regular in files)
+    )
+    if skip_dependency_review:
+        try:
+            skip_dependency_review = not any(
+                has_unverified_dependency_review_input(repository, ref) for ref in (base, head)
+            )
+        except (OSError, subprocess.CalledProcessError, ValueError) as error:
+            print(
+                f"Dependency review inputs could not be verified. Running dependency review. ({error})",
+                file=sys.stderr,
+            )
+            skip_dependency_review = False
+
     print(f"Classified {len(files)} changed paths from the pinned pull request commits.")
     return {
         "skip-zizmor": str(skip_zizmor).lower(),
         "skip-actionlint": str(skip_actionlint).lower(),
+        "skip-dependency-review": str(skip_dependency_review).lower(),
     }
 
 
@@ -211,6 +269,7 @@ def read_args():
     classification.add_argument("head")
     classification.add_argument("--zizmor-policy")
     classification.add_argument("--actionlint-scope", action="store_true")
+    classification.add_argument("--dependency-review-scope", action="store_true")
     config = commands.add_parser("zizmor-config")
     config.add_argument("tree", type=Path)
     config.add_argument("name")
@@ -226,6 +285,7 @@ def main():
             args.head,
             zizmor_policy=args.zizmor_policy,
             actionlint_scope=args.actionlint_scope,
+            dependency_review_scope=args.dependency_review_scope,
         )
     else:
         try:

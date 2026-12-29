@@ -41,9 +41,22 @@ class PullRequestDiffTests(unittest.TestCase):
         self.git("commit", "-m", "test fixture")
         return self.git("rev-parse", "HEAD")
 
-    def classify(self, base, head, *, policy=".github/zizmor.yml", actionlint_scope=False):
+    def classify(
+        self,
+        base,
+        head,
+        *,
+        policy=".github/zizmor.yml",
+        actionlint_scope=False,
+        dependency_review_scope=False,
+    ):
         return metadata.classify(
-            self.tree, base, head, zizmor_policy=policy, actionlint_scope=actionlint_scope
+            self.tree,
+            base,
+            head,
+            zizmor_policy=policy,
+            actionlint_scope=actionlint_scope,
+            dependency_review_scope=dependency_review_scope,
         )
 
     def test_only_markdown_and_base_advance(self):
@@ -56,7 +69,7 @@ class PullRequestDiffTests(unittest.TestCase):
         self.git("switch", "pr")
         self.assertEqual(
             self.classify(base, head),
-            {"skip-zizmor": "true", "skip-actionlint": "false"},
+            {"skip-zizmor": "true", "skip-actionlint": "false", "skip-dependency-review": "false"},
         )
 
     def test_deleted_workflow_cannot_become_docs_only_by_move(self):
@@ -64,7 +77,7 @@ class PullRequestDiffTests(unittest.TestCase):
         head = self.commit()
         self.assertEqual(
             self.classify(self.base, head),
-            {"skip-zizmor": "false", "skip-actionlint": "false"},
+            {"skip-zizmor": "false", "skip-actionlint": "false", "skip-dependency-review": "false"},
         )
 
     def test_workflow_config_action_and_script_paths_select_lint(self):
@@ -132,7 +145,11 @@ class PullRequestDiffTests(unittest.TestCase):
                 result = self.classify(base, head)
                 self.assertEqual(
                     result,
-                    {"skip-zizmor": "false", "skip-actionlint": "false"},
+                    {
+                        "skip-zizmor": "false",
+                        "skip-actionlint": "false",
+                        "skip-dependency-review": "false",
+                    },
                 )
 
     def test_unreadable_zizmor_path_keeps_lint_proof(self):
@@ -142,7 +159,7 @@ class PullRequestDiffTests(unittest.TestCase):
         head = self.commit()
         self.assertEqual(
             self.classify(self.base, head),
-            {"skip-zizmor": "false", "skip-actionlint": "false"},
+            {"skip-zizmor": "false", "skip-actionlint": "false", "skip-dependency-review": "false"},
         )
 
     def test_ignored_gitlink_changes_cannot_disappear_from_proof(self):
@@ -171,7 +188,11 @@ class PullRequestDiffTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     self.classify(base, head),
-                    {"skip-zizmor": "false", "skip-actionlint": "false"},
+                    {
+                        "skip-zizmor": "false",
+                        "skip-actionlint": "false",
+                        "skip-dependency-review": "false",
+                    },
                 )
 
     def test_unknown_or_empty_diff_runs_lint(self):
@@ -186,7 +207,11 @@ class PullRequestDiffTests(unittest.TestCase):
             with self.subTest(base=base, head=head):
                 self.assertEqual(
                     self.classify(base, head),
-                    {"skip-zizmor": "false", "skip-actionlint": "false"},
+                    {
+                        "skip-zizmor": "false",
+                        "skip-actionlint": "false",
+                        "skip-dependency-review": "false",
+                    },
                 )
 
     def test_shallow_history_runs_lint_even_with_only_documentation_at_head(self):
@@ -201,8 +226,9 @@ class PullRequestDiffTests(unittest.TestCase):
                 head,
                 zizmor_policy=".github/zizmor.yml",
                 actionlint_scope=True,
+                dependency_review_scope=True,
             ),
-            {"skip-zizmor": "false", "skip-actionlint": "false"},
+            {"skip-zizmor": "false", "skip-actionlint": "false", "skip-dependency-review": "false"},
         )
 
     def test_actionlint_scope_skips_non_workflow_diffs_only_when_enabled(self):
@@ -273,6 +299,60 @@ class PullRequestDiffTests(unittest.TestCase):
         head = self.commit_index()
         self.assertEqual(
             self.classify(base, head, actionlint_scope=True)["skip-actionlint"],
+            "false",
+        )
+
+    def test_dependency_review_scope_skips_unrelated_and_runs_on_manifests(self):
+        for path in ("docs/guide.md", "src/app.py", "README.md"):
+            with self.subTest(path=path):
+                self.git("reset", "--hard", self.base)
+                self.write(path, "Content\n")
+                head = self.commit()
+                self.assertEqual(
+                    self.classify(self.base, head, dependency_review_scope=False)[
+                        "skip-dependency-review"
+                    ],
+                    "false",
+                )
+                self.assertEqual(
+                    self.classify(self.base, head, dependency_review_scope=True)[
+                        "skip-dependency-review"
+                    ],
+                    "true",
+                )
+
+        for path in (
+            "go.mod",
+            "go.sum",
+            "package.json",
+            "web/pnpm-lock.yaml",
+            "pyproject.toml",
+            "uv.lock",
+            "Dockerfile",
+            "deploy/docker-compose.yml",
+            "infra/main.tf",
+            ".github/workflows/ci.yml",
+            ".github/dependabot.yml",
+        ):
+            with self.subTest(manifest=path):
+                self.git("reset", "--hard", self.base)
+                self.write(path, "content\n")
+                head = self.commit()
+                self.assertEqual(
+                    self.classify(self.base, head, dependency_review_scope=True)[
+                        "skip-dependency-review"
+                    ],
+                    "false",
+                )
+
+        self.git("reset", "--hard", self.base)
+        self.write("docs/deps.txt", "mod\n")
+        (self.tree / "go.mod").symlink_to("docs/deps.txt")
+        base = self.commit()
+        self.write("docs/deps.txt", "mod2\n")
+        head = self.commit()
+        self.assertEqual(
+            self.classify(base, head, dependency_review_scope=True)["skip-dependency-review"],
             "false",
         )
 
