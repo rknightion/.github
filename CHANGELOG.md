@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.70.0](https://github.com/rknightion/.github/compare/v1.69.13...v1.70.0) (2026-12-29)
+
+
+### Features
+
+* **ci:** add helm-validate concurrency-suffix, pre-baked scanner reuse, and packed dependency-review ([#894](https://github.com/rknightion/.github/issues/894)) ([282d48f](https://github.com/rknightion/.github/commit/282d48f82368c1d0b4061bd70ee54a65473a34ab))
+* **ci:** switch actionlint reusable to arbitre 3.2.0 --profile correctness ([#898](https://github.com/rknightion/.github/issues/898)) ([054aab9](https://github.com/rknightion/.github/commit/054aab9b3d4fdd76d22bec35cfb71bc41e7efca1))
+
+
+### Bug Fixes
+
+* accept declared Ubuntu 26.04 runners in workflow policy ([#902](https://github.com/rknightion/.github/issues/902)) ([40764d5](https://github.com/rknightion/.github/commit/40764d5cc139553f2224ba1483c50930f6790914))
+* align OpenBao request handling and session configuration ([#901](https://github.com/rknightion/.github/issues/901)) ([781189d](https://github.com/rknightion/.github/commit/781189d84bbfa7ea19c01e0f9710159bdeaf832c))
+* **ci:** align Zizmor with the released action lock and remove unused helpers ([#911](https://github.com/rknightion/.github/issues/911)) ([17fbc95](https://github.com/rknightion/.github/commit/17fbc95797389ff6d599b2f439cb8c3e7e82e38f))
+* isolate CodeQL scripts and refine release selection and lint scope ([#903](https://github.com/rknightion/.github/issues/903)) ([549ef1e](https://github.com/rknightion/.github/commit/549ef1ed917f7e2c3f14849756399196887eba59))
+* isolate reusable workflow pushes from scheduled runs ([#904](https://github.com/rknightion/.github/issues/904)) ([a262539](https://github.com/rknightion/.github/commit/a262539cd70d9316f3755756bf0fcc4b1a66f830))
+* pin the sandbox uv image to its multi-platform index ([#910](https://github.com/rknightion/.github/issues/910)) ([03f232d](https://github.com/rknightion/.github/commit/03f232dd5bee9c7fafd40b8aa0a32178e503bd15))
+* **secret-scan:** correct 64-hex arm64 binary SHA-256 for betterleaks ([#895](https://github.com/rknightion/.github/issues/895)) ([73ef14b](https://github.com/rknightion/.github/commit/73ef14b65736e0ba9bceb728f7646817ba05acdc))
+* **workflow-policy:** reject all arbitre ignore comment prefixes ([#899](https://github.com/rknightion/.github/issues/899)) ([88ac648](https://github.com/rknightion/.github/commit/88ac6486ab982c09c36d14169ac6c112ef61b19e))
+
+
+### Build & CI
+
+* **deps:** update dependency zizmor to v1.34.0 ([#908](https://github.com/rknightion/.github/issues/908)) ([1474370](https://github.com/rknightion/.github/commit/147437074693be70c9506ac35c137f9159a4c28d))
+* **deps:** update ghcr.io/zizmorcore/zizmor docker tag to v1.34.0 ([#909](https://github.com/rknightion/.github/issues/909)) ([409c0d3](https://github.com/rknightion/.github/commit/409c0d38cded95fabdc5df019d79ac8868805995))
+* release the hub once a day unless a security change is waiting ([#892](https://github.com/rknightion/.github/issues/892)) ([800c0c2](https://github.com/rknightion/.github/commit/800c0c27f8e68f4f13499065e897948a4ab110c9))
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 7dc6d2a ([#900](https://github.com/rknightion/.github/issues/900)) ([a2d4f39](https://github.com/rknightion/.github/commit/a2d4f391231ae712ab19093928d920b8b1bf868c))
+
 ## [1.69.13](https://github.com/rknightion/.github/compare/v1.69.12...v1.69.13) (2026-12-28)
 
 
