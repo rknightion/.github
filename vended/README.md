@@ -81,7 +81,8 @@ new version of a hub workflow.
 
 A job that needs an image other than `ubuntu-24.04` is named in `runners` and must match exactly (a
 matrix job also runs on `${{ matrix.runner }}`), and its workflow is checked whatever its triggers
-are. Only images in `HOSTED_IMAGES` in `collect.rb` can be named.
+are. Only images in `HOSTED_IMAGES` in `collect.rb` can be named. This includes `ubuntu-26.04`
+and `ubuntu-26.04-arm`.
 
 A new version or exception therefore merges before the pin bump or job that uses it.
 
