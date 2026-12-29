@@ -1,8 +1,7 @@
 """The hub's release cadence: which release PRs self-arm-automerge arms, and when.
 
-Feature, fix and breaking-change releases are armed at once; a release of only chore-class
-changes waits for the daily scheduled run; a manual dispatch or the release: ready label
-always arms. Runs the real step shell from self-arm-automerge.yml against a fake gh that
+A release waits for the daily scheduled run, unless its notes hold a change with the security
+scope; a manual dispatch or the release: ready label always arms. Runs the real step shell from self-arm-automerge.yml against a fake gh that
 records what it was asked to do.
 """
 
@@ -50,11 +49,11 @@ def section(kind):
     )
 
 
-def notes(*sections):
+def notes(*sections, scope="x"):
     body = ":robot: I have created a release *beep* *boop*\n---\n\n\n"
     body += "## [1.36.0](https://github.com/example/compare/v1.35.0...v1.36.0) (2026-11-28)\n\n"
     for name in sections:
-        body += f"\n### {name}\n\n* **x:** a change ([#1](https://example.test/1))\n"
+        body += f"\n### {name}\n\n* **{scope}:** a change ([#1](https://example.test/1))\n"
     return (
         body
         + "\n---\nThis PR was generated with [Release Please](https://github.com/googleapis/release-please)."
@@ -148,22 +147,23 @@ class Cadence(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.armed(calls), [])
 
-    def test_feature_fix_or_breaking_release_arms_at_once(self):
-        for sections in (
-            (section("feat"),),
-            (section("fix"),),
-            ("⚠ BREAKING CHANGES", section("chore")),
-            (section("chore"), section("fix"), section("ci")),
-        ):
-            with self.subTest(sections=sections):
-                self.assertArmed(*self.run_step("pull_request", notes(*sections)))
-
-    def test_chore_class_release_waits_for_the_daily_run(self):
-        for kind in ("chore", "ci", "build", "docs", "refactor", "perf"):
+    def test_security_change_arms_at_once(self):
+        for kind in ("fix", "feat", "chore"):
             with self.subTest(kind=kind):
-                result, calls = self.run_step("pull_request", notes(section(kind)))
+                body = notes(section("ci")) + notes(section(kind), scope="security")
+                self.assertArmed(*self.run_step("pull_request", body))
+
+    def test_any_other_release_waits_for_the_daily_run(self):
+        kinds = ("feat", "fix", "chore", "ci", "build", "docs", "refactor", "perf")
+        for name in (*map(section, kinds), "⚠ BREAKING CHANGES"):
+            with self.subTest(section=name):
+                result, calls = self.run_step("pull_request", notes(name))
                 self.assertWaiting(result, calls)
                 self.assertIn("06:00 UTC", result.stdout)
+
+    def test_mentioning_security_is_not_the_security_scope(self):
+        body = notes(section("fix")) + "* **ci:** pin the security scanner\n"
+        self.assertWaiting(*self.run_step("pull_request", body))
 
     def test_notes_it_cannot_read_arm_at_once(self):
         # Fail toward the old behaviour: an unreadable or truncated body releases now.
@@ -226,21 +226,11 @@ class Cadence(unittest.TestCase):
         self.assertEqual(len(merged), 1)
         self.assertIn("--label autorelease: pending", merged[0])
 
-    def test_headings_match_the_release_please_sections(self):
-        # The decision reads the notes' headings, so they must be the configured section names.
-        text = WORKFLOW.read_text()
-        headings = re.search(r"grep -qE '\^### \((.+?)\)\[\[:space:\]\]\*\$'", text)
-        if headings is None:
-            self.fail("missing release notes heading check")
-        pattern = headings.group(1).split("|")
-        self.assertEqual(
-            sorted(pattern), sorted([".*BREAKING CHANGES", section("feat"), section("fix")])
-        )
-        for kind in ("feat", "fix"):
-            entry = next(
-                s for s in CONFIG["packages"]["."]["changelog-sections"] if s["type"] == kind
-            )
-            self.assertFalse(entry.get("hidden", False))
+    def test_security_scope_matches_how_release_please_writes_an_entry(self):
+        # CHANGELOG.md is release-please's own output, so it shows the shape of a scoped entry.
+        entry = re.compile(r"^\* \*\*[\w-]+:\*\* ", re.MULTILINE)
+        self.assertRegex((ROOT / "CHANGELOG.md").read_text(), entry)
+        self.assertRegex(notes(section("fix"), scope="security"), entry)
 
     def test_triggers_and_guards(self):
         text = WORKFLOW.read_text()
@@ -373,7 +363,7 @@ class TagAfterAutoMerge(unittest.TestCase):
         self.assertEqual([c for c in calls if c.startswith("sleep")], ["sleep 30", "sleep 30"])
         self.assertTrue(all(c.startswith("pr view 42 ") for c in calls if c.startswith("pr view")))
 
-    def test_unarmed_chore_release_returns_at_once(self):
+    def test_unarmed_release_returns_at_once(self):
         result, calls = self.run_step([self.WAITING])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(self.dispatched(calls))
