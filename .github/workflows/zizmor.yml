@@ -51,7 +51,7 @@ jobs:
       contents: read
       actions: read
     env:
-      ZIZMOR_VERSION: '1.31.1'
+      ZIZMOR_VERSION: '1.33.1'
       ZIZMOR_DIAGNOSTIC_MODE: ${{ !(inputs.enforce && github.event_name == 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
     steps:
       # Scope: on a pull request, read the PR file list through the API (no checkout) and skip the
@@ -149,8 +149,8 @@ jobs:
           # Update this lock digest with the action pin and version above.
           lock="$scratch/requirements.txt"
           curl --fail --silent --show-error --retry 3 --proto '=https' --output "$lock" \
-            "https://raw.githubusercontent.com/zizmorcore/zizmor-action/53290badfa369cb0bf7ad16342cb62c2fa47ac7b/support/locks/zizmor-$ZIZMOR_VERSION.txt"
-          printf '%s  %s\n' 'beaab5d8a31b9f9005986244d8bf944ff2b12c330569ed169f947bae83f35bd1' "$lock" | sha256sum --check
+            "https://raw.githubusercontent.com/zizmorcore/zizmor-action/1b4550e929643b8b26a62303c6bd64814271a4f1/support/locks/zizmor-$ZIZMOR_VERSION.txt"
+          printf '%s  %s\n' '653059e333235408723865b86de28a3a40ab2b71b392bca2d77184a58ca8701b' "$lock" | sha256sum --check
           python3 -m venv "$scratch/venv"
           "$scratch/venv/bin/python" -m pip download --quiet --no-input --disable-pip-version-check \
             --only-binary=:all: --python-version=3.11 --no-deps --require-hashes \

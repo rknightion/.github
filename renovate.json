@@ -20,6 +20,14 @@
       "matchDepNames": ["rknightion/.github"],
       "semanticCommitType": "pin",
       "semanticCommitScope": "self"
+    },
+    {
+      "description": "Hold Zizmor tool updates at the latest version with a wheel lock in the pinned action. Once a released action ships a newer lock, bump the action, all tool pins, and the diagnostic lock commit and digest together, then raise this cap. Action updates themselves are not capped.",
+      "matchManagers": ["custom.regex", "github-actions"],
+      "matchFileNames": ["justfile", ".github/workflows/pr-metadata.yml"],
+      "matchDatasources": ["pypi", "docker"],
+      "matchPackageNames": ["zizmor", "ghcr.io/zizmorcore/zizmor"],
+      "allowedVersions": "<=1.33.1"
     }
   ],
   "pep723": {
