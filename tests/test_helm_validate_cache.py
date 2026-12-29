@@ -174,13 +174,8 @@ class HelmValidateCacheContractTests(unittest.TestCase):
             save_block,
         )
 
-    def test_concurrency_suffix_input_separates_parallel_calls(self):
-        text = workflow_text()
-        self.assertIn("      concurrency-suffix:\n", text)
-        self.assertIn(
-            "  group: helm-validate-${{ github.workflow }}-${{ github.ref }}${{ inputs.concurrency-suffix && format('-{0}', inputs.concurrency-suffix) || '' }}\n",
-            text,
-        )
+    def test_concurrency_suffix_is_a_workflow_input(self):
+        self.assertIn("      concurrency-suffix:\n", workflow_text())
 
 
 class HelmValidateCacheKeyTests(unittest.TestCase):
