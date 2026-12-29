@@ -52,8 +52,8 @@ jobs:
             # "paperless-dedupe"). An exact --head match silently finds nothing and
             # reports the repo as having no release PR at all.
             pr="$(gh pr list --repo "rknightion/${repo}" --state open --limit 100 \
-                   --json number,title,createdAt,headRefName,statusCheckRollup \
-                   --jq '[.[] | select(.headRefName | startswith("release-please--branches--main"))] | .[0] // empty')"
+                   --json number,title,createdAt,headRefName,statusCheckRollup,isCrossRepository \
+                   --jq '[.[] | select(.isCrossRepository == false and (.headRefName | startswith("release-please--branches--main")))] | .[0] // empty')"
             # Last STABLE release. Without the isPrerelease filter every repo on
             # the RC channel reports its newest -rc.N here, hiding how far behind
             # the actual shipped version is -- which is the whole point of the column.
@@ -68,7 +68,7 @@ jobs:
             fi
 
             num="$(printf '%s' "${pr}" | jq -r '.number')"
-            title="$(printf '%s' "${pr}" | jq -r '.title')"
+            title="$(printf '%s' "${pr}" | jq -r '.title | gsub("[|]"; "&#124;")')"
             created="$(printf '%s' "${pr}" | jq -r '.createdAt')"
             age=$(( ( $(date -u +%s) - $(date -u -d "${created}" +%s) ) / 86400 ))
             failed="$(printf '%s' "${pr}" \
@@ -108,7 +108,8 @@ jobs:
           } > "${body}"
 
           existing="$(gh issue list --repo "${REPO}" --state open \
-            --search 'Release train status in:title' --json number --jq '.[0].number // empty')"
+            --search 'Release train status in:title' --json number,title,author \
+            --jq '[.[] | select(.title == "Release train status" and .author.login == "app/github-actions")][0].number // empty')"
           if [ -n "${existing}" ]; then
             gh issue edit "${existing}" --repo "${REPO}" --body-file "${body}"
           else

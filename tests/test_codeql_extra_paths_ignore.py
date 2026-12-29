@@ -242,6 +242,42 @@ def run_config_builder(
         return proc, output_file.read_text(encoding="utf-8")
 
 
+class CodeqlPythonTests(unittest.TestCase):
+    def test_steps_resolve_standard_library_json(self) -> None:
+        steps = [step for step in parse_workflow_steps() if "python3 " in step["run"]]
+        self.assertEqual(len(steps), 2)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "json.py").touch()
+            (root / "results.sarif").write_text('{"runs": []}', encoding="utf-8")
+            env = {
+                "PATH": os.environ["PATH"],
+                "GITHUB_OUTPUT": str(root / "output"),
+                "EXTRA_PATHS_IGNORE": "[]",
+                "SARIF_DIR": tmp,
+                "THRESHOLD": "high",
+            }
+            for step in steps:
+                with self.subTest(step=step["name"]):
+                    script = step["run"].replace(
+                        "import json",
+                        "import importlib.util\nprint(importlib.util.find_spec('json').origin)\nimport json",
+                        1,
+                    )
+                    proc = subprocess.run(
+                        ["bash", "-c", script],
+                        cwd=tmp,
+                        env=env,
+                        text=True,
+                        capture_output=True,
+                        check=False,
+                    )
+                    self.assertEqual(
+                        Path(proc.stdout.splitlines()[0]).parts[-2:], ("json", "__init__.py")
+                    )
+                    self.assertEqual(proc.returncode, 0, proc.stderr)
+
+
 class CodeqlExtraPathsIgnoreTests(unittest.TestCase):
     def test_workflow_declares_input_and_wires_env_and_init_config(self) -> None:
         inputs = parse_workflow_inputs()

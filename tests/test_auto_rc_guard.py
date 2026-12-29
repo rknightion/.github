@@ -152,6 +152,7 @@ class AutoRcGuard(unittest.TestCase):
                 {
                     "number": 7,
                     "headRefName": "release-please--branches--main--components--x",
+                    "isCrossRepository": False,
                     "author": {"login": "app"},
                 }
             ]

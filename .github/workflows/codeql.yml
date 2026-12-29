@@ -166,7 +166,7 @@ jobs:
         env:
           EXTRA_PATHS_IGNORE: ${{ inputs.extra-paths-ignore }}
         run: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json
           import os
           import re
@@ -280,7 +280,7 @@ jobs:
           SARIF_DIR: ${{ steps.analyze.outputs.sarif-output }}
           THRESHOLD: ${{ inputs.fail-on-security-severity }}
         run: |
-          python3 - <<'PY'
+          python3 -I - <<'PY'
           import json
           import math
           import os

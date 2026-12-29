@@ -68,7 +68,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
-          RELEVANT: '^\.github/(workflows|actions)/|^\.github/(zizmor|dependabot)\.ya?ml$|(^|/)action\.ya?ml$'
+          RELEVANT: '^\.github/(workflows|actions)/|^\.github/(zizmor|dependabot)\.ya?ml$|^zizmor\.ya?ml$|(^|/)(action|\.pre-commit-(config|hooks))\.ya?ml$'
           SARIF_UPLOAD: ${{ inputs.upload-sarif }}
           DIAGNOSTIC: ${{ env.ZIZMOR_DIAGNOSTIC_MODE }}
         run: |
