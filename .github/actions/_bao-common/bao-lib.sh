@@ -49,11 +49,12 @@ bao_req() {
   shift 2
   # Ignore .curlrc: it could enable tracing or redirects for a request
   # that carries credentials.
-  if ! http_code=$(curl -q -s -o "$out" -w '%{http_code}' "$@" 2>/dev/null); then
+  if ! http_code=$(curl -q -s --connect-timeout 10 --max-time 30 \
+    -o "$out" -w '%{http_code}' "$@" 2>/dev/null); then
     echo "::error::${what} did not complete"
     return 1
   fi
-  if [ "$http_code" -ge 400 ]; then
+  if [[ "$http_code" != 2[0-9][0-9] ]]; then
     echo "::error::${what} returned HTTP ${http_code}"
     return 1
   fi

@@ -185,6 +185,7 @@ runs:
         if [ -n "${BAO_RESOLVE:-}" ]; then
           read -r -a bao_resolve_args <<< "${BAO_RESOLVE}"
         fi
+        umask 077
         tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 
         # `curl --fail-with-body` would be the obvious way to surface an error
@@ -200,7 +201,7 @@ runs:
           # was sent: replaying a timed-out POST could mint a second token.
           for attempt in 1 2 3; do
             rc=0
-            result=$(curl -sS --connect-timeout 10 --max-time 30 \
+            result=$(curl -q -sS --connect-timeout 10 --max-time 30 \
               -o "$out" -w '%{http_code} %{size_request}' "$@") || rc=$?
             read -r code sent <<< "$result"
             if [ "$rc" -eq 0 ]; then
@@ -263,11 +264,16 @@ runs:
         req "$tmp/auth.json" "auth/gha/login" \
           "${bao_resolve_args[@]}" -X POST "${BAO_ADDR}/v1/auth/gha/login" \
           -H 'Content-Type: application/json' --data-binary @"$tmp/login.json"
+        helpers="$(dirname "${GITHUB_ACTION_PATH:?}")/_bao-common/helpers.py"
+        if ! python3 "$helpers" session-config "$tmp/auth.json" "$tmp/session.curl" >/dev/null 2>&1; then
+          echo '::error::could not prepare the OpenBao session'
+          exit 1
+        fi
         bao_token=$(python3 -c 'import sys,json; print(json.load(open(sys.argv[1]))["auth"]["client_token"])' "$tmp/auth.json")
         mask "the OpenBao token" "$bao_token"
 
         req "$tmp/token.json" "the token mint" \
-          "${bao_resolve_args[@]}" -H "X-Vault-Token: ${bao_token}" \
+          "${bao_resolve_args[@]}" --config "$tmp/session.curl" \
           -X POST "${BAO_ADDR}/v1/github-app-broker/token/${PERMISSION_SET}"
 
         gh_token=$(python3 -c 'import sys,json; print(json.load(open(sys.argv[1]))["data"]["token"])' "$tmp/token.json")
