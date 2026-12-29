@@ -1,20 +1,21 @@
-# This hub releases itself. No label, no human step, but not on every commit.
+# This hub releases itself once a day. No label, no human step, but not on every commit.
 #
 # A release here only moves a version number: consumers pin the reusables by SHA
 # and pick a new one up through a Renovate bump, which runs their own CI. Every
 # release becomes one bump pull request in each of about 47 callers, so releases
-# are batched by what they carry:
+# are batched:
 #
-#   * a feat, fix or breaking change: the release PR is armed at once, on the
-#     pull_request event that release-please's push to its branch fires;
-#   * only chore-class changes (chore, ci, deps, docs, refactor, perf, build):
-#     the release PR waits for the daily run at 06:00 UTC, which arms it only
+#   * every release PR waits for the daily run at 06:00 UTC, which arms it only
 #     if one is open;
-#   * workflow_dispatch, or the `release: ready` label, arms it at once.
+#   * a security change, a commit with the `security` scope such as
+#     `fix(security): ...`, arms it at once, on the pull_request event that
+#     release-please's push to its branch fires;
+#   * workflow_dispatch, or the `release: ready` label, arms it at once. Use one
+#     for a fix that callers cannot wait a day for.
 #
-# The release-notes headings decide, so they must match the feat and fix
-# sections in release-please-config.json (tests/test_release_cadence.py checks
-# it). Notes this job cannot read arm at once, as every release did before.
+# The release notes decide: release-please writes a commit's scope in bold at the
+# start of its entry (tests/test_release_cadence.py checks it). Notes this job
+# cannot read arm at once.
 #
 # A merge made with GITHUB_TOKEN starts no push workflow, so release-please never
 # sees the release commit and the tag would wait for the next push to main. So
@@ -72,11 +73,10 @@ jobs:
           set -euo pipefail
           prefix='release-please--'
 
-          # Immediate when the notes carry a breaking change, a feature or a fix,
-          # or are not release notes at all. Deferred only for readable notes
-          # without those sections.
+          # Immediate when an entry has the security scope, or these are not
+          # release notes at all. Deferred for any other readable notes.
           classify() {
-            if grep -qE '^### (.*BREAKING CHANGES|Features|Bug Fixes)[[:space:]]*$' <<< "$1"; then
+            if grep -qE '^\* \*\*security:\*\* ' <<< "$1"; then
               echo immediate
             elif grep -qE '^## \[?[0-9]+\.[0-9]+\.[0-9]+' <<< "$1"; then
               echo deferred
@@ -96,7 +96,7 @@ jobs:
                 # Read the body now, not from the event: release-please rewrites it.
                 body="$(gh pr view "${number}" --repo "${REPO}" --json body --jq .body)" || body=""
                 if [ "$(classify "${body}")" = immediate ]; then
-                  reason="the release carries a feature, a fix or a breaking change"
+                  reason="the release carries a security change"
                 fi
               fi
               ;;
@@ -126,7 +126,7 @@ jobs:
             # gh merges at once when the PR is already mergeable (CLEAN).
             gh pr merge "${number}" --repo "${REPO}" --auto --squash
           elif [ -n "${number}" ]; then
-            echo "#${number} holds only chore-class changes; the 06:00 UTC run releases it."
+            echo "#${number} holds no security change; the 06:00 UTC run releases it."
           fi
 
           # Tag a release merged by GITHUB_TOKEN, which started no push run.
@@ -182,7 +182,7 @@ jobs:
                 ;;
               OPEN)
                 if jq -e '.autoMergeRequest == null' <<< "${view}" > /dev/null; then
-                  echo "#${number} is not armed (a chore-only release waits for the daily run)."
+                  echo "#${number} is not armed (it waits for the daily run)."
                   exit 0
                 fi
                 echo "#${number} is armed and not merged yet (${attempt}/10); waiting 30s"

@@ -90,12 +90,11 @@ runs the embedded publish shell against a stateful fake registry and real Git hi
 ## Releases
 
 The hub releases itself: release-please keeps the release PR and `self-arm-automerge.yml` arms it for
-auto-merge. A release whose notes hold a feature, a fix or a breaking change is armed at once. One
-holding only chore-class changes (chore, ci, deps, docs and the like) waits for the 06:00 UTC run,
-which arms it only if a release PR is open. A `workflow_dispatch` of `self-arm-automerge`, or the
-`release: ready` label, releases at once. Chores still release, once a day; do not hide them in
-`release-please-config.json`. The arming job reads the notes' `### Features` and `### Bug Fixes`
-headings, so a renamed section must change it too (`tests/test_release_cadence.py` checks).
+auto-merge once a day, at the 06:00 UTC run, if one is open. Each release opens a bump pull request in
+every caller, so they are batched. To release at once, use the `security` scope (`fix(security): ...`)
+for a security change, add the `release: ready` label to the release PR, or dispatch
+`self-arm-automerge`. The arming job reads the scope from the release notes
+(`tests/test_release_cadence.py` checks). Do not hide a section in `release-please-config.json`.
 
 A merge made with `GITHUB_TOKEN` starts no push workflow, so release-please never sees the release
 commit. `self-arm-automerge` dispatches release-please for a merged release PR still labelled
