@@ -2,7 +2,9 @@
 
 import json
 import os
+import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -244,38 +246,67 @@ def run_config_builder(
 
 class CodeqlPythonTests(unittest.TestCase):
     def test_steps_resolve_standard_library_json(self) -> None:
-        steps = [step for step in parse_workflow_steps() if "python3 " in step["run"]]
-        self.assertEqual(len(steps), 2)
+        python_command = re.compile(r"\bpython3(?=[ \t])")
+        steps = [step for step in parse_workflow_steps() if python_command.search(step["run"])]
+        self.assertTrue(steps, "no embedded Python commands found")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "json.py").touch()
             (root / "results.sarif").write_text('{"runs": []}', encoding="utf-8")
+            (root / "runner").write_text("pass\n", encoding="utf-8")
+            bin_dir = root / "bin"
+            bin_dir.mkdir()
+            # Probe with the command's interpreter flags without changing its stdin, stdout or exit.
+            for name, body in {
+                "python3": r"""set -e
+flags=()
+for arg; do
+    [[ "$arg" != - && "$arg" != -c ]] || break
+    flags+=("$arg")
+done
+"$REAL_PYTHON" "${flags[@]}" -c 'import importlib.util; print(importlib.util.find_spec("json").origin)' >> "$PYTHON_ORIGINS"
+exec "$REAL_PYTHON" "$@"
+""",
+                "gh": "printf '%s\\n' '[\"runner\",null]'\n",
+                "git": "printf '100644 blob fixture\\trunner\\000'\n",
+            }.items():
+                command = bin_dir / name
+                command.write_text(f"#!/bin/bash\n{body}", encoding="utf-8")
+                command.chmod(0o755)
+            origins = root / "origins"
             env = {
-                "PATH": os.environ["PATH"],
+                "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+                "REAL_PYTHON": sys.executable,
+                "PYTHON_ORIGINS": str(origins),
                 "GITHUB_OUTPUT": str(root / "output"),
                 "EXTRA_PATHS_IGNORE": "[]",
                 "SARIF_DIR": tmp,
                 "THRESHOLD": "high",
+                "PYTHON_EXTRA_PATHS": '["runner"]',
+                "EVENT": "push",
+                "INPUT_REF": "",
+                "GH_REPO": "o/r",
+                "BEFORE": "a" * 40,
+                "AFTER": "b" * 40,
+                "LANGUAGE": "python",
             }
             for step in steps:
                 with self.subTest(step=step["name"]):
-                    script = step["run"].replace(
-                        "import json",
-                        "import importlib.util\nprint(importlib.util.find_spec('json').origin)\nimport json",
-                        1,
-                    )
+                    origins.write_text("", encoding="utf-8")
                     proc = subprocess.run(
-                        ["bash", "-c", script],
+                        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", step["run"]],
                         cwd=tmp,
                         env=env,
                         text=True,
                         capture_output=True,
+                        timeout=20,
                         check=False,
                     )
-                    self.assertEqual(
-                        Path(proc.stdout.splitlines()[0]).parts[-2:], ("json", "__init__.py")
-                    )
                     self.assertEqual(proc.returncode, 0, proc.stderr)
+                    resolved = origins.read_text(encoding="utf-8").splitlines()
+                    self.assertEqual(len(resolved), len(python_command.findall(step["run"])))
+                    for path in resolved:
+                        self.assertEqual(Path(path).parts[-2:], ("json", "__init__.py"))
 
 
 class CodeqlExtraPathsIgnoreTests(unittest.TestCase):
