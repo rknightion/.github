@@ -189,8 +189,8 @@ jobs:
           # (3) No open release PR means nothing releasable has landed since the
           # last stable tag (only chore/test/style commits). Nothing to candidate.
           prs="$(gh pr list --repo "${REPO}" --state open --limit 100 \
-            --json number,headRefName,author \
-            --jq "[.[] | select(.headRefName | startswith(\"${PR_PREFIX}\"))]")"
+            --json number,headRefName,author,isCrossRepository \
+            --jq "[.[] | select(.isCrossRepository == false and (.headRefName | startswith(\"${PR_PREFIX}\")))]")"
           count="$(printf '%s' "${prs}" | jq -r 'length')"
           [ "${count}" != "0" ] || skip "no open release-please PR"
           # More than one match means this repo runs multiple release-please
