@@ -186,6 +186,13 @@ class ZizmorScope(PullRequestScope, ScopeCase):
         ".github/workflows/ci.yml",
         ".github/actions/x/action.yml",
         ".github/zizmor.yml",
+        "zizmor.yml",
+        "zizmor.yaml",
+        ".pre-commit-config.yml",
+        ".pre-commit-config.yaml",
+        ".pre-commit-hooks.yml",
+        ".pre-commit-hooks.yaml",
+        "tools/.pre-commit-hooks.yaml",
         ".github/dependabot.yml",
         "action.yml",
     )
