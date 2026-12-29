@@ -43,7 +43,6 @@ runs:
           exit 1
         }
     - name: Install verified just release
-      id: install
       shell: bash
       env:
         JUST_VERSION: ${{ inputs.just-version }}
@@ -105,6 +104,5 @@ runs:
         fi
         echo "$installed_version"
         rm -f -- "$asset" SHA256SUMS selected.sha256
-        printf 'path=%s\n' "$install_dir" >> "$GITHUB_OUTPUT"
         printf '%s\n' "$install_dir" >> "$GITHUB_PATH"
         trap - EXIT

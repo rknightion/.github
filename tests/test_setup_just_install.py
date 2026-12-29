@@ -107,7 +107,7 @@ cp "$ASSETS/${url##*/}" "$out"
             self.assertNotIn("actions/github-script", action)
 
             def run_action():
-                result = subprocess.run(
+                return subprocess.run(
                     ["/bin/bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", script],
                     env=env,
                     capture_output=True,
@@ -115,16 +115,12 @@ cp "$ASSETS/${url##*/}" "$out"
                     timeout=20,
                     check=False,
                 )
-                if result.returncode == 0:
-                    values = outputfile.read_text().splitlines()
-                    self.assertTrue(values[-1].startswith("path="))
-                    self.assertEqual(pathfile.read_text().splitlines()[-1], values[-1][5:])
-                return result
 
             result = run_action()
             if result.returncode == 0:
                 repeated = run_action()
                 self.assertEqual(repeated.returncode, 0, repeated.stdout + repeated.stderr)
+            self.assertEqual(outputfile.read_text(), "")
             paths = pathfile.read_text().splitlines() if pathfile.exists() else []
             version = None
             if paths:
@@ -178,7 +174,6 @@ cp "$ASSETS/${url##*/}" "$out"
                     curl.write_text("#!/bin/sh\necho CURL-CALLED\nexit 22\n")
                     curl.chmod(0o755)
                     pathfile = root / f"path-{version}"
-                    out = root / f"out-{version}"
                     env = dict(
                         os.environ,
                         PATH=str(bin_dir) + os.pathsep + os.environ["PATH"],
@@ -186,7 +181,6 @@ cp "$ASSETS/${url##*/}" "$out"
                         RUNNER_OS="Linux",
                         RUNNER_ARCH="X64",
                         GITHUB_PATH=str(pathfile),
-                        GITHUB_OUTPUT=str(out),
                         JUST_VERSION="1.59.0",
                     )
                     script = step_script("setup-just", "    - name: Install verified just release")

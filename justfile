@@ -14,7 +14,7 @@ arbitre_linux_amd64_bin_sha256 := "8426d63c5c2cb69fbe6409685f76f45595321d6850953
 arbitre_linux_arm64_bin_sha256 := "b29687d486680c60fbd9157bacdbd12ceef3e4d36011541faefd18908561b64a"
 
 # renovate: datasource=pypi depName=zizmor
-zizmor_version := "1.34.0"
+zizmor_version := "1.33.1"
 
 tools := justfile_directory() / ".tools"
 zizmor_venv := tools / "python3.15-venv"

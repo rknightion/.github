@@ -413,13 +413,6 @@ def outside_region(lf_text: str) -> str:
     return parts[0] + "\n" * parts[1].count("\n") + parts[2]
 
 
-def contributing_managed_hash(lf_text: str) -> str | None:
-    parts = contributing_parts(lf_text)
-    if parts is None:
-        return None
-    return sha256((parts[0] + parts[2]).encode())
-
-
 def agents_block_inner(lf_text: str) -> str | None:
     span = find_region(lf_text, AGENTS_BEGIN, AGENTS_END, AGENTS_PATH)
     if span is None:
