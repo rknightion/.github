@@ -150,6 +150,19 @@ class SweepTest(SweepCase):
         self.assertEqual(code, 0, out + err)
         self.assertEqual(out, "")
 
+    def test_python_314_cannot_sweep(self):
+        # Hosted tests run on 3.15. Set the reported version only in the CLI subprocess.
+        launcher = "old-python.py"
+        self.repo.write(
+            launcher,
+            "import runpy, sys\n"
+            "sys.version_info = (3, 14, 0, 'final', 0)\n"
+            f"runpy.run_path({str(SWEEP)!r}, run_name='__main__')\n",
+        )
+        code, out, err = self.repo.sweep("--files", "README.md", script=self.repo.path / launcher)
+        self.assertEqual((code, out), (2, ""), err)
+        self.assertIn("Python 3.15 or newer is required; nothing was swept", err)
+
     def test_email_found_with_position(self):
         self.repo.write("notes.md", "first\ncontact " + EMAIL + "\n")
         self.repo.commit("email")
@@ -1064,6 +1077,15 @@ class ExemptTest(SweepCase):
         code, out, err = self.workflow_step()
         self.assertEqual(code, 1, out + err)
         self.assertIn("not a regular file", out)
+
+    def test_missing_python_cannot_sweep(self):
+        empty_path = Path(self.scratch) / "empty-path"
+        empty_path.mkdir()
+        for metadata in (False, True):
+            with self.subTest(metadata=metadata):
+                code, out, err = self.workflow_step(metadata=metadata, path=empty_path)
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("the runner needs Python 3.15 or newer", out)
 
     def test_pr_metadata_matches_privacy_sweep_workflow(self):
         orig_scratch, orig_repo = self.scratch, self.repo
