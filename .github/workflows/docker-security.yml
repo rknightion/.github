@@ -11,12 +11,12 @@ on:
 
 permissions: {}
 
-# Cancel a superseded run on the same ref (rapid pushes / PR updates) to free runners.
-# Unique group prefix per reusable so a caller invoking several reusables doesn't put
-# them in one group where they'd cancel each other.
+# Give each push its own group so it cannot cancel another push or a scheduled run.
+# Other events still cancel superseded runs on the same ref. The prefix keeps
+# this check separate from other reusables called by the same workflow.
 concurrency:
-  group: docker-security-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: docker-security-${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   hadolint:

@@ -118,9 +118,11 @@ on:
 permissions:
   contents: read
 
+# Give each push its own group so it cannot cancel another push or a scheduled run.
+# Other events still cancel superseded runs in the same ref and suffix group.
 concurrency:
-  group: helm-validate-${{ github.workflow }}-${{ github.ref }}${{ inputs.concurrency-suffix && format('-{0}', inputs.concurrency-suffix) || '' }}
-  cancel-in-progress: true
+  group: helm-validate-${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}${{ inputs.concurrency-suffix && format('-{0}', inputs.concurrency-suffix) || '' }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   helm-validate:
