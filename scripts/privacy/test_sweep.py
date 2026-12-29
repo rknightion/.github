@@ -1079,13 +1079,27 @@ class ExemptTest(SweepCase):
         self.assertIn("not a regular file", out)
 
     def test_missing_python_cannot_sweep(self):
-        empty_path = Path(self.scratch) / "empty-path"
-        empty_path.mkdir()
+        self.add("notes.md", "a plain line\n")
+        tools = Path(self.scratch) / "bin"
+        tools.mkdir()
+        for name in ("git", "cut", "mkdir", "mktemp"):
+            executable = shutil.which(name)
+            if executable is None:
+                raise RuntimeError(f"the sweep shell fixture needs {name}")
+            (tools / name).symlink_to(executable)
+
+        python = tools / "python3"
         for metadata in (False, True):
             with self.subTest(metadata=metadata):
-                code, out, err = self.workflow_step(metadata=metadata, path=empty_path)
+                python.symlink_to(sys.executable)
+                try:
+                    code, out, err = self.workflow_step(metadata=metadata, path=tools)
+                    self.assertEqual(code, 0, out + err)
+                finally:
+                    python.unlink()
+                code, out, err = self.workflow_step(metadata=metadata, path=tools)
                 self.assertEqual(code, 1, out + err)
-                self.assertIn("the runner needs Python 3.15 or newer", out)
+                self.assertTrue(out.startswith("::error "), out + err)
 
     def test_pr_metadata_matches_privacy_sweep_workflow(self):
         orig_scratch, orig_repo = self.scratch, self.repo
