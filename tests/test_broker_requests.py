@@ -5,9 +5,120 @@ import os
 import subprocess
 import tempfile
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from threading import Event, Thread
 
-from test_action_shell import step_script
+from test_action_shell import ACTIONS, step_script
+
+
+class ActionRequestsTest(unittest.TestCase):
+    def shared_request(self, status):
+        received = []
+        done = Event()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_POST(self):
+                received.append(self.path)
+                if status is None and done.wait(3):
+                    return
+                self.send_response_only(status or 200)
+                self.end_headers()
+
+        with HTTPServer(("localhost", 0), Handler) as server, tempfile.TemporaryDirectory() as tmp:
+            thread = Thread(target=server.serve_forever, args=(0.05,))
+            thread.start()
+            try:
+                # Scale down the production deadline for the loopback fixture.
+                script = """
+source "$1"
+curl() {
+  if [[ " $* " == *" --connect-timeout 10 "* && " $* " == *" --max-time 30 "* ]]; then
+    command curl "$@" --max-time 0.5
+  else
+    command curl "$@"
+  fi
+}
+bao_req body mint -X POST "$2"
+"""
+                result = subprocess.run(
+                    [
+                        "bash",
+                        "-c",
+                        script,
+                        "bash",
+                        ACTIONS / "_bao-common/bao-lib.sh",
+                        f"http://localhost:{server.server_port}/mint",
+                    ],
+                    cwd=tmp,
+                    env={"PATH": os.environ["PATH"], "HOME": tmp},
+                    capture_output=True,
+                    text=True,
+                    timeout=6,
+                    check=False,
+                )
+                self.assertEqual(received, ["/mint"])
+                self.assertEqual(result.returncode, 1)
+                return result.stdout
+            finally:
+                done.set()
+                server.shutdown()
+                thread.join()
+
+    def test_shared_redirect(self):
+        self.assertIn("mint returned HTTP 302", self.shared_request(302))
+
+    def test_shared_deadline(self):
+        self.assertIn("mint did not complete", self.shared_request(None))
+
+    def test_mint_session_config(self):
+        script = step_script("broker-token", "    - name: Mint a scoped installation token")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            stub = root / "curl"
+            stub.write_text("""#!/usr/bin/env python3
+import json, pathlib, sys
+args = sys.argv[1:]
+out = pathlib.Path(args[args.index('-o') + 1])
+with open('calls', 'a') as calls:
+    print(json.dumps(args), file=calls)
+if '--config' in args:
+    config = pathlib.Path(args[args.index('--config') + 1])
+    assert config.stat().st_mode & 0o777 == 0o600
+    assert config.read_text().strip() == 'header = "X-Vault-Token: synthetic-session"'
+out.write_text(json.dumps({
+    'jwt.json': {'value': 'jwt'},
+    'auth.json': {'auth': {'client_token': 'synthetic-session'}},
+    'token.json': {'data': {'token': 'installation'}},
+}[out.name]))
+print('200 100')
+""")
+            stub.chmod(0o755)
+            result = subprocess.run(
+                ["bash", "-c", script],
+                cwd=root,
+                env={
+                    "PATH": directory + os.pathsep + os.environ["PATH"],
+                    "GITHUB_ACTION_PATH": str(ACTIONS / "broker-token"),
+                    "GITHUB_OUTPUT": "output",
+                    "BAO_ROLE": "example",
+                    "BAO_ADDR": "https://broker.example.test",
+                    "PERMISSION_SET": "example",
+                    "ACTIONS_ID_TOKEN_REQUEST_URL": "https://oidc.example.test/?a=b",
+                    "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "fixture",
+                },
+                text=True,
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            calls = [json.loads(line) for line in (root / "calls").read_text().splitlines()]
+            self.assertEqual(len(calls), 3)
+            self.assertNotIn("synthetic-session", " ".join(calls[-1]))
+            self.assertIn("--config", calls[-1])
+            self.assertTrue(all(args[0] == "-q" for args in calls))
+            self.assertEqual((root / "output").read_text(), "token=installation\n")
 
 
 class BrokerRequestsTest(unittest.TestCase):
