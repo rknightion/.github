@@ -265,9 +265,16 @@ class CodeqlPythonTests(unittest.TestCase):
                         1,
                     )
                     proc = subprocess.run(
-                        ["bash", "-c", script], cwd=tmp, env=env, text=True, capture_output=True
+                        ["bash", "-c", script],
+                        cwd=tmp,
+                        env=env,
+                        text=True,
+                        capture_output=True,
+                        check=False,
                     )
-                    self.assertEqual(Path(proc.stdout.splitlines()[0]).parts[-2:], ("json", "__init__.py"))
+                    self.assertEqual(
+                        Path(proc.stdout.splitlines()[0]).parts[-2:], ("json", "__init__.py")
+                    )
                     self.assertEqual(proc.returncode, 0, proc.stderr)
 
 

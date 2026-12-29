@@ -34,7 +34,11 @@ class ReleaseSelectionTests(unittest.TestCase):
                 self.assertEqual([row["number"] for row in rows], [1])
 
     def test_release_selection_matches_status_title_and_author(self):
-        status = {"number": 1, "title": "Release train status", "author": {"login": "app/github-actions"}}
+        status = {
+            "number": 1,
+            "title": "Release train status",
+            "author": {"login": "app/github-actions"},
+        }
         issues = [
             {**status, "number": 3, "author": {"login": "contributor"}},
             {**status, "number": 2, "title": "Release train status update"},
