@@ -31,7 +31,7 @@ All are strings.
 | `docs_only` | `'true'` when every changed file (and the old name of a renamed one) is an ordinary non-hidden `.md` file at the repository root or under `docs/`, excluding `pull_request_template.md` templates and test-parsed contract docs (`docs/ac-evidence/README.md`, `docs/changes/README.md`). |
 | `hub_workflows` | JSON list of the reusable workflow file names whose pins move, such as `["binaries.yml","zizmor.yml"]`, when `hub_pins_only`; otherwise `[]`. |
 | `tested_tree` | `'true'` only on a push to the default branch whose tree its merged pull request already tested and passed every `tested-check` check on (see Tested tree on a push). `'false'` when `tested-check` is empty, on any other event and in any doubt. It never changes `app` or the other outputs: a push still gives `app` `'true'`. |
-| `reason` | One line saying why, also written to the job summary. With `tested-check` set, it ends with `; tested_tree true: ...` or `; tested_tree false: ...`. |
+| `reason` | One line saying why, also written to the job summary alongside `tested_tree_reason` (which gives the exact reason for every `tested_tree` hit, miss or disabled state). With `tested-check` set, `reason` ends with `; tested_tree true: ...` or `; tested_tree false: ...`. |
 
 ## Inputs
 
@@ -42,7 +42,7 @@ All are strings.
 | `version-files` | empty | One entry a line: the files release-please bumps besides the changelogs and manifest, each with the field or whole-file version it bumps. See Version files. |
 | `changelog-paths` | `CHANGELOG.md` | One exact repository-relative path per line, not globs. If set, this replaces the default. Include `CHANGELOG.md` if both it and a non-root changelog should count. Adds and in-place edits count; renames and removals do not. |
 | `vended-paths` | empty | Newline-separated globs of the files the vend-sync manifest owns in the repository. |
-| `tested-check` | empty | Check run names, one a line, that the merged pull request must have passed on its head for `tested_tree` to be `'true'`. Empty turns `tested_tree` off: it is `'false'` and no extra API call is made. |
+| `tested-check` | empty | Check run names, one a line, that the merged pull request must have passed on its head or recorded test merge for `tested_tree` to be `'true'`. Pass it on `pull_request` runs too so `classify` records the test merge commit. Empty turns `tested_tree` off: it is `'false'` and no extra API call is made. |
 
 Globs: `**` spans directories, `*` and `?` stay inside one path segment, and a pattern matches the whole path from
 the repository root. A blank line, or one starting with `#`, is ignored.
@@ -202,25 +202,34 @@ pull request was tested.
 
 `tested_tree` is `'true'` only when all of these hold, each read at this run from the API:
 
-1. The event is `push` to the repository's default branch, not a branch creation, deletion or force push, and the
+1. The event is `push` to the default branch, not a branch creation, deletion or force push, and the
    default branch has an active `non_fast_forward` rule, so it only moves forward.
 2. Exactly one pull request is associated with the pushed commit. It is merged into the default branch, from a branch
    of this repository (not a fork), with `merge_commit_sha` equal to the pushed commit, and its base branch was never
    changed (no `base_ref_changed` or automatic base change event).
-3. The previous branch head (the push event's `before`) is the pull request head or an ancestor of it.
-4. The pushed commit's tree is the pull request head's tree.
-5. For each `tested-check` name, the newest GitHub Actions check run of that name on the pull request head completed
+3. For each `tested-check` name, the newest GitHub Actions check run of that name on the pull request head completed
    with conclusion `success`.
+4. One of the following proves that the pushed commit's tree matches the tree those checks tested:
+   - **Up-to-date head:** the previous branch head (the push event's `before`) is the pull request head or an ancestor
+     of it, and the pushed commit's tree equals the pull request head's tree.
+   - **Recorded test merge:** every passing `tested-check` check run belongs to one check suite whose newest
+     `<caller> / classify` check run succeeded and recorded a `changes tested merge` notice annotation binding this pull
+     request number and head commit to the test merge commit (`GITHUB_SHA` at `refs/pull/<number>/merge`), that test
+     merge commit merges the pull request head, and its tree equals the pushed commit's tree.
 
-Anything else, any API failure or missing permission, gives `'false'`, and `reason` says which condition failed.
+Anything else, any API failure or missing permission, gives `'false'`, and `reason` (plus `tested_tree_reason` in the
+job summary) says which condition failed.
 
-Why this means the tree was tested: a `pull_request` run tests the merge of its head into the base branch as it was
-then. The base only moves forward (1) and its head before this push is in the pull request head (3), so every earlier
-base the pull request was tested against is in the head too, and each such merge had exactly the head's tree. The
-merged tree is that tree (4). So squash, merge-commit and rebase merges all qualify when the pull request was up to
-date with the base, and none does when the base moved on after the pull request was last tested, a revert included:
-`before` is then not in the head. Condition 5 reads the newest run, so a re-run that failed, or one still running,
-gives `'false'`. A force-pushed head is a new head commit, with its own runs.
+Why this means the tree was tested: a `pull_request` run tests the synthetic test merge (`refs/pull/<number>/merge`) of
+its head into the base branch as it was when the run started. When the pull request was up to date with `before` and the
+base only moves forward (1), every earlier base the pull request could have been tested against is in the head too, so
+its test merge had the head's tree. When the pull request was one or more commits behind `main`, `before` is not an
+ancestor of the head and the head's tree differs from the pushed tree; recording the exact test merge commit from
+`changes / classify` on the `pull_request` run lets the push verify directly that the Git tree SHA of that passed test
+merge equals the pushed commit's tree SHA bit-for-bit. If even one file differs (for example because another commit
+landed on `main` after CI ran), the tree SHAs differ and the push runs in full. Condition 3 reads the newest run, so a
+re-run that failed, was cancelled or is still running gives `'false'`. A force-pushed head is a new head commit, with its
+own runs.
 
 ### Which checks to name
 
@@ -233,9 +242,10 @@ reusable's job.
 ### Permissions
 
 The job holds exactly what the caller's job grants. `tested_tree` needs `pull-requests: read` (the commit's pull
-requests and the pull request's events) and `checks: read` (the check runs), besides `contents: read` (the compare
-and git commit APIs). The branch rules need only metadata, which every token has. A private repository must grant
-them; a token without them gets HTTP 403, which is a `'false'`, not a failure. Grant nothing else.
+requests and the pull request's events) and `checks: read` (the check runs, check suite check runs and classify
+annotations), besides `contents: read` (the compare and git commit APIs). The branch rules need only metadata, which
+every token has. A private repository must grant them; a token without them gets HTTP 403, which is a `'false'`, not a
+failure. Grant nothing else.
 
 ### Caller pattern
 
@@ -306,6 +316,10 @@ Rules, besides those above:
   other event `tested_tree` excuses nothing.
 - Gate on `tested_tree` only suites that the pull request's CI also runs. Never gate a job that publishes, deploys,
   releases or otherwise only runs on the default branch, and never gate lint, zizmor or `ci-success`.
+- Keep `tested-check` set on `pull_request` runs as well as `push` runs (no event conditional around the input) so the
+  `classify` job records the test merge commit for pull requests that are behind the default branch.
+- Let pull request suite jobs check out the default `pull_request` merge ref (`refs/pull/<number>/merge`), not an
+  explicit `head.sha` override, so the files they test match the recorded test merge commit.
 - A check name another workflow or app also uses is still read only from GitHub Actions, but any workflow of the
   repository can write one. Keep the named checks unique.
 
