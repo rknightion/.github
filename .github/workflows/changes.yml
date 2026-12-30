@@ -70,8 +70,9 @@ on:
       tested-check:
         description: >-
           Check run names (one a line), each of a GitHub Actions job that runs on pull requests,
-          such as ci-success and an application suite. Set, a push to the default branch gives
-          tested_tree 'true' when its merged pull request passed every one of them on the same tree.
+          such as ci-success and an application suite. Set on both pull_request and push, a push to
+          the default branch gives tested_tree 'true' when its merged pull request passed every one
+          of them on the same tree (either the pull request head or its recorded test merge).
           Empty: tested_tree is always 'false' and no extra API call is made. The caller's job must
           grant pull-requests: read and checks: read. Format: docs/changes/README.md.
         required: false

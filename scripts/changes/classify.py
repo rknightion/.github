@@ -58,8 +58,13 @@ MAX_FILE_BYTES = 16 * 1024 * 1024
 # tested_tree reads at most this many check runs of one name, and this many pages of a
 # pull request's events; more is never trusted.
 CHECK_RUN_LIMIT = 100
+ANNOTATION_LIMIT = 50
 EVENT_PAGE_LIMIT = 10
 GITHUB_ACTIONS_APP = "github-actions"
+TESTED_MERGE_NOTICE_TITLE = "changes tested merge"
+TESTED_MERGE_NOTICE_RE = re.compile(
+    r"^pr=(?P<number>[1-9][0-9]*) head=(?P<head>[0-9a-f]{40}) merge=(?P<merge>[0-9a-f]{40})$"
+)
 # A pull request whose base branch was ever changed may have been tested against another base.
 BASE_CHANGE_EVENTS = {
     "base_ref_changed",
@@ -906,12 +911,17 @@ def never_retargeted(get, repo, number):
     raise NotTested(f"pull request #{number} has more events than are read")
 
 
-def check_passed(get, repo, head, name):
+def check_passed(get, repo, head, name) -> dict:
     quoted = urllib.parse.quote(name, safe="")
     path = f"/repos/{repo}/commits/{head}/check-runs?check_name={quoted}&filter=all&per_page=100"
     body = get(path)
     total, runs = _dig(body, "total_count"), _dig(body, "check_runs")
-    if not isinstance(total, int) or not isinstance(runs, list) or total > CHECK_RUN_LIMIT:
+    if (
+        not isinstance(total, int)
+        or isinstance(total, bool)
+        or not isinstance(runs, list)
+        or total > CHECK_RUN_LIMIT
+    ):
         raise NotTested(f"the check runs named {name!r} cannot all be read")
     ours = [
         r
@@ -921,6 +931,7 @@ def check_passed(get, repo, head, name):
         and r.get("head_sha") == head
         and _dig(r, "app", "slug") == GITHUB_ACTIONS_APP
         and isinstance(r.get("id"), int)
+        and not isinstance(r.get("id"), bool)
     ]
     if not ours:
         raise NotTested(f"no GitHub Actions check run named {name!r} on the head")
@@ -929,6 +940,124 @@ def check_passed(get, repo, head, name):
     if newest.get("status") != "completed" or newest.get("conclusion") != "success":
         state = newest.get("conclusion") or newest.get("status")
         raise NotTested(f"the newest check run named {name!r} on the head is {state}")
+    return newest
+
+
+def pull_request_merge_notice(env: dict) -> str:
+    """Workflow notice binding this pull_request run to its test merge commit, or ''."""
+    if env.get("GITHUB_EVENT_NAME") != "pull_request":
+        return ""
+    if not parse_lines(env.get("INPUT_TESTED_CHECK", "")):
+        return ""
+    merge_sha = env.get("GITHUB_SHA", "")
+    if not _sha(merge_sha):
+        return ""
+    try:
+        with open(env["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
+            event = json.load(fh)
+    except (KeyError, TypeError, ValueError, OSError) as _:
+        return ""
+    pr = _dig(event, "pull_request")
+    number = _dig(pr, "number")
+    head = _dig(pr, "head", "sha")
+    repo = env.get("GITHUB_REPOSITORY", "")
+    if not (
+        isinstance(number, int)
+        and not isinstance(number, bool)
+        and number > 0
+        and _sha(head)
+        and REPO_RE.match(repo)
+        and _dig(pr, "base", "repo", "full_name") == repo
+        and _dig(pr, "head", "repo", "full_name") == repo
+        and env.get("GITHUB_REF") == f"refs/pull/{number}/merge"
+    ):
+        return ""
+    return f"::notice title={TESTED_MERGE_NOTICE_TITLE}::pr={number} head={head} merge={merge_sha}"
+
+
+def tested_merge_commit(get, repo, number, head, passed_runs: list[dict]) -> str:
+    """The test merge commit recorded by classify in the shared passing check suite."""
+    suite_ids: set[int] = set()
+    for run_obj in passed_runs:
+        sid = _dig(run_obj, "check_suite", "id")
+        if not isinstance(sid, int) or isinstance(sid, bool):
+            raise NotTested("the passing check runs are not in one check suite")
+        suite_ids.add(sid)
+    if len(suite_ids) != 1:
+        raise NotTested("the passing check runs are not in one check suite")
+    suite_id = next(iter(suite_ids))
+
+    body = get(f"/repos/{repo}/check-suites/{suite_id}/check-runs?filter=all&per_page=100")
+    total, runs = _dig(body, "total_count"), _dig(body, "check_runs")
+    if (
+        not isinstance(total, int)
+        or isinstance(total, bool)
+        or not isinstance(runs, list)
+        or total > CHECK_RUN_LIMIT
+    ):
+        raise NotTested(f"the check runs of check suite {suite_id} cannot all be read")
+
+    by_name: dict[str, list[dict]] = {}
+    for r in runs:
+        rname = r.get("name") if isinstance(r, dict) else None
+        if (
+            isinstance(r, dict)
+            and isinstance(rname, str)
+            and rname.endswith(" / classify")
+            and r.get("head_sha") == head
+            and _dig(r, "app", "slug") == GITHUB_ACTIONS_APP
+            and isinstance(r.get("id"), int)
+            and not isinstance(r.get("id"), bool)
+        ):
+            by_name.setdefault(rname, []).append(r)
+    if not by_name:
+        raise NotTested(f"no classify check run was found in check suite {suite_id}")
+
+    found_merges: set[str] = set()
+    saw_mismatch = False
+    for rname in sorted(by_name):
+        newest = max(by_name[rname], key=lambda r: r["id"])
+        if newest.get("status") != "completed" or newest.get("conclusion") != "success":
+            state = newest.get("conclusion") or newest.get("status")
+            raise NotTested(
+                f"the newest classify check run {rname!r} in check suite {suite_id} is {state}"
+            )
+        run_id = newest["id"]
+        ann_count = _dig(newest, "output", "annotations_count")
+        has_count = isinstance(ann_count, int) and not isinstance(ann_count, bool)
+        if has_count and ann_count == 0:
+            continue
+        if has_count and ann_count > ANNOTATION_LIMIT:
+            raise NotTested(f"the annotations of check run {run_id} cannot all be read")
+        anns = get(f"/repos/{repo}/check-runs/{run_id}/annotations?per_page={ANNOTATION_LIMIT}")
+        if not isinstance(anns, list) or not all(isinstance(a, dict) for a in anns):
+            raise NotTested(f"the annotations of check run {run_id} are unreadable")
+        if has_count and len(anns) < ann_count:
+            raise NotTested(f"the annotations of check run {run_id} cannot all be read")
+        for ann in anns:
+            if (
+                ann.get("annotation_level") != "notice"
+                or ann.get("title") != TESTED_MERGE_NOTICE_TITLE
+            ):
+                continue
+            msg = ann.get("message")
+            match = TESTED_MERGE_NOTICE_RE.match(msg) if isinstance(msg, str) else None
+            if not match:
+                saw_mismatch = True
+                continue
+            if int(match.group("number")) != number or match.group("head") != head:
+                saw_mismatch = True
+                continue
+            found_merges.add(match.group("merge"))
+
+    if saw_mismatch or len(found_merges) > 1:
+        raise NotTested(
+            f"the recorded tested merge annotation in check suite {suite_id} does not match "
+            f"pull request #{number}"
+        )
+    if not found_merges:
+        raise NotTested(f"no tested merge commit was recorded in check suite {suite_id}")
+    return next(iter(found_merges))
 
 
 def tested_tree(env: dict, names: list[str], get) -> str:
@@ -937,10 +1066,13 @@ def tested_tree(env: dict, names: list[str], get) -> str:
     True only when: the event is a push to the default branch, which refuses force pushes;
     exactly one pull request is associated with the pushed commit, merged into that branch
     from a branch of this repository with the pushed commit as its merge commit, and never
-    retargeted; the previous branch head is the pull request head or an ancestor of it, so
-    every merge ref the pull request tested had the head's tree; the pushed commit's tree
-    is the head's tree; and the newest GitHub Actions check run of each name on the head
-    completed with success.
+    retargeted; the newest GitHub Actions check run of each name on the head completed
+    with success; and either:
+      1. the previous branch head is the pull request head or an ancestor of it, and the
+         pushed commit's tree is the pull request head's tree, or
+      2. all passing check runs belong to one check suite whose classify job recorded the
+         pull request's test merge commit, and that test merge commit merges the pull
+         request head and has the exact same tree as the pushed commit.
     """
     repo, default, before, after = push_facts(env)
     rules = get(f"/repos/{repo}/rules/branches/{urllib.parse.quote(default, safe='')}")
@@ -951,19 +1083,55 @@ def tested_tree(env: dict, names: list[str], get) -> str:
     number, head = merged_pull_request(get, repo, default, after)
     never_retargeted(get, repo, number)
     compare = get(f"/repos/{repo}/compare/{before}...{head}?per_page=1")
-    if not (
+    head_up_to_date = (
         isinstance(compare, dict)
         and compare.get("status") in ("ahead", "identical")
         and compare.get("behind_by") == 0
         and _dig(compare, "merge_base_commit", "sha") == before
-    ):
-        raise NotTested(f"the previous head is not an ancestor of pull request #{number}'s head")
-    trees = [_dig(get(f"/repos/{repo}/git/commits/{sha}"), "tree", "sha") for sha in (after, head)]
-    if not all(_sha(t) for t in trees) or trees[0] != trees[1]:
-        raise NotTested(f"the pushed tree is not pull request #{number}'s head tree")
-    for name in names:
-        check_passed(get, repo, head, name)
-    return f"pull request #{number} passed {', '.join(names)} on this tree ({head[:12]})"
+    )
+    after_tree = _dig(get(f"/repos/{repo}/git/commits/{after}"), "tree", "sha")
+    if not _sha(after_tree):
+        raise NotTested("the pushed commit's tree is unreadable")
+
+    if head_up_to_date:
+        head_tree = _dig(get(f"/repos/{repo}/git/commits/{head}"), "tree", "sha")
+        if _sha(head_tree) and after_tree == head_tree:
+            for name in names:
+                check_passed(get, repo, head, name)
+            return f"pull request #{number} passed {', '.join(names)} on this tree ({head[:12]})"
+        head_miss = f"the pushed tree is not pull request #{number}'s head tree"
+    else:
+        head_miss = f"the previous head is not an ancestor of pull request #{number}'s head"
+
+    passed = [check_passed(get, repo, head, name) for name in names]
+    try:
+        merge_sha = tested_merge_commit(get, repo, number, head, passed)
+        merge_commit = get(f"/repos/{repo}/git/commits/{merge_sha}")
+        parents = merge_commit.get("parents") if isinstance(merge_commit, dict) else None
+        if not (
+            isinstance(parents, list)
+            and len(parents) == 2
+            and all(isinstance(p, dict) and _sha(p.get("sha")) for p in parents)
+            and parents[1]["sha"] == head
+        ):
+            raise NotTested(
+                f"the recorded test merge commit {merge_sha[:12]} is not a merge of "
+                f"pull request #{number}'s head"
+            )
+        merge_tree = _dig(merge_commit, "tree", "sha")
+        if not _sha(merge_tree):
+            raise NotTested(f"the recorded test merge commit {merge_sha[:12]} has no readable tree")
+        if merge_tree != after_tree:
+            raise NotTested(
+                f"the pushed tree ({after_tree[:12]}) does not match pull request #{number}'s "
+                f"tested merge tree ({merge_tree[:12]})"
+            )
+    except NotTested as exc:
+        raise NotTested(f"{head_miss}; {exc}") from None
+    return (
+        f"pull request #{number} passed {', '.join(names)} on this tree via test merge "
+        f"({merge_sha[:12]})"
+    )
 
 
 def tested_tree_output(env: dict) -> tuple[str, str]:
@@ -1002,9 +1170,23 @@ def run(env: dict) -> dict:
     return out
 
 
+def tested_tree_summary_reason(out: dict) -> str:
+    """Clear tested_tree hit or miss reason for the job summary."""
+    reason = out["reason"]
+    marker = "; tested_tree "
+    if marker in reason:
+        _, detail = reason.split(marker, 1)
+        if ": " in detail:
+            return detail.split(": ", 1)[1]
+        return detail
+    return "tested-check input is empty (disabled)"
+
+
 def main() -> int:
-    out = run(dict(os.environ))
+    env = dict(os.environ)
+    out = run(env)
     reason = out["reason"].replace("\r", " ").replace("\n", " ")
+    tested_reason = tested_tree_summary_reason(out).replace("\r", " ").replace("\n", " ")
     keys = (
         "app",
         "hub_pins_only",
@@ -1018,6 +1200,9 @@ def main() -> int:
     lines.append(f"reason={reason}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
+    notice = pull_request_merge_notice(env)
+    if notice:
+        print(notice)
     if out["app"] == "true" and reason.startswith("fail closed"):
         print(f"::warning title=changes::{reason}")
     print("\n".join(lines))
@@ -1026,6 +1211,7 @@ def main() -> int:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write("### changes\n\n")
             fh.writelines(f"- {key}: {out[key]}\n" for key in (*keys[:5], "tested_tree"))
+            fh.write(f"- tested_tree_reason: {tested_reason}\n")
             fh.write(f"- {reason}\n")
     return 0
 
