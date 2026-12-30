@@ -1,10 +1,11 @@
 name: Slowest tests in the job summary
 description: >-
-  Write the ten slowest tests of a run to the job summary, from `go test -json`
-  output or JUnit XML (pytest, vitest, bun). Information only: it never fails the job.
+  Write the slowest tests, possible flakes, skipped tests and missing reports of
+  a run to the job summary and a JSON results file, from `go test -json` output
+  or JUnit XML (pytest, vitest, bun). Information only: it never fails the job.
 
 # The test step writes the report; this only reads it. Run it with
-# `if: ${{ !cancelled() }}` so a failing suite still gets its table.
+# `if: ${{ !cancelled() }}` so a failing suite still gets its summary.
 
 inputs:
   paths:
@@ -21,16 +22,34 @@ inputs:
     description: Heading of the table. Set it when one job calls the action twice.
     required: false
     default: Slowest tests
+  results-path:
+    description: >-
+      Where to write the machine-readable JSON results file. Defaults to a file
+      under RUNNER_TEMP named after `title`.
+    required: false
+    default: ""
+  shard:
+    description: Optional shard identifier recorded in the JSON results file.
+    required: false
+    default: ""
+
+outputs:
+  results-path:
+    description: Path to the machine-readable JSON results file, if written.
+    value: ${{ steps.summarise.outputs.results-path }}
 
 runs:
   using: composite
   steps:
     - name: Summarise the slowest tests
+      id: summarise
       shell: bash
       env:
         REPORT_PATHS: ${{ inputs.paths }}
         TOP: ${{ inputs.top }}
         TITLE: ${{ inputs.title }}
+        RESULTS_PATH: ${{ inputs.results-path }}
+        SHARD: ${{ inputs.shard }}
       run: |
         python3 -I "$GITHUB_ACTION_PATH/summarise.py" ||
           echo '::warning::test-timings could not build the table; the job is unaffected'
