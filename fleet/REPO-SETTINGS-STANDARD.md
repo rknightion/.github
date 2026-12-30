@@ -16,8 +16,8 @@ Changes under `fleet/` never cut a hub release (`exclude-paths` in `release-plea
 no caller pins this code, and homelab-jobs runs the aligner from `main`. A release there would only send a
 no-op bump PR to every caller.
 
-The standard replaces the earlier majority-derived audit (`collect-repo-settings.py`), which could
-not see a majority drifting together and never enforced anything.
+The weekly workflow no longer compares settings with the fleet majority. It runs `pin-drift.py`
+to report stale hub pins in public, active, non-fork repositories for every owner in the standard.
 
 ## Profiles
 

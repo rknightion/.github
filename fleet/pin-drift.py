@@ -5,7 +5,7 @@
 # ///
 """Report callers pinned to a hub release older than the latest one.
 
-Scans every public, non-archived, non-fork repo in the org for
+Scans public, non-archived, non-fork repos of every declared fleet owner for
 `uses: rknightion/.github/<path>@<sha> # vX.Y.Z` lines in .github/workflows,
 and lists each ref whose version comment is older than the hub's latest
 release. Read-only: it never opens a pull request. Workflow files are never
@@ -23,9 +23,9 @@ import re
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
-ORG = "rknightion"
-HUB = f"{ORG}/.github"
+HUB = "rknightion/.github"
 USES = re.compile(
     r"^\s*(?:-\s*)?uses:\s*" + re.escape(HUB) + r"/(?P<path>[^@\s]+)@(?P<ref>[^\s#]+)"
     r"(?:\s*#\s*(?P<ver>v?\d+(?:\.\d+){0,2})\b)?"
@@ -68,31 +68,42 @@ class FetchError(Exception):
         self.path, self.status = path, status
 
 
-def gh(path: str, raw: bool = False):
-    cmd = ["gh", "api", path] + (["-H", "Accept: application/vnd.github.raw"] if raw else [])
+def run_gh(cmd: list[str], path: str) -> str:
     p = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if p.returncode != 0:
         m = re.search(r"HTTP \d{3}", p.stderr + p.stdout)
         raise FetchError(path, m[0] if m else "error")
-    return p.stdout if raw else json.loads(p.stdout)
+    return p.stdout
 
 
-def repos() -> list[str]:
-    out = subprocess.run(
+def gh(path: str, raw: bool = False):
+    cmd = ["gh", "api", path] + (["-H", "Accept: application/vnd.github.raw"] if raw else [])
+    out = run_gh(cmd, path)
+    return out if raw else json.loads(out)
+
+
+def owners() -> list[str]:
+    standard = json.loads(Path(__file__).with_name("repo-settings-standard.json").read_text())
+    declared = standard.get("owners") if isinstance(standard, dict) else None
+    if not isinstance(declared, dict) or not declared or not all(k.strip() for k in declared):
+        raise ValueError("expected a non-empty owners mapping in the fleet standard")
+    return sorted(declared)
+
+
+def repos(owner: str) -> list[str]:
+    out = run_gh(
         [
             "gh",
             "repo",
             "list",
-            ORG,
+            owner,
             "--limit",
             "200",
             "--json",
             "name,isArchived,isFork,visibility",
         ],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
+        "repository list",
+    )
     return sorted(
         r["name"]
         for r in json.loads(out)
@@ -100,11 +111,10 @@ def repos() -> list[str]:
     )
 
 
-def collect(name: str) -> tuple[list[dict], list[dict]]:
+def collect(repo: str) -> tuple[list[dict], list[dict]]:
     """Hub references and fetch failures for one repo. A repo with no
     workflows directory (404) is not a failure; anything else that cannot be
     read is, so a rate limit or 5xx never looks like a clean repo."""
-    repo = f"{ORG}/{name}"
     rows, failures = [], []
     try:
         listing = gh(f"repos/{repo}/contents/.github/workflows")
@@ -164,7 +174,7 @@ def summary(
             lines[0],
             "",
             (
-                f"**INCOMPLETE: {len(failures)} file(s) could not be read, "
+                f"**INCOMPLETE: {len(failures)} failed requests, "
                 "so this report may miss stale pins.**"
             ),
             *lines[1:],
@@ -183,18 +193,24 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--summary")
     a = ap.parse_args(argv)
     try:
+        fleet = owners()
         rel = gh(f"repos/{HUB}/releases/latest")
-        names = repos()
-    except (FetchError, subprocess.CalledProcessError) as e:
-        print(f"cannot list repositories or the latest hub release: {e}", file=sys.stderr)
+    except (FetchError, OSError, ValueError) as e:
+        print(f"cannot read the fleet standard or latest hub release: {e}", file=sys.stderr)
         return 1
     latest = rel["tag_name"]
+    names, failures = [], []
+    for owner in fleet:
+        try:
+            names.extend(f"{owner}/{name}" for name in repos(owner))
+        except FetchError as e:
+            failures.append({"repo": owner, "path": e.path, "status": e.status})
+    # The hub's own workflows pin themselves; they are not callers.
+    names = [name for name in names if name.lower() != HUB]
     with ThreadPoolExecutor(8) as ex:
         results = list(ex.map(collect, names))
     rows = [r for rs, _ in results for r in rs]
-    failures = [x for _, fs in results for x in fs]
-    # The hub's own workflows pin themselves; they are not callers.
-    rows = [r for r in rows if r["repo"] != HUB]
+    failures.extend(x for _, fs in results for x in fs)
     old = stale(rows, latest)
     with open(a.out, "w") as fh:
         json.dump(
