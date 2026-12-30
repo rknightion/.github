@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.70.2](https://github.com/rknightion/.github/compare/v1.70.1...v1.70.2) (2026-12-30)
+
+
+### Bug Fixes
+
+* keep broker route failure messages consistent ([#920](https://github.com/rknightion/.github/issues/920)) ([63fa129](https://github.com/rknightion/.github/commit/63fa1291c4ad1714abb788187f1d61f788fd6bc5))
+
+
+### Build & CI
+
+* retire the majority audit and use declared owners for pin drift ([#922](https://github.com/rknightion/.github/issues/922)) ([507c255](https://github.com/rknightion/.github/commit/507c255d1314c638a9d3f6093d5b6f92bd62cf32))
+
 ## [1.70.1](https://github.com/rknightion/.github/compare/v1.70.0...v1.70.1) (2026-12-29)
 
 
