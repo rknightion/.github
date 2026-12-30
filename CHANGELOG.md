@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.71.0](https://github.com/rknightion/.github/compare/v1.70.3...v1.71.0) (2026-12-30)
+
+
+### Features
+
+* **finalise-release:** list registry paths whose tag keeps its leading v ([#926](https://github.com/rknightion/.github/issues/926)) ([4623880](https://github.com/rknightion/.github/commit/4623880d02051a80c343069367c7314ee7bf0b99))
+
 ## [1.70.3](https://github.com/rknightion/.github/compare/v1.70.2...v1.70.3) (2026-12-30)
 
 
