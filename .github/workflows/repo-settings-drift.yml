@@ -1,20 +1,7 @@
-# Fleet repo-settings drift. Reports only; it never writes a setting.
-#
-# The standard is DERIVED from the majority rather than declared in a file, so
-# a deliberate fleet-wide change needs no edit here — move 13 repos and the
-# standard follows. The trade is that a majority which drifts together is
-# invisible to this check, which is why it reports for a human rather than
-# enforcing.
-#
-# Enforcement (writing settings back) is deliberately NOT here. It needs a
-# token carrying `administration: write` on every public repo, which is a far
-# broader grant than anything else in this org currently holds, and a bug in an
-# enforcer with that grant could disable branch protection fleet-wide. That is
-# a decision to take explicitly, not a side effect of adding a workflow.
+# Keep this dispatch path for the weekly scheduler. The fleet aligner handles settings.
 name: repo-settings-drift
 
 on:
-  # Started by homelab-jobs (hub-schedules on camden), Mondays 06:00 UTC: GitHub's own cron ran hours late.
   workflow_dispatch: {}
 
 permissions:
@@ -25,62 +12,6 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  drift:
-    name: report settings drift
-    runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-      # REQUIRED for the broker. Without it the OIDC request returns nothing and
-      # broker-token dies at the tailnet step with "Unable to get
-      # ACTIONS_ID_TOKEN_REQUEST_URL env variable" -- which points at Tailscale
-      # and is actually a missing permission here.
-      id-token: write
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Set up uv
-        uses: ./.github/actions/setup-uv
-
-      # Reading rulesets and security_and_analysis needs repo administration
-      # scope, which GITHUB_TOKEN does not carry cross-repo. Without this the
-      # script sees every ruleset as absent and reports the whole fleet as
-      # drifted -- a false positive, not a silent pass.
-      - name: Mint a fleet read token
-        id: token
-        uses: ./.github/actions/broker-token
-        with:
-          # administration:read + metadata:read, installation-scoped, nothing
-          # else. Provisioned 2026-08-29: permission set fleet-settings-read,
-          # policy gha-fleet-settings-read, JWT role fleet-settings-read pinned
-          # to this repo on refs/heads/main. The set deliberately does NOT
-          # enumerate repositories -- see the policy comment for why an
-          # enumerated list would silently reduce audit coverage.
-          permission-set: fleet-settings-read
-          # Required on a GitHub-hosted runner: OpenBao is tailnet-only, so the
-          # action joins the tailnet via Tailscale federated identity first.
-          # Without these it fails before ever reaching OpenBao, with
-          # "Please provide either an auth key, OAuth secret and tags, or
-          # federated identity client ID and audience with tags" -- which reads
-          # like a broker problem and is not one.
-          tailscale-client-id: ${{ secrets.TS_WIF_CLIENT_ID }}
-          tailscale-audience: ${{ secrets.TS_WIF_AUDIENCE }}
-
-      - name: Report drift
-        env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: uv run --locked python fleet/collect-repo-settings.py --out /tmp/audit.json
-
-      - name: Upload the audit
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: repo-settings-audit
-          path: /tmp/audit.json
-          retention-days: 30
-
   # Callers pin this hub by SHA, and workflow files are never vended, so a hub
   # fix reaches a caller only through a pin bump. This lists the references that
   # lag the latest release. It reads public repositories with the job's own
