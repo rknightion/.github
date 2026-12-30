@@ -68,7 +68,7 @@ on:
         type: boolean
         default: false
       zizmor-config:
-        description: Zizmor policy path relative to the lint checkout. The default uses the pinned policy if the file is absent.
+        description: Zizmor policy path relative to the pull request checkout. The default uses the pinned policy if the file is absent.
         type: string
         default: .github/zizmor.yml
 
@@ -131,7 +131,7 @@ jobs:
 
       - name: Checkout the pull request head
         id: head
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-acceptance || inputs.check-privacy || inputs.check-repo-hygiene || inputs.check-dependency-review || (inputs.check-zizmor && inputs.skip-docs-only-lint) || (inputs.check-actionlint && inputs.skip-actionlint-without-workflow-changes)) }}
+        if: ${{ !cancelled() && steps.validate.outcome == 'success' && (inputs.check-acceptance || inputs.check-privacy || inputs.check-repo-hygiene || inputs.check-dependency-review || inputs.check-actionlint || inputs.check-zizmor) }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.head.sha }}
@@ -205,21 +205,12 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 -I judge/scripts/pr-metadata/repo_hygiene.py head "$BASE_SHA" "$HEAD_SHA"
 
-      # Keep the old lint target: the PR merge commit, distinct from the head
-      # used by the acceptance and privacy checkers. Only an explicit skip from
-      # the classifier can omit enabled actionlint or Zizmor.
-      - name: Checkout the pull request merge tree for lint
-        id: lint
-        if: ${{ !cancelled() && steps.validate.outcome == 'success' && ((inputs.check-actionlint && (!inputs.skip-actionlint-without-workflow-changes || steps.paths.outcome != 'success' || steps.paths.outputs.skip-actionlint != 'true')) || (inputs.check-zizmor && (steps.paths.outcome != 'success' || steps.paths.outputs.skip-zizmor != 'true'))) }}
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          path: lint
-          persist-credentials: false
-
+      # Share the single pull request head checkout across metadata and workflow
+      # lint checks. Only an explicit skip from the classifier can omit enabled
+      # actionlint or Zizmor.
       - name: Run actionlint
-        if: ${{ !cancelled() && steps.lint.outcome == 'success' && steps.judge.outcome == 'success' && inputs.check-actionlint && (!inputs.skip-actionlint-without-workflow-changes || steps.paths.outcome != 'success' || steps.paths.outputs.skip-actionlint != 'true') }}
-        working-directory: lint
+        if: ${{ !cancelled() && steps.head.outcome == 'success' && steps.judge.outcome == 'success' && inputs.check-actionlint && (!inputs.skip-actionlint-without-workflow-changes || steps.paths.outcome != 'success' || steps.paths.outputs.skip-actionlint != 'true') }}
+        working-directory: head
         env:
           RUNNER_ARCH: ${{ runner.arch }}
           RUNNER_OS: ${{ runner.os }}
@@ -227,17 +218,17 @@ jobs:
 
       - name: Select the Zizmor policy
         id: zizmor_config
-        if: ${{ !cancelled() && steps.lint.outcome == 'success' && steps.judge.outcome == 'success' && steps.python_version.outcome == 'success' && inputs.check-zizmor && (steps.paths.outcome != 'success' || steps.paths.outputs.skip-zizmor != 'true') }}
+        if: ${{ !cancelled() && steps.head.outcome == 'success' && steps.judge.outcome == 'success' && steps.python_version.outcome == 'success' && inputs.check-zizmor && (steps.paths.outcome != 'success' || steps.paths.outputs.skip-zizmor != 'true') }}
         env:
           ZIZMOR_CONFIG: ${{ inputs.zizmor-config }}
-        run: python3 -I judge/scripts/pr-metadata/metadata.py zizmor-config lint -- "$ZIZMOR_CONFIG"
+        run: python3 -I judge/scripts/pr-metadata/metadata.py zizmor-config head -- "$ZIZMOR_CONFIG"
 
       - name: Run Zizmor
         if: ${{ !cancelled() && steps.zizmor_config.outcome == 'success' }}
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           version: 1.33.1
-          inputs: lint
+          inputs: head
           config: ${{ steps.zizmor_config.outputs.path }}
           advanced-security: false
           annotations: true

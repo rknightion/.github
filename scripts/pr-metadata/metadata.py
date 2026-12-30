@@ -162,7 +162,11 @@ def has_unverified_dependency_review_input(repository, revision):
         if not header.startswith(b"120000 "):
             continue
         text = path.decode("utf-8")
-        if text == ".github" or is_dependency_review_input(text):
+        if text in (
+            ".github",
+            ".github/workflows",
+            ".github/actions",
+        ) or is_dependency_review_input(text):
             return True
     return False
 

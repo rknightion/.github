@@ -363,6 +363,26 @@ class PullRequestDiffTests(unittest.TestCase):
             "false",
         )
 
+    def test_dependency_review_scope_fails_closed_on_workflow_dir_symlinks(self):
+        for alias in (".github/workflows", ".github/actions"):
+            with self.subTest(alias=alias):
+                self.git("reset", "--hard", self.base)
+                self.write("docs/linked/ci.yml", "name: Linked\n")
+                target = self.tree / alias
+                if target.exists():
+                    self.git("rm", "-rf", alias)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(os.path.relpath(self.tree / "docs/linked", start=target.parent))
+                base = self.commit()
+                self.write("docs/linked/ci.yml", "name: Changed\n")
+                head = self.commit()
+                self.assertEqual(
+                    self.classify(base, head, dependency_review_scope=True)[
+                        "skip-dependency-review"
+                    ],
+                    "false",
+                )
+
 
 class ZizmorPolicyTests(unittest.TestCase):
     def test_default_and_explicit_policies(self):
