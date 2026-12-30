@@ -67,12 +67,69 @@ def fake_run(failing):
     return run
 
 
+class FleetOwners(unittest.TestCase):
+    def run_fleet(self, unavailable=None):
+        def run(cmd, **kwargs):
+            if cmd[1:3] == ["repo", "list"]:
+                if cmd[3] == unavailable:
+                    return subprocess.CompletedProcess(cmd, 1, "", "HTTP 503")
+                public = {
+                    "name": "shared",
+                    "isArchived": False,
+                    "isFork": False,
+                    "visibility": "PUBLIC",
+                }
+                repos = [
+                    public,
+                    dict(public, name="archived", isArchived=True),
+                    dict(public, name="fork", isFork=True),
+                    dict(public, name="hidden", visibility="PRIVATE"),
+                ]
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(repos), "")
+            if cmd[2].endswith("ci.yml"):
+                return subprocess.CompletedProcess(cmd, 0, SAMPLE, "")
+            return fake_run([])(cmd, **kwargs)
+
+        with tempfile.TemporaryDirectory() as d:
+            root = pathlib.Path(d)
+            (root / "repo-settings-standard.json").write_text(
+                json.dumps({"owners": {"first": {}, "second": {}}})
+            )
+            out, summary = root / "report.json", root / "summary.md"
+            with (
+                mock.patch.object(pd, "__file__", str(root / "pin-drift.py")),
+                mock.patch.object(pd.subprocess, "run", run),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                code = pd.main(["--out", str(out), "--summary", str(summary)])
+            return code, json.loads(out.read_text()), summary.read_text()
+
+    def test_scans_public_callers_for_each_declared_owner(self):
+        code, data, text = self.run_fleet()
+        self.assertEqual(code, 0)
+        self.assertEqual(data["references"], 8)
+        self.assertEqual({r["repo"] for r in data["stale"]}, {"first/shared", "second/shared"})
+        self.assertIn("| second/shared | 3 |", text)
+
+    def test_failed_owner_listing_keeps_other_results_but_fails(self):
+        code, data, text = self.run_fleet(unavailable="first")
+        self.assertEqual(code, 1)
+        self.assertEqual(data["fetch_failures"][0]["repo"], "first")
+        self.assertEqual(data["fetch_failures"][0]["status"], "HTTP 503")
+        self.assertEqual({r["repo"] for r in data["stale"]}, {"second/shared"})
+        self.assertIn("INCOMPLETE", text)
+
+
 class FetchFailures(unittest.TestCase):
     def run_main(self, failing):
         with tempfile.TemporaryDirectory() as d:
             out, summ = pathlib.Path(d, "o.json"), pathlib.Path(d, "s.md")
+            pathlib.Path(d, "repo-settings-standard.json").write_text(
+                json.dumps({"owners": {pd.HUB.split("/")[0]: {}}})
+            )
             with (
                 mock.patch.object(pd.subprocess, "run", fake_run(failing)),
+                mock.patch.object(pd, "__file__", str(pathlib.Path(d, "pin-drift.py"))),
                 mock.patch.object(pd, "repos", return_value=["a", "b"]),
                 contextlib.redirect_stdout(io.StringIO()),
             ):
@@ -99,7 +156,7 @@ class FetchFailures(unittest.TestCase):
             return fake_run([])(cmd, **kw)
 
         with mock.patch.object(pd.subprocess, "run", run):
-            rows, failures = pd.collect("a")
+            rows, failures = pd.collect("first/a")
         self.assertEqual((rows, failures), ([], []))
 
 
