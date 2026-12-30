@@ -152,17 +152,35 @@ def init_repo(repo: Path) -> str:
 
 
 class SecretScanStructureTest(unittest.TestCase):
-    def test_workflow_exists_with_two_jobs_and_no_job_if_skip(self):
+    def test_single_job_runs_both_scanners_with_one_checkout(self):
         self.assertTrue(WORKFLOW.is_file(), f"missing {WORKFLOW}")
         text = WORKFLOW.read_text()
         self.assertIn("workflow_call:", text)
         self.assertIn("\npermissions: {}\n", text)
         jobs = jobs_map()
-        self.assertEqual(list(jobs.keys()), ["betterleaks", "trufflehog"])
-        for job_id in jobs:
-            header = "\n".join(job_header(job_id))
-            self.assertNotRegex(header, r"(?m)^    if:", f"{job_id} must not skip via job if:")
-            self.assertRegex(header, r"(?m)^      contents: read$")
+        self.assertEqual(list(jobs.keys()), ["secret-scan"])
+        header = "\n".join(job_header("secret-scan"))
+        self.assertRegex(header, r"(?m)^    name: Secret scan$")
+        self.assertRegex(header, r"(?m)^    timeout-minutes: 25$")
+        self.assertNotRegex(header, r"(?m)^    if:", "secret-scan must not skip via job if:")
+        self.assertRegex(header, r"(?m)^      contents: read$")
+
+        steps_by_name = dict(job_steps("secret-scan"))
+        checkout = "\n".join(steps_by_name["Checkout repository"])
+        self.assertIn("id: checkout", checkout)
+
+        for step_name in (BETTERLEAKS_INSTALL_STEP, TRUFFLEHOG_INSTALL_STEP):
+            block = "\n".join(steps_by_name[step_name])
+            self.assertIn("!cancelled()", block, step_name)
+            self.assertIn("steps.checkout.outcome == 'success'", block, step_name)
+
+        bl_scan = "\n".join(steps_by_name["Run betterleaks scan"])
+        self.assertIn("!cancelled()", bl_scan)
+        self.assertIn("steps.install_betterleaks.outcome == 'success'", bl_scan)
+
+        th_scan = "\n".join(steps_by_name["Run TruffleHog scan"])
+        self.assertIn("!cancelled()", th_scan)
+        self.assertIn("steps.install_trufflehog.outcome == 'success'", th_scan)
 
     def test_inputs_match_contract(self):
         text = WORKFLOW.read_text()
@@ -177,7 +195,7 @@ class SecretScanStructureTest(unittest.TestCase):
         self.assertIn("default: true", text)
         self.assertRegex(text, r"trufflehog_exclude_detectors:[\s\S]*?default:\s*(?:''|\"\")")
 
-        th_block = step_by_name("trufflehog", "Run TruffleHog scan")
+        th_block = step_by_name("secret-scan", "Run TruffleHog scan")
         self.assertEqual(
             step_env(th_block).get("TRUFFLEHOG_EXCLUDE_DETECTORS"),
             "${{ inputs.trufflehog_exclude_detectors }}",
@@ -185,20 +203,19 @@ class SecretScanStructureTest(unittest.TestCase):
         self.assertNotIn("inputs.trufflehog_exclude_detectors", run_block(th_block))
 
     def test_checkouts_are_sha_pinned_full_depth_and_drop_credentials(self):
-        for job_id in ("betterleaks", "trufflehog"):
-            checkouts = [
-                block
-                for _, block in job_steps(job_id)
-                if any("uses: actions/checkout@" in line for line in block)
-            ]
-            self.assertEqual(len(checkouts), 1, job_id)
-            body = "\n".join(checkouts[0])
-            self.assertRegex(body, r"uses: actions/checkout@[0-9a-f]{40}\b")
-            self.assertIn("persist-credentials: false", body)
-            self.assertIn("fetch-depth: 0", body)
+        checkouts = [
+            block
+            for _, block in job_steps("secret-scan")
+            if any("uses: actions/checkout@" in line for line in block)
+        ]
+        self.assertEqual(len(checkouts), 1)
+        body = "\n".join(checkouts[0])
+        self.assertRegex(body, r"uses: actions/checkout@[0-9a-f]{40}\b")
+        self.assertIn("persist-credentials: false", body)
+        self.assertIn("fetch-depth: 0", body)
 
     def test_tool_versions_and_checksums_are_pinned(self):
-        bl_env = step_env(step_by_name("betterleaks", "Install verified betterleaks release"))
+        bl_env = step_env(step_by_name("secret-scan", BETTERLEAKS_INSTALL_STEP))
         self.assertEqual(bl_env["BETTERLEAKS_VERSION"], BETTERLEAKS_VERSION)
         self.assertEqual(bl_env["BETTERLEAKS_LINUX_X64_SHA256"], BETTERLEAKS_SHAS["X64"])
         self.assertEqual(bl_env["BETTERLEAKS_LINUX_ARM64_SHA256"], BETTERLEAKS_SHAS["ARM64"])
@@ -207,7 +224,7 @@ class SecretScanStructureTest(unittest.TestCase):
             bl_env["BETTERLEAKS_LINUX_ARM64_BIN_SHA256"], BETTERLEAKS_BIN_SHAS["ARM64"]
         )
 
-        th_env = step_env(step_by_name("trufflehog", "Install verified TruffleHog release"))
+        th_env = step_env(step_by_name("secret-scan", TRUFFLEHOG_INSTALL_STEP))
         self.assertEqual(th_env["TRUFFLEHOG_VERSION"], TRUFFLEHOG_VERSION)
         self.assertEqual(th_env["TRUFFLEHOG_LINUX_AMD64_SHA256"], TRUFFLEHOG_SHAS["X64"])
         self.assertEqual(th_env["TRUFFLEHOG_LINUX_ARM64_SHA256"], TRUFFLEHOG_SHAS["ARM64"])
@@ -343,7 +360,7 @@ class InstallerExecutionTest(unittest.TestCase):
         for arch, asset, sha_key, bin_sha_key in cases:
             with self.subTest(arch=arch):
                 res, installed, downloaded = self.run_installer(
-                    job_id="betterleaks",
+                    job_id="secret-scan",
                     step_name=BETTERLEAKS_INSTALL_STEP,
                     tool="betterleaks",
                     version=BETTERLEAKS_VERSION,
@@ -361,7 +378,7 @@ class InstallerExecutionTest(unittest.TestCase):
     def test_betterleaks_installer_reuses_verified_prebaked_and_rejects_mismatch(self):
         asset = f"betterleaks_{BETTERLEAKS_VERSION}_linux_x64.tar.gz"
         res, installed, downloaded = self.run_installer(
-            job_id="betterleaks",
+            job_id="secret-scan",
             step_name=BETTERLEAKS_INSTALL_STEP,
             tool="betterleaks",
             version=BETTERLEAKS_VERSION,
@@ -382,7 +399,7 @@ class InstallerExecutionTest(unittest.TestCase):
         ):
             with self.subTest(case=label):
                 res, installed, downloaded = self.run_installer(
-                    job_id="betterleaks",
+                    job_id="secret-scan",
                     step_name=BETTERLEAKS_INSTALL_STEP,
                     tool="betterleaks",
                     version=BETTERLEAKS_VERSION,
@@ -400,7 +417,7 @@ class InstallerExecutionTest(unittest.TestCase):
 
     def test_betterleaks_installer_rejects_checksum_mismatch_and_bad_platform(self):
         res, installed, _ = self.run_installer(
-            job_id="betterleaks",
+            job_id="secret-scan",
             step_name=BETTERLEAKS_INSTALL_STEP,
             tool="betterleaks",
             version=BETTERLEAKS_VERSION,
@@ -417,7 +434,7 @@ class InstallerExecutionTest(unittest.TestCase):
         for runner_os, arch in (("Linux", "RISCV64"), ("macOS", "ARM64")):
             with self.subTest(os=runner_os, arch=arch):
                 res, installed, _ = self.run_installer(
-                    job_id="betterleaks",
+                    job_id="secret-scan",
                     step_name=BETTERLEAKS_INSTALL_STEP,
                     tool="betterleaks",
                     version=BETTERLEAKS_VERSION,
@@ -449,7 +466,7 @@ class InstallerExecutionTest(unittest.TestCase):
         for arch, asset, sha_key, bin_sha_key in cases:
             with self.subTest(arch=arch):
                 res, installed, downloaded = self.run_installer(
-                    job_id="trufflehog",
+                    job_id="secret-scan",
                     step_name=TRUFFLEHOG_INSTALL_STEP,
                     tool="trufflehog",
                     version=TRUFFLEHOG_VERSION,
@@ -467,7 +484,7 @@ class InstallerExecutionTest(unittest.TestCase):
     def test_trufflehog_installer_reuses_verified_prebaked_and_rejects_mismatch(self):
         asset = f"trufflehog_{TRUFFLEHOG_VERSION}_linux_amd64.tar.gz"
         res, installed, downloaded = self.run_installer(
-            job_id="trufflehog",
+            job_id="secret-scan",
             step_name=TRUFFLEHOG_INSTALL_STEP,
             tool="trufflehog",
             version=TRUFFLEHOG_VERSION,
@@ -488,7 +505,7 @@ class InstallerExecutionTest(unittest.TestCase):
         ):
             with self.subTest(case=label):
                 res, installed, downloaded = self.run_installer(
-                    job_id="trufflehog",
+                    job_id="secret-scan",
                     step_name=TRUFFLEHOG_INSTALL_STEP,
                     tool="trufflehog",
                     version=TRUFFLEHOG_VERSION,
@@ -506,7 +523,7 @@ class InstallerExecutionTest(unittest.TestCase):
 
     def test_trufflehog_installer_rejects_checksum_mismatch_and_bad_platform(self):
         res, installed, _ = self.run_installer(
-            job_id="trufflehog",
+            job_id="secret-scan",
             step_name=TRUFFLEHOG_INSTALL_STEP,
             tool="trufflehog",
             version=TRUFFLEHOG_VERSION,
@@ -523,7 +540,7 @@ class InstallerExecutionTest(unittest.TestCase):
         for runner_os, arch in (("Linux", "RISCV64"), ("macOS", "ARM64")):
             with self.subTest(os=runner_os, arch=arch):
                 res, installed, _ = self.run_installer(
-                    job_id="trufflehog",
+                    job_id="secret-scan",
                     step_name=TRUFFLEHOG_INSTALL_STEP,
                     tool="trufflehog",
                     version=TRUFFLEHOG_VERSION,
@@ -550,7 +567,7 @@ class BetterleaksScanExecutionTest(unittest.TestCase):
         config_path: str = ".betterleaks.toml",
         fail_config_substring: str = "",
     ) -> tuple[subprocess.CompletedProcess[str], list[BetterleaksCall]]:
-        script = run_block(step_by_name("betterleaks", "Run betterleaks scan"))
+        script = run_block(step_by_name("secret-scan", "Run betterleaks scan"))
         with tempfile.TemporaryDirectory() as tmp:
             runner_temp = Path(tmp)
             bin_dir = runner_temp / "betterleaks-bin"
@@ -980,7 +997,7 @@ class TruffleHogScanExecutionTest(unittest.TestCase):
     def run_scan(
         self, *, event_name: str, verify: str, exclude_detectors: str = ""
     ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
-        script = run_block(step_by_name("trufflehog", "Run TruffleHog scan"))
+        script = run_block(step_by_name("secret-scan", "Run TruffleHog scan"))
         with tempfile.TemporaryDirectory() as tmp:
             runner_temp = Path(tmp)
             bin_dir = runner_temp / "trufflehog-bin"

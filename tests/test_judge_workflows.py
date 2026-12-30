@@ -346,6 +346,45 @@ class PrMetadataPythonSetupTest(unittest.TestCase):
                 step_if = field(block, "if") or ""
                 self.assertIn("steps.python_version.outcome == 'success'", step_if, name)
 
+    def test_pr_metadata_shares_one_caller_checkout(self):
+        header = "\n".join(job_header(self.workflow))
+        self.assertNotIn(": write", header)
+        for perm in ("contents: read", "issues: read", "pull-requests: read"):
+            self.assertIn(perm, header)
+
+        found = checkouts(self.workflow)
+        caller = [field(b, "path") for _, b in found if field(b, "repository") is None]
+        judge = [
+            field(b, "path") for _, b in found if field(b, "repository") == "rknightion/.github"
+        ]
+        self.assertEqual(caller, ["head"], found)
+        self.assertEqual(judge, ["judge"], found)
+        self.assertFalse(nested(caller[0], judge[0]), (caller[0], judge[0]))
+
+        by_name = dict(steps(self.workflow))
+        head_block = next(b for _, b in found if field(b, "repository") is None)
+        head_if = field(head_block, "if") or ""
+        for flag in (
+            "inputs.check-acceptance",
+            "inputs.check-privacy",
+            "inputs.check-repo-hygiene",
+            "inputs.check-dependency-review",
+            "inputs.check-actionlint",
+            "inputs.check-zizmor",
+        ):
+            self.assertIn(flag, head_if)
+
+        actionlint_block = by_name["Run actionlint"]
+        self.assertEqual(field(actionlint_block, "working-directory"), "head")
+        self.assertIn("steps.head.outcome == 'success'", field(actionlint_block, "if") or "")
+
+        zizmor_cfg_block = by_name["Select the Zizmor policy"]
+        self.assertIn("zizmor-config head", field(zizmor_cfg_block, "run") or "")
+        self.assertIn("steps.head.outcome == 'success'", field(zizmor_cfg_block, "if") or "")
+
+        zizmor_block = by_name["Run Zizmor"]
+        self.assertEqual(field(zizmor_block, "inputs"), "head")
+
     def test_require_python_3_15_and_privacy_sh_fail_closed_below_3_15(self):
         verify_script = run_block(dict(steps(self.workflow))["Require Python 3.15"])
         privacy_script = ROOT / "scripts/pr-metadata/privacy.sh"
