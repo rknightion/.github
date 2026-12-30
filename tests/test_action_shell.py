@@ -78,7 +78,6 @@ def split_masks(result):
 
 class PinningTest(unittest.TestCase):
     ACTIONS = ("broker-token", "bao-secret", "bao-cloudflare", "bao-grafana")
-    QUIET_ACTIONS = ("bao-secret", "bao-cloudflare", "bao-grafana")
 
     def pin(self, action, stub, via=VIA, *, addr=f"https://{HOST}", env_file_writable=True):
         script = step_script(action, PIN_STEP)
@@ -103,23 +102,31 @@ class PinningTest(unittest.TestCase):
                 # getent exits 2 when the host is absent.
                 result, exported = self.pin(action, "exit 2")
                 self.assertNotEqual(result.returncode, 0)
-                if action in self.QUIET_ACTIONS:
-                    self.assert_private_route_not_logged(result)
-                    self.assertIn("::error::could not resolve the OpenBao route", result.stdout)
-                else:
-                    self.assertIn(f"::error::could not resolve {VIA}", result.stdout)
+                self.assert_private_route_not_logged(result)
+                self.assertIn("::error::could not resolve the OpenBao route", result.stdout)
                 self.assertEqual(exported, "")
 
     def test_secret_resolver_suppresses_private_lookup_diagnostics(self):
-        for action in self.QUIET_ACTIONS:
+        for action in self.ACTIONS:
             with self.subTest(action=action):
                 result, exported = self.pin(action, 'printf "%s\\n" "$2" >&2; exit 2')
                 self.assertNotEqual(result.returncode, 0)
                 self.assert_private_route_not_logged(result)
                 self.assertEqual(exported, "")
 
+    def test_broker_prefers_tailnet_and_preserves_lookup_status(self):
+        script = 'tailscale() { echo "$RESOLVE_VIA" >&2; return 7; }\n' + step_script(
+            "broker-token", PIN_STEP
+        )
+        env = {"BAO_ADDR": f"https://{HOST}", "JOIN_TAILNET": "true", "RESOLVE_VIA": VIA}
+        result, exported = run_script(script, env, "exit 99")
+        self.assertEqual(result.returncode, 7)
+        self.assert_private_route_not_logged(result)
+        self.assertIn("::error::could not resolve the OpenBao route", result.stdout)
+        self.assertEqual(exported, "")
+
     def test_secret_resolver_does_not_log_ambient_dns_target(self):
-        for action in self.QUIET_ACTIONS:
+        for action in self.ACTIONS:
             with self.subTest(action=action):
                 result, exported = self.pin(action, "exit 99", via="")
                 self.assertEqual(result.returncode, 0)
@@ -134,10 +141,7 @@ class PinningTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(exported, f"BAO_RESOLVE=--resolve {HOST}:443:192.0.2.10\n")
-                if action in self.QUIET_ACTIONS:
-                    self.assert_private_route_not_logged(
-                        result, exported.split(":443:", 1)[1].strip()
-                    )
+                self.assert_private_route_not_logged(result, exported.split(":443:", 1)[1].strip())
 
     def test_ipv6_result_is_written_in_brackets(self):
         for action in self.ACTIONS:
@@ -147,9 +151,8 @@ class PinningTest(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0)
                 self.assertEqual(exported, f"BAO_RESOLVE=--resolve {HOST}:443:[2001:db8::10]\n")
-                if action in self.QUIET_ACTIONS:
-                    address = exported.split(":443:", 1)[1].strip().strip("[]")
-                    self.assert_private_route_not_logged(result, address)
+                address = exported.split(":443:", 1)[1].strip().strip("[]")
+                self.assert_private_route_not_logged(result, address)
 
     def test_route_is_masked_before_the_job_environment_is_written(self):
         # The runner prints the job environment in the header of every later step, so a pinned route
