@@ -801,6 +801,7 @@ def run_script(
     head=HEAD,
     env_extra=None,
     payload=None,
+    summary_out=None,
 ):
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -845,6 +846,8 @@ def run_script(
             stdin=subprocess.DEVNULL,
         )
         case.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        if summary_out is not None:
+            summary_out.append((root / "summary").read_text(encoding="utf-8"))
         return outputs((root / "out").read_text()), done.stdout
 
 
@@ -1668,6 +1671,250 @@ class TestedTreeEndToEnd(unittest.TestCase):
                 c.tested_tree_output({"INPUT_TESTED_CHECK": "ci-success", "GH_TOKEN": "x"}),
                 ("false", "tested_tree false: unexpected RuntimeError"),
             )
+
+
+TEST_MERGE = "9" * 40
+MERGE_TREE = "8" * 40
+OTHER_TREE = "7" * 40
+SUITE_ID = 4242
+CLASSIFY_ID = 9001
+
+
+def check_run_in_suite(
+    id_,
+    conclusion="success",
+    status="completed",
+    name="ci-success",
+    app=None,
+    suite_id=SUITE_ID,
+    annotations_count=0,
+):
+    run = check_run(id_, conclusion=conclusion, status=status, name=name, app=app)
+    run["check_suite"] = {"id": suite_id}
+    run["output"] = {"annotations_count": annotations_count}
+    return run
+
+
+def behind_main_world(
+    *,
+    classify_name="tested / classify",
+    classify_conclusion="success",
+    annotation_message=f"pr={NUMBER} head={HEAD} merge={TEST_MERGE}",
+    merge_tree=MERGE_TREE,
+    after_tree=MERGE_TREE,
+    merge_parents=None,
+    ci_suite=SUITE_ID,
+    test_suite=SUITE_ID,
+):
+    """API of a PR behind main whose CI ran on a test merge commit matching the pushed tree."""
+    api = world()
+    api[COMPARE] = {
+        "status": "diverged",
+        "behind_by": 2,
+        "merge_base_commit": {"sha": "1" * 40},
+    }
+    api[f"/repos/{REPO}/git/commits/{AFTER}"] = {"tree": {"sha": after_tree}}
+    api[f"/repos/{REPO}/git/commits/{HEAD}"] = {"tree": {"sha": TREE}}
+    api[CI_SUCCESS] = {
+        "total_count": 1,
+        "check_runs": [check_run_in_suite(5, name="ci-success", suite_id=ci_suite)],
+    }
+    api[CI_SUCCESS.replace("ci-success", "test")] = {
+        "total_count": 1,
+        "check_runs": [check_run_in_suite(4, name="test", suite_id=test_suite)],
+    }
+    classify_run = check_run_in_suite(
+        CLASSIFY_ID,
+        conclusion=classify_conclusion,
+        name=classify_name,
+        suite_id=SUITE_ID,
+        annotations_count=1 if annotation_message is not None else 0,
+    )
+    api[f"/repos/{REPO}/check-suites/{SUITE_ID}/check-runs?filter=all&per_page=100"] = {
+        "total_count": 3,
+        "check_runs": [
+            classify_run,
+            check_run_in_suite(4, name="test", suite_id=SUITE_ID),
+            check_run_in_suite(5, name="ci-success", suite_id=SUITE_ID),
+        ],
+    }
+    annotations = []
+    if annotation_message is not None:
+        annotations.append(
+            {
+                "annotation_level": "notice",
+                "title": "changes tested merge",
+                "message": annotation_message,
+            }
+        )
+    api[f"/repos/{REPO}/check-runs/{CLASSIFY_ID}/annotations?per_page=50"] = annotations
+    parents = [{"sha": BEFORE}, {"sha": HEAD}] if merge_parents is None else merge_parents
+    api[f"/repos/{REPO}/git/commits/{TEST_MERGE}"] = {
+        "sha": TEST_MERGE,
+        "tree": {"sha": merge_tree},
+        "parents": parents,
+    }
+    return api
+
+
+class TestedMergeEndToEnd(unittest.TestCase):
+    """Test-merge acceptance and job-summary miss reasons through the real script entry point."""
+
+    def run_push(self, routes, checks="ci-success\ntest", event=None, env_extra=None):
+        api = FakeRoutes(routes)
+        self.addCleanup(api.close)
+        env = {"INPUT_TESTED_CHECK": checks, "GITHUB_SHA": AFTER, "GITHUB_REPOSITORY": REPO}
+        env.update(env_extra or {})
+        summaries = []
+        out, stdout = run_script(
+            self,
+            event="push",
+            api=api.url,
+            payload=push_event() if event is None else event,
+            env_extra=env,
+            summary_out=summaries,
+        )
+        return out, stdout, summaries[0]
+
+    def test_tested_merge_records_merge_on_pr_and_accepts_matching_push(self):
+        # Step 1: on pull_request with tested-check set, classify records the test merge commit.
+        pr_files = pins_only()
+        compare_api = FakeCompareAPI(body={"files": pr_files})
+        self.addCleanup(compare_api.close)
+        _, pr_stdout = run_script(
+            self,
+            pr_files,
+            api=compare_api.url,
+            env_extra={
+                "INPUT_TESTED_CHECK": "ci-success\ntest",
+                "GITHUB_REF": f"refs/pull/{NUMBER}/merge",
+                "GITHUB_SHA": TEST_MERGE,
+            },
+        )
+        expected_notice = (
+            f"::notice title=changes tested merge::pr={NUMBER} head={HEAD} merge={TEST_MERGE}"
+        )
+        self.assertIn(expected_notice, pr_stdout)
+
+        # Step 2: on push, a PR behind main whose passed test merge matches after's tree passes.
+        routes = behind_main_world(
+            classify_name="tested / classify",
+            annotation_message=expected_notice.split("::", 2)[2],
+        )
+        out, _, summary = self.run_push(routes)
+        self.assertEqual(out["tested_tree"], "true", out["reason"])
+        self.assertEqual(out["app"], "true")
+        self.assertIn("via test merge", out["reason"])
+        self.assertIn("- tested_tree: true\n", summary)
+        self.assertIn("- tested_tree_reason: pull request #7 passed ci-success, test", summary)
+
+    def test_tested_merge_differs_by_one_file_runs_in_full(self):
+        # Another commit changed one file after CI ran: after's tree differs from the test merge tree.
+        routes = behind_main_world(merge_tree=MERGE_TREE, after_tree=OTHER_TREE)
+        out, _, summary = self.run_push(routes)
+        self.assertEqual(out["tested_tree"], "false", out["reason"])
+        self.assertEqual(out["app"], "true")
+        self.assertIn("tested merge tree", out["reason"])
+        self.assertIn("- tested_tree: false\n", summary)
+        self.assertIn("- tested_tree_reason:", summary)
+        self.assertIn(OTHER_TREE[:12], summary)
+        self.assertIn(MERGE_TREE[:12], summary)
+
+    def test_tested_merge_failed_cancelled_or_missing_check_refuses(self):
+        test_key = CI_SUCCESS.replace("ci-success", "test")
+        cases = (
+            (
+                "failed check after earlier pass",
+                lambda r: r[test_key].update(
+                    total_count=2,
+                    check_runs=[
+                        check_run_in_suite(4, "success", name="test"),
+                        check_run_in_suite(6, "failure", name="test"),
+                    ],
+                ),
+                "is failure",
+            ),
+            (
+                "cancelled check",
+                lambda r: r[test_key].update(
+                    total_count=1,
+                    check_runs=[check_run_in_suite(4, "cancelled", name="test")],
+                ),
+                "is cancelled",
+            ),
+            (
+                "missing check",
+                lambda r: r[test_key].update(total_count=0, check_runs=[]),
+                "no GitHub Actions check run named 'test'",
+            ),
+            (
+                "checks in different suites",
+                lambda r: r[test_key].update(
+                    check_runs=[check_run_in_suite(4, "success", name="test", suite_id=9999)]
+                ),
+                "not in one check suite",
+            ),
+            (
+                "classify check run failed",
+                lambda r: r[
+                    f"/repos/{REPO}/check-suites/{SUITE_ID}/check-runs?filter=all&per_page=100"
+                ]["check_runs"][0].update(conclusion="failure"),
+                "is failure",
+            ),
+            (
+                "annotation bound to another PR",
+                lambda r: r[f"/repos/{REPO}/check-runs/{CLASSIFY_ID}/annotations?per_page=50"][
+                    0
+                ].update(message=f"pr=99 head={HEAD} merge={TEST_MERGE}"),
+                "does not match pull request #7",
+            ),
+            (
+                "merge commit does not merge PR head",
+                lambda r: r[f"/repos/{REPO}/git/commits/{TEST_MERGE}"].update(
+                    parents=[{"sha": BEFORE}, {"sha": "f" * 40}]
+                ),
+                "is not a merge of pull request #7's head",
+            ),
+        )
+        for label, mutate, expected_reason in cases:
+            with self.subTest(label=label):
+                routes = behind_main_world()
+                mutate(routes)
+                out, _, summary = self.run_push(routes)
+                self.assertEqual(out["tested_tree"], "false", out["reason"])
+                self.assertIn(expected_reason, out["reason"])
+                self.assertIn("- tested_tree: false\n", summary)
+                self.assertIn("- tested_tree_reason:", summary)
+                self.assertIn(expected_reason, summary)
+
+    def test_tested_merge_every_miss_records_reason_in_job_summary(self):
+        cases = (
+            (
+                "behind main without recorded test merge",
+                behind_main_world(annotation_message=None),
+                "ci-success\ntest",
+                "no tested merge commit was recorded",
+            ),
+            (
+                "direct push with no pull request",
+                dict(world(), **{PULLS: []}),
+                "ci-success\ntest",
+                "0 pull requests are associated with the pushed commit",
+            ),
+            (
+                "tested-check disabled",
+                world(),
+                "",
+                "tested-check input is empty",
+            ),
+        )
+        for label, routes, checks, expected in cases:
+            with self.subTest(label=label):
+                out, _, summary = self.run_push(routes, checks=checks)
+                self.assertEqual(out["tested_tree"], "false")
+                self.assertIn("- tested_tree: false\n", summary)
+                self.assertIn("- tested_tree_reason:", summary)
+                self.assertIn(expected, summary)
 
 
 class DocumentedTestedCiSuccess(unittest.TestCase):
