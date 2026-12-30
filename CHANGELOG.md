@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.70.3](https://github.com/rknightion/.github/compare/v1.70.2...v1.70.3) (2026-12-30)
+
+
+### Documentation
+
+* record the measured 17-minute CI budget ([#924](https://github.com/rknightion/.github/issues/924)) ([8c51456](https://github.com/rknightion/.github/commit/8c51456511d03ae1a917cc91fc251191a106d562))
+
 ## [1.70.2](https://github.com/rknightion/.github/compare/v1.70.1...v1.70.2) (2026-12-30)
 
 
