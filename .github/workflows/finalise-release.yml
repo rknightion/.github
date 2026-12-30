@@ -15,6 +15,10 @@ on:
         description: "One image or chart path per line, tagged with the version without v."
         type: string
         default: ""
+      prefixed-registry-paths:
+        description: "One image or chart path per line, tagged with the release tag as it is, leading v included."
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -32,6 +36,7 @@ jobs:
           TAG: ${{ inputs.release-tag }}
           RESULTS: ${{ inputs.publisher-results }}
           REGISTRY_PATHS: ${{ inputs.registry-paths }}
+          PREFIXED_REGISTRY_PATHS: ${{ inputs.prefixed-registry-paths }}
         run: |
           set -euo pipefail
           if [[ ! $RESULTS =~ ^success(,success)*$ ]]; then
@@ -44,8 +49,10 @@ jobs:
                    .isPrerelease == ($tag | contains("-")) and
                    all(.assets[]; .state == "uploaded")) | .databaseId | numbers
           ' <<< "$release")
-          payload=$(jq -ce --arg paths "$REGISTRY_PATHS" --arg version "${TAG#v}" '
-            ([.assets[].name] + ($paths | split("\n") | map(select(length > 0) + ":" + $version)))
+          payload=$(jq -ce --arg paths "$REGISTRY_PATHS" --arg version "${TAG#v}" \
+            --arg prefixed "$PREFIXED_REGISTRY_PATHS" --arg tag "$TAG" '
+            def refs($tag): split("\n") | map(select(length > 0) + ":" + $tag);
+            ([.assets[].name] + ($paths | refs($version)) + ($prefixed | refs($tag)))
             | sort | select(length > 0) | map("- `" + . + "`") | join("\n")
           ' <<< "$release")
           jq --argjson inventory "$payload" '
