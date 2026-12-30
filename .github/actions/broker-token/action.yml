@@ -145,18 +145,20 @@ runs:
         if [ "$JOIN_TAILNET" = "true" ]; then
           # We joined with --accept-dns=false, so MagicDNS will not resolve the
           # name. tailscaled's peer list does not depend on DNS.
-          ip=$(tailscale ip -4 openbao)
+          ip=$(tailscale ip -4 openbao 2>/dev/null) || {
+            status=$?
+            echo '::error::could not resolve the OpenBao route'
+            exit "$status"
+          }
         elif [ -n "$RESOLVE_VIA" ]; then
-          # getent exits 2 when the host is absent. Keep that failure from
-          # set -e so the guard below can name the unresolved host, while
-          # clearing any partial output keeps this path fail-closed.
-          if ! ip=$(getent hosts "$RESOLVE_VIA" | head -1 | awk '{print $1}'); then
-            ip=
+          # Reject partial results as well as empty answers.
+          if ! ip=$(getent hosts "$RESOLVE_VIA" 2>/dev/null | head -1 | awk '{print $1}') || [ -z "$ip" ]; then
+            echo '::error::could not resolve the OpenBao route'
+            exit 1
           fi
-          [ -n "$ip" ] || { echo "::error::could not resolve ${RESOLVE_VIA}"; exit 1; }
         else
           echo "BAO_RESOLVE=" >> "$GITHUB_ENV"
-          echo "no address pinning; relying on ambient DNS for ${host}"
+          echo 'using ambient DNS for OpenBao'
           exit 0
         fi
         # Both parts feed GITHUB_ENV, which parses one assignment per line: refuse
@@ -168,7 +170,7 @@ runs:
         # curl wants an IPv6 address in brackets; an IPv4 address is written as is.
         case $ip in *:*) ip="[${ip}]" ;; esac
         echo "BAO_RESOLVE=--resolve ${host}:443:${ip}" >> "$GITHUB_ENV"
-        echo "pinned ${host} -> ${ip}"
+        echo 'pinned the OpenBao route'
 
     - name: Mint a scoped installation token
       id: mint
