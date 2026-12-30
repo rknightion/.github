@@ -25,7 +25,8 @@ Replace `HUB_SHA` with the same full commit used for the other hub workflows.
 
 Include every required publisher in both `needs` and `publisher-results`.
 Do not allow errors on them. List only registry paths the jobs publish with
-the version tag without its leading `v`. Omit `registry-paths` for files only.
+the version tag without its leading `v`. Put paths whose tag keeps the `v`
+(`vX.Y.Z`) in `prefixed-registry-paths` instead. Omit both for files only.
 The last job adds those references and the names of uploaded GitHub assets to
 the notes and publishes in one update. It refuses an empty list.
 

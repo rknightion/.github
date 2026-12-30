@@ -23,7 +23,7 @@ esac
 
 
 class DraftRelease(unittest.TestCase):
-    def publish(self, tag, *, fail=False):
+    def publish(self, tag, *, fail=False, prefixed=""):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             (root / "gh").write_text(FAKE_GH)
@@ -55,6 +55,7 @@ class DraftRelease(unittest.TestCase):
                     "RESULTS": ",".join(results),
                     "TAG": tag,
                     "REGISTRY_PATHS": "registry/product\n",
+                    "PREFIXED_REGISTRY_PATHS": prefixed,
                 },
                 cwd=root,
                 capture_output=True,
@@ -75,7 +76,8 @@ class DraftRelease(unittest.TestCase):
                 self.assertEqual(
                     update["body"],
                     "Original notes\n\n## Artefacts\n\n- `binary.zip`\n- `chart.tgz`\n"
-                    f"- `registry/product:{tag[1:]}`",
+                    + (f"- `registry/plugin:{tag}`\n" if prefixed else "")
+                    + f"- `registry/product:{tag[1:]}`",
                 )
 
     def test_stable_release(self):
@@ -128,6 +130,9 @@ class DraftRelease(unittest.TestCase):
 
     def test_complete_rc(self):
         self.publish("v1.0.0-rc.1")
+
+    def test_prefixed_registry_path_keeps_the_leading_v(self):
+        self.publish("v1.0.0-rc.1", prefixed="registry/plugin\n")
 
     def test_chart_failure_leaves_rc_private(self):
         self.publish("v1.0.0-rc.1", fail=True)
