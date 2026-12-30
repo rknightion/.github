@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.72.0](https://github.com/rknightion/.github/compare/v1.71.0...v1.72.0) (2026-12-30)
+
+
+### Features
+
+* **changes:** record tested-tree miss reasons and accept matching test merges ([#936](https://github.com/rknightion/.github/issues/936)) ([7804456](https://github.com/rknightion/.github/commit/780445650ce5da42ec90f64532ec406f41480591))
+* **test-timings:** record per-attempt results and flag likely flaky tests ([#933](https://github.com/rknightion/.github/issues/933)) ([20e62d1](https://github.com/rknightion/.github/commit/20e62d1b9a2deb99a74b6607772dfd239bf2fb04))
+
+
+### Performance
+
+* **workflows:** combine pr-metadata checkouts and merge secret scanners into one job ([#935](https://github.com/rknightion/.github/issues/935)) ([92460b9](https://github.com/rknightion/.github/commit/92460b97483be6e7ff2ca2779b056fe8e3efe4ae))
+
 ## [1.71.0](https://github.com/rknightion/.github/compare/v1.70.3...v1.71.0) (2026-12-30)
 
 
