@@ -96,23 +96,26 @@ class PinningTest(unittest.TestCase):
             "resolver exposed private route details",
         )
 
+    def assert_route_lookup_failed(self, result, exported):
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(exported, "")
+        self.assert_private_route_not_logged(result)
+        self.assertFalse(result.stderr, "unexpected lookup diagnostics")
+        _, log = split_masks(result)
+        self.assertRegex(log, r"(?i)^::error::.*\b(resolv\w*|lookup|dns)\b")
+
     def test_unresolvable_host_fails_with_the_explanation(self):
         for action in self.ACTIONS:
             with self.subTest(action=action):
                 # getent exits 2 when the host is absent.
                 result, exported = self.pin(action, "exit 2")
-                self.assertNotEqual(result.returncode, 0)
-                self.assert_private_route_not_logged(result)
-                self.assertIn("::error::could not resolve the OpenBao route", result.stdout)
-                self.assertEqual(exported, "")
+                self.assert_route_lookup_failed(result, exported)
 
     def test_secret_resolver_suppresses_private_lookup_diagnostics(self):
         for action in self.ACTIONS:
             with self.subTest(action=action):
                 result, exported = self.pin(action, 'printf "%s\\n" "$2" >&2; exit 2')
-                self.assertNotEqual(result.returncode, 0)
-                self.assert_private_route_not_logged(result)
-                self.assertEqual(exported, "")
+                self.assert_route_lookup_failed(result, exported)
 
     def test_broker_prefers_tailnet_and_preserves_lookup_status(self):
         script = 'tailscale() { echo "$RESOLVE_VIA" >&2; return 7; }\n' + step_script(
@@ -121,9 +124,7 @@ class PinningTest(unittest.TestCase):
         env = {"BAO_ADDR": f"https://{HOST}", "JOIN_TAILNET": "true", "RESOLVE_VIA": VIA}
         result, exported = run_script(script, env, "exit 99")
         self.assertEqual(result.returncode, 7)
-        self.assert_private_route_not_logged(result)
-        self.assertIn("::error::could not resolve the OpenBao route", result.stdout)
-        self.assertEqual(exported, "")
+        self.assert_route_lookup_failed(result, exported)
 
     def test_secret_resolver_does_not_log_ambient_dns_target(self):
         for action in self.ACTIONS:
