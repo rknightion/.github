@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.72.1](https://github.com/rknightion/.github/compare/v1.72.0...v1.72.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* **deps:** update dependency pymdown-extensions to v14.1 ([#938](https://github.com/rknightion/.github/issues/938)) ([99bc491](https://github.com/rknightion/.github/commit/99bc491c490a125e4efef954ed5b4abcf6908e1d))
+
 ## [1.72.0](https://github.com/rknightion/.github/compare/v1.71.0...v1.72.0) (2026-12-30)
 
 
