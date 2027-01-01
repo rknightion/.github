@@ -83,7 +83,7 @@ from valid chunks); unreadable or over-cap compressed PNG text or oversized IDAT
 In a diff sweep a PNG blob that gains any line is swept whole.
 
 Exit 0 clean, 1 findings, 2 cannot sweep (the reason is printed; nothing counts as clean).
-Python 3.12 or newer, standard library only.
+Python 3.15 or newer, standard library only.
 """
 import argparse
 import codecs
@@ -1055,8 +1055,8 @@ def main(argv=None):
     if args.head is not None and (args.staged or args.files or args.self_test):
         parser.error("--head goes with a branch sweep only")
     try:
-        if sys.version_info < (3, 12):
-            raise CannotSweep("Python 3.12 or newer is required")
+        if sys.version_info < (3, 15):
+            raise CannotSweep("Python 3.15 or newer is required")
         if args.self_test:
             return self_test(DEFAULT_PATTERNS)
         top = toplevel()
