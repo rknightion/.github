@@ -655,7 +655,7 @@
           "bypass_mode": "always"
         }
       ],
-      "rknightion/write-as-rob": [
+      "m7kni/write-as-rob": [
         {
           "actor_type": "RepositoryRole",
           "actor_id": 5,
@@ -679,9 +679,9 @@
       "m7kni/renovate-config",
       "m7kni/rkps-awsinfra",
       "m7kni/rob-knight-com-site",
+      "m7kni/write-as-rob",
       "rknightion/avatars",
-      "rknightion/teamsdemo-scripts",
-      "rknightion/write-as-rob"
+      "rknightion/teamsdemo-scripts"
     ],
     "release_tags": {
       "name": "release-tags",
