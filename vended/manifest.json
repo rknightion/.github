@@ -42,7 +42,6 @@
   {"repo": "rknightion/polylens2otel", "grafana_sandbox": true, "python_standard": true, "telemetry_names": true},
   {"repo": "rknightion/sagemcom-f3896-py", "grafana_sandbox": true, "python_standard": true, "telemetry_names": true},
   {"repo": "rknightion/mq-exporter-dist", "grafana_sandbox": true, "python_standard": true},
-  {"repo": "rknightion/synthkit-terraform", "privacy_sweep": false},
   {"repo": "rknightion/finstore", "grafana_sandbox": true, "python_standard": true},
   {"repo": "rknightion/loop-pi", "grafana_sandbox": true},
   {"repo": "rknightion/agent-workflows", "grafana_sandbox": true},
