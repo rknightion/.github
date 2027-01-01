@@ -38,8 +38,8 @@ Compare the failing assertion with the passing run for the same selector. A setu
 - Prerelease identifiers must be alphanumeric by construction; an all-digit identifier with a leading
   zero breaks `helm package`.
 - `chore`, `ci` and `deps` commits still cut patch releases here; do not re-hide them. They wait for one
-  daily release: `self-arm-automerge` arms the release PR at once only for a feature, fix or breaking
-  change, and otherwise at 06:00 UTC when a release is pending, or on a manual dispatch.
+  daily release: `self-arm-automerge` arms the release PR at once only for a `security` scope change, the
+  `release: ready` label or a manual dispatch, and otherwise at 06:00 UTC when a release is pending.
   A closing keyword in a direct commit does not reliably auto-close an issue.
 - Repo settings and rulesets leave no git trace: record before and after values in the task and verify
   by re-reading the API.
