@@ -7,7 +7,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # renovate: datasource=github-releases depName=jdx/arbitre
-arbitre_version := "3.2.0"
+arbitre_version := "3.3.0"
 arbitre_linux_amd64_sha256 := "6773f6aa86ec80d1a613f2b5e27e93ba54100581e36499bdffa4df9325d055f3"
 arbitre_linux_arm64_sha256 := "3e2674a588bcec47047b0a722b144e0712b04f93f629ad6ee4b0234356c37894"
 arbitre_linux_amd64_bin_sha256 := "8426d63c5c2cb69fbe6409685f76f45595321d6850953b9fdd15175c10517065"
