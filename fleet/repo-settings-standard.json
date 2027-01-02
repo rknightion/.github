@@ -292,7 +292,6 @@
   "repository_action_pins": {
     "rknightion/opnsense-plugin-alloy": [
       "shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a",
-      "vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45",
       "vmactions/freebsd-vm@c988f98e3e04e1964deb98d515dcecb3ab6bee60"
     ]
   },
