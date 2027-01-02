@@ -43,6 +43,6 @@ class ZizmorPinsTest(unittest.TestCase):
         lock_sha = self.pin(
             workflow,
             r"https://raw\.githubusercontent\.com/zizmorcore/zizmor-action/([0-9a-f]{40})/"
-            r"support/locks/zizmor-\$ZIZMOR_VERSION\.txt",
+            r"support/locks/zizmor-\$ZIZMOR_VERSION\.tsv",
         )
         self.assertEqual(lock_sha, action_sha, "both paths must install from the same wheel lock")
