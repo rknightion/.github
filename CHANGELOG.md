@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.72.3](https://github.com/rknightion/.github/compare/v1.72.2...v1.72.3) (2027-01-02)
+
+
+### Miscellaneous
+
+* **deps:** update ghcr.io/rknightion/assistant-sandbox-tools:main docker digest to 441e410 ([#951](https://github.com/rknightion/.github/issues/951)) ([81ba182](https://github.com/rknightion/.github/commit/81ba182774240f97c86f2e1c224c6f523781d207))
+
 ## [1.72.2](https://github.com/rknightion/.github/compare/v1.72.1...v1.72.2) (2027-01-02)
 
 
