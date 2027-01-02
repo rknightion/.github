@@ -243,7 +243,7 @@ class WorkflowPolicyTests(unittest.TestCase):
     def test_template_pins_arbitre_and_checks_unknown_action_input_rule(self) -> None:
         template = TEMPLATE.read_text(encoding="utf-8")
 
-        self.assertIn("ARBITRE_VERSION: '3.2.0'", template)
+        self.assertIn("ARBITRE_VERSION: '3.3.0'", template)
         self.assertIn("--profile correctness", template)
         self.assertIn("[unknown-action-input]", template)
         for key in (

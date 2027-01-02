@@ -7,11 +7,11 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 # renovate: datasource=github-releases depName=jdx/arbitre
-arbitre_version := "3.2.0"
-arbitre_linux_amd64_sha256 := "6773f6aa86ec80d1a613f2b5e27e93ba54100581e36499bdffa4df9325d055f3"
-arbitre_linux_arm64_sha256 := "3e2674a588bcec47047b0a722b144e0712b04f93f629ad6ee4b0234356c37894"
-arbitre_linux_amd64_bin_sha256 := "8426d63c5c2cb69fbe6409685f76f45595321d6850953b9fdd15175c10517065"
-arbitre_linux_arm64_bin_sha256 := "b29687d486680c60fbd9157bacdbd12ceef3e4d36011541faefd18908561b64a"
+arbitre_version := "3.3.0"
+arbitre_linux_amd64_sha256 := "56bae65c472f5ab3ce72501dbd3d8fa335a78d7f2148f01c1de57de71f437c76"
+arbitre_linux_arm64_sha256 := "dde2ec0c77df98965b725c4d2a244210db5bbfb3035395019affb64f917344c4"
+arbitre_linux_amd64_bin_sha256 := "7a578c6c7424ba44013b3f133840a83d8d6531a9d7ab69cbf229a5c5edb10b4e"
+arbitre_linux_arm64_bin_sha256 := "a2d160f72ede9a6ca880c0455ab8b9d41e570e4c15ad34001a74900b18d3654f"
 
 # renovate: datasource=pypi depName=zizmor
 zizmor_version := "1.33.1"
