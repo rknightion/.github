@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.72.2](https://github.com/rknightion/.github/compare/v1.72.1...v1.72.2) (2027-01-02)
+
+
+### Build & CI
+
+* **deps:** update dependency jdx/arbitre to v3.3.0 ([#950](https://github.com/rknightion/.github/issues/950)) ([6be7133](https://github.com/rknightion/.github/commit/6be7133fa1a48478a1e4fee233f69840af8f48f9))
+* **deps:** update zizmorcore/zizmor-action to v0.10.0 ([#949](https://github.com/rknightion/.github/issues/949)) ([3981fa5](https://github.com/rknightion/.github/commit/3981fa5c270209cff4cb0a3146c5b8a6ba0de819))
+
+
+### Documentation
+
+* **loop:** match the release arming rule to self-arm-automerge ([#947](https://github.com/rknightion/.github/issues/947)) ([c67362b](https://github.com/rknightion/.github/commit/c67362bfa9255ecbc1437fff32e0824fc1d20334))
+* **vended:** align the pre-pr-review table with the review policy ([#948](https://github.com/rknightion/.github/issues/948)) ([bcf1d71](https://github.com/rknightion/.github/commit/bcf1d710e56808677297ab6e9e1201c393577f59))
+
+
+### Miscellaneous
+
+* **vended:** refresh the Orbit DESIGN.md ([#875](https://github.com/rknightion/.github/issues/875)) ([ce168ef](https://github.com/rknightion/.github/commit/ce168ef6a645e0d8a5b79ddb8fe19a30d546a0f5))
+* **vended:** stop syncing synthkit-terraform ([#943](https://github.com/rknightion/.github/issues/943)) ([fd5c4f5](https://github.com/rknightion/.github/commit/fd5c4f5e3cd8998239e8677019ed8bafeadc9478))
+
 ## [1.72.1](https://github.com/rknightion/.github/compare/v1.72.0...v1.72.1) (2026-12-31)
 
 
