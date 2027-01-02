@@ -128,7 +128,7 @@ jobs:
 
       - name: Run zizmor
         if: ${{ steps.scope.outputs.run == 'true' && (inputs.upload-sarif || env.ZIZMOR_DIAGNOSTIC_MODE != 'true') }}
-        uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
+        uses: zizmorcore/zizmor-action@1e39f8d373aa54ec2f761ee0c382a90848d21b38 # v0.10.0
         with:
           version: ${{ env.ZIZMOR_VERSION }}
           # Diagnostic SARIF reports findings. Enforced and fork PRs use failing annotations.
@@ -145,19 +145,23 @@ jobs:
           scratch=$(mktemp -d "$RUNNER_TEMP/zizmor-diagnostic.XXXXXXXX")
           trap 'rm -rf -- "$scratch"' EXIT
 
-          # Use the same hash-locked wheels and diagnostic format as the composite action.
-          # Update this lock digest with the action pin and version above.
-          lock="$scratch/requirements.txt"
-          curl --fail --silent --show-error --retry 3 --proto '=https' --output "$lock" \
-            "https://raw.githubusercontent.com/zizmorcore/zizmor-action/1b4550e929643b8b26a62303c6bd64814271a4f1/support/locks/zizmor-$ZIZMOR_VERSION.txt"
-          printf '%s  %s\n' '653059e333235408723865b86de28a3a40ab2b71b392bca2d77184a58ca8701b' "$lock" | sha256sum --check
-          python3 -m venv "$scratch/venv"
-          "$scratch/venv/bin/python" -m pip download --quiet --no-input --disable-pip-version-check \
-            --only-binary=:all: --python-version=3.11 --no-deps --require-hashes \
-            --dest "$scratch" --requirement "$lock"
-          wheels=("$scratch"/*.whl)
-          [[ ${#wheels[@]} -eq 1 && -f ${wheels[0]} ]]
-          python3 -m zipfile --extract "${wheels[0]}" "$scratch/unpacked"
-          zizmor="$scratch/unpacked/zizmor-$ZIZMOR_VERSION.data/scripts/zizmor"
+          # Use the same hash-verified wheel and diagnostic format as the composite action.
+          # Update this manifest digest with the action pin and version above.
+          manifest="$scratch/manifest.tsv"
+          curl --fail --silent --show-error --retry 3 --proto '=https' --output "$manifest" \
+            "https://raw.githubusercontent.com/zizmorcore/zizmor-action/1e39f8d373aa54ec2f761ee0c382a90848d21b38/support/locks/zizmor-$ZIZMOR_VERSION.tsv"
+          printf '%s  %s\n' 'c1052b603b6f91f74c7805cb20f08fbec4e196c1176836b476d769f2f99452fb' "$manifest" | sha256sum --check
+          # Each row is platform, wheel SHA-256 and wheel URL, as the action's own script reads it.
+          target="$RUNNER_OS-$RUNNER_ARCH"
+          while IFS=$'\t' read -r platform sha256 url; do
+            [[ $platform == "$target" ]] && break
+          done < "$manifest"
+          [[ ${platform:-} == "$target" ]] || { echo "::error::No zizmor $ZIZMOR_VERSION wheel for $target"; exit 1; }
+          wheel="$scratch/zizmor.whl"
+          curl --disable --proto '=https' --tlsv1.2 --location --fail --silent --show-error --retry 3 \
+            --output "$wheel" "$url"
+          printf '%s  %s\n' "$sha256" "$wheel" | sha256sum --check
+          zizmor="$scratch/zizmor"
+          unzip -p "$wheel" "zizmor-$ZIZMOR_VERSION.data/scripts/zizmor" > "$zizmor"
           chmod +x "$zizmor"
           "$zizmor" --persona=regular --format=sarif --collect=default --color=always -- .
